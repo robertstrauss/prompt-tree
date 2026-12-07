@@ -1,38 +1,55 @@
 # prompt-tree
 
-Local-first explorer for branching AI conversations. See [SPEC.md](SPEC.md). Milestones 1–2:
-the store, importers for Claude Code sessions and ChatGPT exports, the `pt` CLI, and the canvas.
+![The explorer: every chat as a branching column](docs/screenshots/explorer.png)
 
-Needs Node 24 or later (no native dependencies).
+See all of your conversations, research, documents, and notes in one interface. Never lose any time or ideas again. Optimized for exploration, versatility, and intuitiveness.
+
+Local-first: your Claude Code sessions, ChatGPT exports and PDFs, kept in a store on your own disk.
 
 ```bash
-pnpm install          # dev only: TypeScript and Node types
-pnpm pt import claude-code                       # all of ~/.claude/projects; re-run to pick up new turns
-pnpm pt import chatgpt ~/Downloads/conversations.json
-pnpm pt ls
-pnpm pt show <tree>                              # branches; linear runs folded to user prompts (--full for all)
-pnpm pt context <node> -f transcript|json|anthropic|openai
-pnpm pt export <tree> -o copy.jsonl              # byte-identical to the source
-pnpm pt search tool calls
-pnpm test && pnpm typecheck
-
-pnpm build && pnpm pt serve                      # the canvas at http://127.0.0.1:4777
-pnpm dev                                         # or: Vite dev server on :4778 (with pt serve running)
+pnpm install && pnpm build
+pnpm pt import claude-code          # or: pnpm pt import chatgpt ~/Downloads/conversations.json
+pnpm pt serve                       # http://127.0.0.1:4777
 ```
 
-Canvas: scroll to pan (locked to the main axis per gesture), pinch or ⌘-scroll to zoom around the
-cursor, drag the background, `f` fits everything, `1` is 100 %. Hover a card for its answer and
-images; click opens the chat at that turn, ◧ opens it beside the canvas; Esc closes.
+Needs Node 24+. Design notes are in [SPEC.md](SPEC.md).
 
-Ids accept any unique prefix (node ids also their last 8 characters, as `pt` prints them).
-The store lives in `$PT_HOME` or `~/.prompt-tree`:
+## Chats and documents
 
-```
-trees/<tree>.jsonl     append-only events: tree, node, meta (overrides), chunk (verbatim source)
-blobs/ab/<sha256>      source chunks, images, files
-index.sqlite           rebuildable cache: trees, nodes, FTS5 (pt reindex)
-```
+The same canvas shows chats or documents. A PDF becomes a column of pages, and you can annotate and ask about a page like any other turn.
 
-Layout: `packages/core/src` (types, store, ulid, context and replay, export, index, adapters,
-turns and layout for the canvas), `packages/cli/src` (`pt`, `pt serve`), `packages/web/src` (React
-canvas and chat), tests in `packages/core/test`.
+![Documents view, dark mode](docs/screenshots/documents.png)
+
+## Annotate and fork
+
+Select a passage to ask about it or note it. The answer hangs beside the highlighted text. Branch any turn to another model, and the fork stays on the tree.
+
+![An asked passage and a fork](docs/screenshots/annotate.png)
+
+## Timeline
+
+Rows follow the clock, so chats from the same hours line up side by side.
+
+![Timeline view](docs/screenshots/timeline.png)
+
+## Minimap
+
+A rail of the whole chat, with plots and equations, beside the open conversation.
+
+![Chat with minimap](docs/screenshots/minimap.png)
+
+## Half pane
+
+Open a chat beside the explorer and keep navigating.
+
+![Half pane and explorer](docs/screenshots/half.png)
+
+## Fuzzy search
+
+Matching turns stay and the rest collapse to lines. In a chat, the search filters that chat and highlights the matched words.
+
+![Search filtering the tree](docs/screenshots/search.png)
+
+---
+
+Screenshots are made from a synthetic demo store: `node docs/demo/make-demo.ts <store> <pdf dir>`, then `node docs/demo/shoot.ts <chromium> <url> <out> <profile>`.

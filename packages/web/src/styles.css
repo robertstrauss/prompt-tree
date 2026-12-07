@@ -346,6 +346,7 @@ button:hover { background: #f0eee9; }
 .rootpath { border: 0; background: none; color: var(--muted); font: inherit; font-size: 12.5px; padding: 2px 6px; cursor: pointer; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .rootpath { max-width: max(110px, calc(100vw - 800px)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; }   /* a long path: its end shows */
 .rootpath > bdi { direction: ltr; }
+.split .rootpick { left: auto; right: 190px; transform: none; align-items: flex-end; }   /* a narrow canvas: beside the buttons, clear of the search */
 .rootpath:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
 .rootpane { margin-top: 6px; width: 340px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 10px 30px rgba(0,0,0,.14);
             display: flex; flex-direction: column; overflow: hidden; }
