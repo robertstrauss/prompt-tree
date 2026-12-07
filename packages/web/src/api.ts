@@ -146,3 +146,6 @@ export async function getDirs(path?: string): Promise<Dirs> {
   if (!r.ok) throw await failure(r, 'folders')
   return r.json()
 }
+
+/** Mark the turn a sticky note's question made (with its quote), or dismiss it from beside the chat. */
+export const setSticky = (turn: string, s: { quote?: string; dismissed?: boolean }) => write('POST', '/api/sticky', { turn, ...s })

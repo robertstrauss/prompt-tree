@@ -188,6 +188,10 @@ export function App() {
       if (t) setOpen(o => o && { ...o, turn: t, focus: t.last, from: undefined, key: ++openKey.current })
     }, () => {})
   }, [])
+  const onRefresh = useCallback(() => getGraph().then(ng => {
+    setG(ng)
+    setOpen(o => { const t = o && ng.turns.find(x => x.id === o.turn.id); return o && t ? { ...o, turn: t } : o })   // same chat, fresh turns
+  }), [])
   useEffect(() => {                                  // test hook: open a turn by id
     (window as any).__ptOpen = (id: string, mode: 'full' | 'half' = 'full') => { const t = turnsById.get(id); if (t) onOpen(t, { mode, from: canvas.current?.rectOf(id) ?? undefined }) }
   }, [turnsById, onOpen])
@@ -205,7 +209,7 @@ export function App() {
   const conversations = new Set(items.map(t => t.group)).size
   const chat = open && (
     <ChatView key={open.key} turn={open.turn} focus={open.focus} from={open.from} mode={open.mode} title={g.trees.find(t => t.id === open.turn.group)?.title} turnsById={turnsById} kids={kids}
-      settings={settings} onOpen={onOpen} zoomCanvas={zoomCanvas} onLeave={onLeave} onClosed={onClosed} onSent={onSent} />
+      settings={settings} onOpen={onOpen} zoomCanvas={zoomCanvas} onLeave={onLeave} onClosed={onClosed} onSent={onSent} onRefresh={onRefresh} />
   )
   return (
     <div className={`app${open?.mode === 'half' ? ' split' : ''}${gitOn ? ' git' : ''}`}>

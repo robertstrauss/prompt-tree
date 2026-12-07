@@ -345,3 +345,47 @@ button:hover { background: #f0eee9; }
 /* a narrow canvas (the git sidebar open): the counts give way to the root path */
 @media (max-width: 1500px) { .app.git .stats { display: none; } }
 @media (max-width: 1080px) { .stats { display: none; } }
+
+/* rendered elements keep their source (§2.4): a toolbar on hover */
+.src-el { position: relative; }
+div.src-el { display: block; }
+span.src-el { display: inline; }
+.src-bar { position: absolute; right: 4px; top: 4px; z-index: 4; display: none; gap: 2px; align-items: center; background: rgba(255,255,255,.95);
+           border: 1px solid var(--line); border-radius: 7px; padding: 1px; box-shadow: 0 1px 4px rgba(0,0,0,.08); }
+span.src-el > .src-bar { top: -24px; right: auto; left: 0; }
+.src-el:hover > .src-bar, .src-el.menu-open > .src-bar { display: inline-flex; }
+.src-el .src-el:hover > .src-bar { display: inline-flex; }
+.src-bar button { border: 0; background: none; font: 600 11px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted); padding: 2px 5px; border-radius: 5px; cursor: pointer; line-height: 14px; display: grid; place-items: center; }
+.src-bar button:hover, .src-bar button.on { background: #f1efe9; color: var(--ink); }
+.src-bar .more { padding: 2px 3px; font-size: 9px; }
+.src-menu { position: absolute; right: 0; top: calc(100% + 3px); display: flex; flex-direction: column; background: #fff; border: 1px solid var(--line); border-radius: 7px; box-shadow: 0 6px 18px rgba(0,0,0,.12); padding: 3px; min-width: 96px; }
+.src-menu button { text-align: left; font-family: inherit; font-weight: 500; font-size: 12px; padding: 4px 8px; display: block; }
+.src-done { position: absolute; right: 0; top: calc(100% + 3px); white-space: nowrap; font-size: 11px; color: #fff; background: var(--ink); padding: 2px 7px; border-radius: 6px; }
+.src-view { margin: 6px 0; padding: 10px 12px; background: #f6f4ef; border: 1px solid var(--line); border-radius: 8px; overflow: auto; font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; }
+.src-view::before { content: attr(data-lang); display: block; font-size: 10.5px; color: var(--muted); margin-bottom: 4px; }
+.src-inline { font-size: .88em; color: #6a4bbf; background: #f6f3fd; border-radius: 3px; padding: 0 3px; }
+
+/* "branch here": the prompt sits right of the column, a wire from its turn's spine dot */
+.composer-slot.mid { margin-left: 56px; }
+.chat-wires .wire.pending { stroke: #8a7fd0; stroke-dasharray: 5 4; }
+
+/* sticky notes (§3.1) */
+.chat-wires.under { z-index: 0; }
+.chat-wires .wire.tether { stroke: #c4a43a; stroke-width: 2.2; fill: none; }
+.ask-btn { position: absolute; z-index: 6; transform: translateX(-50%); border: 0; background: var(--ink); color: #fff; font: 600 12px inherit; padding: 4px 10px; border-radius: 8px; cursor: pointer; box-shadow: 0 4px 12px rgba(0,0,0,.18); }
+.sticky { position: absolute; z-index: 5; width: 300px; background: #fffbea; border: 1px solid #ecdd9a; border-radius: 12px; box-shadow: 0 6px 20px rgba(0,0,0,.1);
+          padding: 8px 10px 10px; font-size: 13.5px; transition: top .2s ease; animation: rise .25s ease-out; }
+.sticky-head { display: flex; gap: 6px; align-items: flex-start; }
+.sticky-head blockquote { flex: 1; margin: 0; padding-left: 8px; border-left: 2px solid #d8c26a; color: #6b675f; font-size: 12.5px;
+                          display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.sticky-head button { border: 0; background: none; color: var(--muted); font-size: 15px; line-height: 1; padding: 0 3px; cursor: pointer; }
+.sticky-head button:hover { color: var(--ink); }
+.sticky-glyph { font-size: 12px; }
+.sticky .composer { margin-top: 8px; box-shadow: none; }
+.sticky .composer-hint { display: none; }
+.sticky-body { margin-top: 6px; max-height: 300px; overflow: auto; }
+.sticky-q { font-weight: 600; }
+.sticky-q .md p, .sticky-a .md p { margin: 4px 0; }
+.sticky-a { border-top: 1px solid #efe4b4; margin-top: 6px; padding-top: 4px; }
+.rail.dim { opacity: .12; }
+.rail.dim .rail-list { pointer-events: none; }

@@ -672,6 +672,7 @@ function Card({ t, x, y, twig, band, settings, parent, sel, hovered, commits, on
           {t.fold && <button className="foldin" title={t.fold === 'folded' ? 'Show the turns before this compaction' : 'Fold them away again'}
             onClick={e => { e.stopPropagation(); onFold(t.id, t.fold === 'folded') }}>{t.fold === 'folded' ? '⊕ expand' : '⊖ collapse'}</button>}
           {t.spawn && <span className={`spawned ${t.spawn === 'cli?' ? 'guess' : ''}`} title={SPAWN_TITLE[t.spawn]}>{SPAWN_LABEL[t.spawn]}</span>}
+          {t.sticky && <span className="spawned" title={`a sticky note on: “${t.sticky.quote.slice(0, 120)}”`}>🗒</span>}
           {commits && commits.length > 0 && <span className="commitchip" title={`made ${commits.length} commit(s): open the diff`}
             onClick={e => { e.stopPropagation(); onCommit?.(commits[0]) }}>⎇ {commits.length > 1 ? commits.length : commits[0].slice(0, 7)}</span>}
           {showBadge && !settings.cardMeta && <span className={`badge ${badge.hue}`}>{badge.label}</span>}
@@ -694,12 +695,12 @@ function Card({ t, x, y, twig, band, settings, parent, sel, hovered, commits, on
 export function VisualView({ v, tree, live = true }: { v: Visual; tree: string; live?: boolean }) {
   switch (v.k) {
     case 'image': return <img className="vimg" src={blobUrl(v.blob, v.mime)} alt="" loading="lazy" draggable={false} />
-    case 'md': return <div className="vmd"><div className="vname">📄 {v.name}</div><Md text={v.text} /></div>
+    case 'md': return <div className="vmd"><div className="vname">📄 {v.name}</div><Md text={v.text} plain /></div>
     case 'widget': return live
       ? <iframe className="vwidget" sandbox="allow-scripts" loading="lazy" title={v.title} src={`/api/widget/${encodeURIComponent(tree)}/${v.node}/${v.i}`} />
       : <div className="vwidget stub">◳ {v.title.replace(/_/g, ' ')}</div>
     case 'file': return <div className="vfile">📎 {v.name}</div>
-    case 'eq': return <div className="veq"><Md text={`$$\n${v.tex}\n$$`} /></div>
+    case 'eq': return <div className="veq"><Md text={`$$\n${v.tex}\n$$`} plain /></div>
   }
 }
 

@@ -67,7 +67,7 @@ export function Composer({ draftKey, defaultModel, atEnd, dismissable, autoFocus
       },
     })
     view.current = v
-    if (autoFocus) requestAnimationFrame(() => v.focus())
+    if (autoFocus) requestAnimationFrame(() => v.contentDOM.focus({ preventScroll: true }))   // (focus alone would scroll to it, maybe before it is placed)
     return () => v.destroy()
   }, [draftKey])                                   // eslint-disable-line react-hooks/exhaustive-deps
 

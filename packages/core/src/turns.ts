@@ -23,7 +23,15 @@ export interface Turn {
   kind: 'prompt' | 'reply' | 'compact' | 'root'
   /** Set on the first turn of a session another agent started: how it was linked to its parent turn. */
   spawn?: 'agent' | 'cli' | 'cli?'
+  /** A side question asked about a passage of the turn above (SPEC §3.1); dismissed: no longer shown
+   *  beside the chat, but still a branch. */
+  sticky?: { quote: string; dismissed?: boolean }
 }
+
+/** A sticky note's prompt: the passage quoted, then the question. */
+export const stickyPrompt = (quote: string, question: string) => `${quote.trim().split('\n').map(l => `> ${l}`).join('\n')}\n\n${question}`
+/** The question of a sticky note's prompt (the quote taken off). */
+export const stickyQuestion = (md: string) => md.replace(/^(?:>[^\n]*\n)+\n?/, '').trim()
 
 export type Visual =
   | { k: 'image'; node: NodeId; blob: BlobRef; mime?: string }
@@ -114,14 +122,16 @@ function build(tree: Tree, ns: Node[]): Turn {
       }
     }
   }
+  const sticky = first.meta?.sticky as Turn['sticky'] | undefined
   const kind: Turn['kind'] = first.kind === 'note' ? 'compact' : first.meta?.compact_summary ? 'compact'
     : isPrompt(first) ? 'prompt' : first.parents.length ? 'reply' : 'root'
   return {
     id: turnKey(tree.info.id, first.id), tree: tree.info.id, parent: null, ts: first.ts, last_ts: last.ts,
     first: first.id, last: last.id, nodes: ns.length,
-    title: kind === 'compact' ? 'context compacted' : oneLine(textOf(first) || answer, 140),
+    title: kind === 'compact' ? 'context compacted' : oneLine((sticky ? stickyQuestion(textOf(first)) : textOf(first)) || answer, 140),
     preview: clip(answer, 600),
     role: first.role ?? first.kind, models: [...models], images: images.slice(0, 4), visuals: dedupe(visuals).slice(0, 12), tools, kind,
+    ...(sticky ? { sticky } : {}),
   }
 }
 

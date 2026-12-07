@@ -1,17 +1,50 @@
 // Markdown with math. `$…$` is math only when it looks like math (pandoc's rule, stricter), so shell
 // variables (`$HOME`, `$P and $Q`) and prices stay text; KaTeX errors render as plain text, not red.
-import Markdown from 'react-markdown'
+// Equations, tables and code blocks keep their source: a `</>` toggle and copy menu on hover (§2.4).
+import { createContext, useContext, useMemo } from 'react'
+import Markdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
 import rehypeKatex from 'rehype-katex'
 import 'katex/dist/katex.min.css'
 import { guardDollars } from './dollars.ts'
+import { MATH_FORMATS, Src, TABLE_FORMATS, texOf } from './Source.tsx'
 
 const KATEX = { throwOnError: false, errorColor: 'inherit', strict: false }
+const InMath = createContext(false)            // inside an equation already wrapped: its inner spans aren't
 
-export function Md({ text }: { text: string }) {
-  const md = text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '').trim()
-  if (!md) return null
-  return <div className="md"><Markdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[[rehypeKatex, KATEX]]}>{guardDollars(md)}</Markdown></div>
+const classes = (n: any): string[] => { const c = n?.properties?.className; return Array.isArray(c) ? c : typeof c === 'string' ? c.split(' ') : [] }
+const textOf = (n: any): string => (n?.type === 'text' ? n.value : (n?.children ?? []).map(textOf).join(''))
+
+function MathSpan({ node, children, ...props }: any) {
+  const inside = useContext(InMath)
+  const cs = classes(node)
+  const display = cs.includes('katex-display'), inline = cs.includes('katex')
+  const span = <span {...props}>{children}</span>
+  if (inside || !(display || inline)) return span
+  return (
+    <InMath.Provider value>
+      <Src kind={display ? 'math' : 'inline-math'} inline={!display} source={texOf(node)} formats={MATH_FORMATS}>{span}</Src>
+    </InMath.Provider>
+  )
 }
 
+export function Md({ text, plain }: { text: string; plain?: boolean }) {
+  const md = text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '').trim()
+  const src = useMemo(() => guardDollars(md), [md])
+  const components = useMemo<Components | undefined>(() => (plain ? undefined : {
+    span: MathSpan,
+    table: ({ node, ...props }) => {
+      const p = node?.position
+      const source = p?.start.offset !== undefined && p.end.offset !== undefined ? src.slice(p.start.offset, p.end.offset) : textOf(node)
+      return <Src kind="table" source={source} formats={TABLE_FORMATS}><table {...props} /></Src>
+    },
+    pre: ({ node, ...props }) => {
+      const code = (node?.children ?? []).find((c: any) => c.tagName === 'code') as any
+      const lang = classes(code).find(c => c.startsWith('language-'))?.slice(9)
+      return <Src kind="code" lang={lang} source={textOf(code ?? node).replace(/\n$/, '')}><pre {...props} /></Src>
+    },
+  }), [src, plain])
+  if (!md) return null
+  return <div className="md"><Markdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[[rehypeKatex, KATEX]]} components={components}>{src}</Markdown></div>
+}

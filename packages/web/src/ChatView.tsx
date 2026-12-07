@@ -5,12 +5,14 @@
 // screen. Entering zooms the canvas into the card until it is the column; leaving (click the
 // background, pinch out, Esc, ✕) zooms back out from the turn on screen.
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { blobUrl, getPath, modelBadge, runEvents, sendPrompt, when, type PathNode, type Turn } from './api.ts'
+import { blobUrl, getPath, modelBadge, runEvents, sendPrompt, setSticky, when, type PathNode, type Turn } from './api.ts'
 import { Composer } from './Composer.tsx'
 import { drafts, useDrafts } from './drafts.ts'
 import type { Block } from '../../core/src/types.ts'
 import { oneLine } from '../../core/src/turns.ts'
 import { Md } from './md.tsx'
+import { Src, imageFormat } from './Source.tsx'
+import { StickyNote, anchorY, stickyQuotes } from './Sticky.tsx'
 import { CARD_W, SPAWN_TITLE, VisualView, type OpenOpts } from './Canvas.tsx'
 import type { Settings } from './settings.ts'
 
@@ -30,6 +32,8 @@ interface Props {
   onClosed: () => void
   /** A prompt sent from here finished: the turn its session now ends at. */
   onSent: (turnId: string) => void
+  /** Reload the graph, staying here (a sticky note was made or dismissed). */
+  onRefresh: () => Promise<void>
 }
 
 /** A prompt on its way: what was sent, and the reply as it streams in. */
@@ -37,10 +41,11 @@ interface Pending { after: number; prompt: string; model: string; out: string[];
 const modelOf = (b: { nodes: PathNode[] }) => b.nodes.findLast(n => n.actor?.model && n.actor.model !== '<synthetic>')?.actor?.model
 
 interface Bubble { key: string; turn?: Turn; nodes: PathNode[] }
+const hash = (s: string) => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return (h >>> 0).toString(36) }
 const lerp = (a: DOMRect, b: DOMRect, e: number) =>
   new DOMRect(a.x + (b.x - a.x) * e, a.y + (b.y - a.y) * e, a.width + (b.width - a.width) * e, a.height + (b.height - a.height) * e)
 
-export function ChatView({ turn, focus, from, mode, title, turnsById, kids, settings, onOpen, zoomCanvas, onLeave, onClosed, onSent }: Props) {
+export function ChatView({ turn, focus, from, mode, title, turnsById, kids, settings, onOpen, zoomCanvas, onLeave, onClosed, onSent, onRefresh }: Props) {
   const [nodes, setNodes] = useState<PathNode[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
@@ -202,7 +207,10 @@ export function ChatView({ turn, focus, from, mode, title, turnsById, kids, sett
   const exitRef = useRef(exit); exitRef.current = exit
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !(e.target as HTMLElement)?.closest?.('input, textarea, .cm-editor, select')) exitRef.current() }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !(e.target as HTMLElement)?.closest?.('input, textarea, .cm-editor, select')) exitRef.current()
+      if (e.metaKey && e.shiftKey && e.code === 'KeyK' && askRef.current()) e.preventDefault()      // ask about the selection
+    }
     addEventListener('keydown', onKey)
     // pinch out (ctrl-wheel) leaves; the browser must never zoom the page
     const el = root.current!
@@ -225,29 +233,104 @@ export function ChatView({ turn, focus, from, mode, title, turnsById, kids, sett
   const onBackgroundClick = (e: React.MouseEvent) => {
     const d = down.current
     if (!d || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 4) return
-    if ((e.target as HTMLElement).closest('.bubble, .chat-bar, .blabel, .rail, button, a, .err, .loading, .composer, .pending')) return
+    if ((e.target as HTMLElement).closest('.bubble, .chat-bar, .blabel, .rail, button, a, .err, .loading, .composer, .pending, .sticky, .ask-btn')) return
     if (getSelection()?.toString()) return
     exit()
   }
 
   // ---- spine and branch wires (measured from the bubbles) -------------------------------------------
-  const [marks, setMarks] = useState<{ id?: string; cy: number; left: number; hue: string }[]>([])
+  const [marks, setMarks] = useState<{ id?: string; index: number; cy: number; left: number; hue: string }[]>([])
+  const [slots, setSlots] = useState<{ index: number; top: number; left: number }[]>([])     // "branch here" prompts
+  const [noteAt, setNoteAt] = useState<{ id: string; top: number; anchor: number }[]>([])    // sticky notes, placed
+  const [colRight, setColRight] = useState(0)
+  // ---- sticky notes (§3.1): a passage selected, a side question beside it ---------------------------
+  // open: asked here, maybe not sent yet (kept as drafts); kept: branches made from a sticky note
+  const [notes, setNotes] = useState<{ key: string; index: number; quote: string; y?: number }[]>(() => {
+    const qs = stickyQuotes.all()
+    return Object.entries(qs).flatMap(([key, q]) => {
+      const i = bubbles.findIndex(b => (b.turn?.id ?? b.key) === q.turn)
+      return i >= 0 ? [{ key, index: i, quote: q.quote }] : []
+    })
+  })
+  useEffect(() => {                                    // (the path arrives after the first render)
+    const qs = stickyQuotes.all()
+    setNotes(prev => {
+      const have = new Set(prev.map(n => n.key))
+      const more = Object.entries(qs).flatMap(([key, q]) => {
+        const i = bubbles.findIndex(b => (b.turn?.id ?? b.key) === q.turn)
+        return i >= 0 && !have.has(key) ? [{ key, index: i, quote: q.quote }] : []
+      })
+      return more.length ? [...prev, ...more] : prev
+    })
+  }, [bubbles])
+  const kept = useMemo(() => shown.flatMap((b, k) => (b.turn ? kids.get(b.turn.id) ?? [] : [])
+    .filter(t => t.sticky && !t.sticky.dismissed).map(t => ({ t, index: first + k }))), [shown, kids, first])
+  const [ask, setAsk] = useState<{ index: number; quote: string; x: number; y: number } | null>(null)
+  const openNote = (index: number, quote: string, y?: number) => {
+    const b = bubbles[index], turnKey = b.turn?.id ?? b.key
+    const key = `sticky:${turnKey}:${hash(quote)}`
+    stickyQuotes.set(key, { turn: turnKey, quote })
+    setNotes(n => (n.some(x => x.key === key) ? n : [...n, { key, index, quote, y }]))
+    setAsk(null)
+    getSelection()?.removeAllRanges()
+  }
+  const selected = () => {
+    const sel = getSelection()
+    const q = sel?.toString().trim()
+    if (!sel || !q || !sel.rangeCount) return null
+    const r = sel.getRangeAt(0)
+    const a = (r.commonAncestorContainer instanceof Element ? r.commonAncestorContainer : r.commonAncestorContainer.parentElement)
+    const bubble = a?.closest('.bubble') as HTMLElement | null
+    if (!bubble || !content.current?.contains(bubble) || a?.closest('.composer, .sticky')) return null
+    return { index: Number(bubble.dataset.index), quote: q.slice(0, 2000), rect: r.getBoundingClientRect() }
+  }
+  const askRef = useRef<() => boolean>(() => false)
+  askRef.current = () => {
+    const s = selected(), c = content.current
+    if (!s || !c) return false
+    openNote(s.index, s.quote, s.rect.top - c.getBoundingClientRect().top)
+    return true
+  }
+  const onMouseUp = () => requestAnimationFrame(() => {
+    const s = selected(), c = content.current
+    if (!s || !c) { setAsk(null); return }
+    const o = c.getBoundingClientRect()
+    setAsk({ index: s.index, quote: s.quote, x: s.rect.right - o.left, y: s.rect.top - o.top })
+  })
+
   useLayoutEffect(() => {
     const c = content.current
     if (!c) return
     const measure = () => {
       const o = c.getBoundingClientRect()
-      const next = [...c.querySelectorAll<HTMLElement>('.bubble')].map(b => {
+      const next = [...c.querySelectorAll<HTMLElement>('.bubble[data-index]')].map(b => {
         const r = b.getBoundingClientRect()
-        return { id: b.dataset.turn, cy: Math.round(r.top - o.top + r.height / 2), left: Math.round(r.left - o.left), hue: b.dataset.hue ?? 'other' }
+        return { id: b.dataset.turn, index: Number(b.dataset.index), cy: Math.round(r.top - o.top + r.height / 2), left: Math.round(r.left - o.left), hue: b.dataset.hue ?? 'other' }
       })
       setMarks(prev => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next))
+      const sl = [...c.querySelectorAll<HTMLElement>('.composer-slot.mid')].map(e => {
+        const r = e.getBoundingClientRect()
+        return { index: Number(e.dataset.after), top: Math.round(r.top - o.top), left: Math.round(r.left - o.left) }
+      })
+      setSlots(prev => (JSON.stringify(prev) === JSON.stringify(sl) ? prev : sl))
+      const cr = col.current ? Math.round(col.current.getBoundingClientRect().right - o.left) : 0
+      setColRight(prev => (prev === cr ? prev : cr))
+      // notes: level with their passage, stacked without overlapping
+      const want = [...c.querySelectorAll<HTMLElement>('.sticky[data-id]')].map(e => {
+        const b = c.querySelector<HTMLElement>(`.bubble[data-index="${e.dataset.index}"]`)
+        const anchor = b ? anchorY(b, e.dataset.quote ?? '') - o.top : 0
+        return { id: e.dataset.id!, anchor: Math.round(anchor), h: e.offsetHeight }
+      }).sort((a, b) => a.anchor - b.anchor)
+      let floor = -Infinity
+      const placed = want.map(w => { const top = Math.max(w.anchor - 14, floor); floor = top + w.h + 10; return { id: w.id, top: Math.round(top), anchor: w.anchor } })
+      setNoteAt(prev => (JSON.stringify(prev) === JSON.stringify(placed) ? prev : placed))
     }
     measure()
     const ro = new ResizeObserver(measure)
     ro.observe(c)
+    c.querySelectorAll('.sticky').forEach(e => ro.observe(e))
     return () => ro.disconnect()
-  }, [shown])
+  }, [shown, notes, kept, opened, allDrafts])
 
   const onPath = new Set(shown.map(b => b.turn?.id))
   const spineX = (marks[0]?.left ?? 0) - 26
@@ -256,7 +339,7 @@ export function ChatView({ turn, focus, from, mode, title, turnsById, kids, sett
     wires.push(<path key="spine" className="spine" d={`M${spineX},${marks[0].cy}V${marks.at(-1)!.cy}`} />)
     marks.forEach((m, i) => {
       wires.push(<circle key={`d${i}`} className={`dot ${m.hue}`} cx={spineX} cy={m.cy} r={6} />)
-      const branches = (m.id ? kids.get(m.id) ?? [] : []).filter(k => !onPath.has(k.id) && (settings.subagents || !k.spawn))
+      const branches = (m.id ? kids.get(m.id) ?? [] : []).filter(k => !onPath.has(k.id) && (settings.subagents || !k.spawn) && !(k.sticky && !k.sticky.dismissed))
       branches.forEach((k, j) => {
         const ly = m.cy + 26 + j * 36, lx = spineX - 60
         wires.push(<path key={`w${k.id}`} className={`wire${k.spawn ? ' spawn' : ' branch'}`}
@@ -264,10 +347,32 @@ export function ChatView({ turn, focus, from, mode, title, turnsById, kids, sett
         labels.push(
           <button key={`b${k.id}`} className={`blabel${k.spawn ? ' spawn' : ''}`} style={{ left: lx, top: ly - 14 }}
             title={k.spawn ? SPAWN_TITLE[k.spawn] : 'a branch from this turn: open it'} onClick={() => onOpen(k, { mode, focus: k.first })}>
-            {k.title.slice(0, 70) || '(empty)'}<span className="glyph">{k.spawn ? '↲' : '⑂'}</span>
+            {k.title.slice(0, 70) || '(empty)'}<span className="glyph">{k.spawn ? '↲' : k.sticky ? '🗒' : '⑂'}</span>
           </button>)
       })
     })
+  }
+
+  // a "branch here" prompt leaves the spine at its turn, like the branch it will make
+  for (const sl of slots) {
+    const m = marks.find(x => x.index === sl.index)
+    if (!m) continue
+    const y = sl.top + 24, r = 14
+    wires.push(<path key={`slot${sl.index}`} className="wire branch pending" d={`M${spineX},${m.cy}V${y - r}Q${spineX},${y} ${spineX + r},${y}H${sl.left}`} />)
+  }
+  // sticky notes hang off the spine at their turn: the tether runs behind the bubble, out to the note
+  const under: React.ReactNode[] = []
+  const noteX = colRight + 30
+  const place = (id: string, y?: number): React.CSSProperties => {
+    const a = noteAt.find(x => x.id === id)
+    return { left: noteX, top: a?.top ?? (y ?? 0) - 14, visibility: a || y !== undefined ? 'visible' : 'hidden' }
+  }
+  for (const na of noteAt) {
+    const idx = [...notes.map(n => ({ id: n.key, index: n.index })), ...kept.map(k => ({ id: k.t.id, index: k.index }))].find(n => n.id === na.id)?.index
+    const m = marks.find(x => x.index === idx)
+    if (!m) continue
+    const y = na.top + 20
+    under.push(<path key={`n${na.id}`} className="wire tether" d={`M${spineX},${m.cy}C${spineX + 80},${m.cy} ${noteX - 140},${y} ${noteX},${y}`} />)
   }
 
   const ghostStyle = ghost && { left: ghost.left, top: ghost.top, width: ghost.width, height: ghost.height }
@@ -276,7 +381,8 @@ export function ChatView({ turn, focus, from, mode, title, turnsById, kids, sett
       onPointerDown={e => { down.current = { x: e.clientX, y: e.clientY } }} onClick={onBackgroundClick}>
       {ghostStyle && <div className="ghost" style={ghostStyle} />}
       <div ref={scroller} className="chat-scroll">
-        <div ref={content} className="chat-content">
+        <div ref={content} className="chat-content" onMouseUp={onMouseUp}>
+          <svg className="chat-wires under" width={1} height={1}>{under}</svg>
           <div ref={col} className="chat-col">
             <div className="chat-bar">
               <span className="chat-title">{title ?? turn.title}</span>
@@ -299,7 +405,7 @@ export function ChatView({ turn, focus, from, mode, title, turnsById, kids, sett
                     leaving={!!pending && i > pending.after && cut === null}
                     fold={fold} onFold={() => setStart(fold === 'folded' ? compactBefore(i - 1) : i)}
                     onBranch={i < lastIdx && !pending ? () => setOpened(o => new Set(o).add(key)) : undefined} />
-                  {midDraft && <div className="composer-slot mid">
+                  {midDraft && <div className="composer-slot mid" data-after={i}>
                     <Composer draftKey={key} defaultModel={modelOf(b)} atEnd={false} dismissable autoFocus={opened.has(key)}
                       onSend={(t, m, br) => send(i, t, m, br)}
                       onDismiss={() => setOpened(o => { const n = new Set(o); n.delete(key); return n })} />
@@ -324,16 +430,30 @@ export function ChatView({ turn, focus, from, mode, title, turnsById, kids, sett
           </div>
           <svg className="chat-wires" width={1} height={1}>{wires}</svg>
           {labels}
+          {ask && <button className="ask-btn" style={{ left: Math.min(ask.x, colRight - 40), top: ask.y - 34 }} title="Ask about this passage (⌘⇧K)"
+            onMouseDown={e => e.preventDefault()} onClick={() => openNote(ask.index, ask.quote, ask.y)}>ask</button>}
+          {notes.filter(n => n.index >= first && n.index < first + shown.length).map(n => {
+            const b = bubbles[n.index], node = b.nodes.at(-1)!
+            return <StickyNote key={n.key} id={n.key} index={n.index} quote={n.quote} style={place(n.key, n.y)} defaultModel={modelOf(b)}
+              send={{ tree: node.tree, node: node.id }}
+              onClose={() => { stickyQuotes.remove(n.key); setNotes(ns => ns.filter(x => x.key !== n.key)) }}
+              onMade={async t => { await setSticky(t, { quote: n.quote }); await onRefresh(); stickyQuotes.remove(n.key); drafts.remove(n.key); setNotes(ns => ns.filter(x => x.key !== n.key)) }} />
+          })}
+          {kept.map(({ t, index }) => (
+            <StickyNote key={t.id} id={t.id} index={index} quote={t.sticky!.quote} style={place(t.id)} made={t}
+              onExpand={() => onOpen(t, { mode, focus: t.first })}
+              onClose={async () => { await setSticky(t.id, { dismissed: true }); await onRefresh() }} />
+          ))}
         </div>
       </div>
-      {mode === 'full' && bubbles.length > 0 && <Rail bubbles={bubbles} cur={cur} first={first} onJump={jumpTo} />}
+      {mode === 'full' && bubbles.length > 0 && <Rail dim={notes.length + kept.length > 0} bubbles={bubbles} cur={cur} first={first} onJump={jumpTo} />}
     </div>
   )
 }
 
 /** The prompt rail: every turn of this chat (compacted ones too) as a small card, centred on the turn
  *  on screen. A wheel over it steps turn by turn, faster as you scroll faster; a click jumps there. */
-function Rail({ bubbles, cur, first, onJump }: { bubbles: Bubble[]; cur: { i: number; f: number }; first: number; onJump: (i: number) => void }) {
+function Rail({ bubbles, cur, first, onJump, dim }: { bubbles: Bubble[]; cur: { i: number; f: number }; first: number; onJump: (i: number) => void; dim?: boolean }) {
   const box = useRef<HTMLDivElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const [shift, setShift] = useState(0)
@@ -362,7 +482,7 @@ function Rail({ bubbles, cur, first, onJump }: { bubbles: Bubble[]; cur: { i: nu
   }
   const aim = useRef({ i: 0, t: 0 })
   return (
-    <div ref={box} className="rail" onWheel={onWheel}>
+    <div ref={box} className={`rail${dim ? ' dim' : ''}`} onWheel={onWheel}>
       <div ref={list} className="rail-list" style={{ transform: `translateY(${shift}px)` }}>
         {bubbles.map((b, i) => {
           const t = b.turn
@@ -462,13 +582,13 @@ const stripReminders = (s: string) => s.replace(/<system-reminder>[\s\S]*?<\/sys
 function BlockView({ b, i, node, live }: { b: Block; i: number; node: PathNode; live: boolean }) {
   switch (b.t) {
     case 'text': return live ? <Md text={b.md} /> : <div className="plain">{stripReminders(b.md)}</div>
-    case 'image': return <VisualView v={{ k: 'image', node: node.id, blob: b.blob, mime: b.mime }} tree="" />
-    case 'code': return <pre className="code"><code>{b.src}</code></pre>
+    case 'image': return <Src kind="image" source="" formats={[imageFormat(blobUrl(b.blob, b.mime))]}><VisualView v={{ k: 'image', node: node.id, blob: b.blob, mime: b.mime }} tree="" /></Src>
+    case 'code': return <Src kind="code" lang={b.lang} source={b.src}><pre className="code"><code>{b.src}</code></pre></Src>
     case 'thinking': return b.text ? <details className="think"><summary>thinking</summary><div className="pre">{b.text}</div></details> : <div className="think">thinking (redacted)</div>
     case 'tool_use': {
       const input = b.input as Record<string, unknown> | null
       if (/show_widget$/.test(b.name) && input && typeof input.widget_code === 'string') {
-        return <div className="vbox"><VisualView v={{ k: 'widget', node: node.id, i, title: String(input.title ?? 'widget') }} tree={node.tree} live={live} /></div>
+        return <Src kind="widget" lang="html" source={input.widget_code as string}><div className="vbox"><VisualView v={{ k: 'widget', node: node.id, i, title: String(input.title ?? 'widget') }} tree={node.tree} live={live} /></div></Src>
       }
       const s = typeof b.input === 'string' ? b.input : JSON.stringify(b.input, null, 2)
       return <details className="tool"><summary>→ <b>{b.name}</b> {oneLine(s, 110)}</summary><pre>{s}</pre></details>

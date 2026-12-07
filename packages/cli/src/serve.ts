@@ -100,6 +100,19 @@ export function serve(store: Store, port = 4777) {
               text: String(b.text ?? ''), model: String(b.model ?? ''), branch: !!b.branch }, sync)
             return json(res, { run: run.id })
           }
+          if (p === '/api/sticky' && req.method === 'POST') {   // mark a turn as a sticky note (§3.1), or dismiss one
+            const t = currentGraph().turns.find(x => x.id === String(b.turn))
+            if (!t) throw new Error('no such turn')
+            const was = t.sticky
+            const quote = typeof b.quote === 'string' ? b.quote.slice(0, 4000) : was?.quote
+            if (!quote) throw new Error('a sticky note needs its quote')
+            // the store tree the turn's nodes are in (a branch's own session file, not the conversation's first)
+            const tree = [t.tree, t.group].find(id => get(id).tree.nodes.has(t.first))
+            if (!tree) throw new Error('the turn is not in its tree')
+            store.append(tree, [{ e: 'meta', id: t.first, ts: new Date().toISOString(),
+              set: { sticky: { quote, ...(b.dismissed ?? was?.dismissed ? { dismissed: true } : {}) } } }])
+            return json(res, { ok: true })
+          }
           if (p === '/api/drafts' && req.method === 'PUT') return json(res, drafts.put(b))
           if (p === '/api/drafts' && req.method === 'DELETE') { drafts.remove(String(b.key)); return json(res, { ok: true }) }
           json(res, { error: 'not found' }, 404)
