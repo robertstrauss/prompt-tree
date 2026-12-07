@@ -811,7 +811,14 @@ function Popover({ turn, rect, z, onOpen, onLeave }: { turn: Item; rect: DOMRect
   const inWin = Math.min(Math.max(innerHeight / 2 - ph / 2, 8), Math.max(8, innerHeight - ph - 8))
   const top = ph ? Math.min(hi, Math.max(lo, inWin)) : hi
   const w = Math.max(rect.width / s, 460)
-  const inset = rect.width * 0.2          // the card's left fifth stays uncovered: moving down it scrubs through previews
+  // beside its card, on the side with more room (overlapping it only when neither side has enough)
+  const GAP = 12, PW = (w + 16) * s
+  const right = innerWidth - rect.right >= rect.left
+  const left = Math.max(8, Math.min(innerWidth - PW - 8, right ? rect.right + GAP : rect.left - GAP - PW))
+  // an invisible bridge over the gap, part of the preview: the pointer can cross from the card to it
+  const y0 = Math.min(rect.top, top), y1 = Math.max(rect.bottom, top + (ph || rect.height))
+  const bx0 = right ? Math.min(rect.right - 4, left) : left + PW, bx1 = right ? left : Math.max(rect.left + 4, left + PW)
+  const bridge = bx1 > bx0 && <div className="pop-bridge" onClick={e => e.stopPropagation()} style={{ left: (bx0 - left) / s, width: (bx1 - bx0) / s, top: (y0 - top) / s, height: (y1 - y0) / s }} />
   const badge = modelBadge(turn.models[0])
   const prompt = nodes?.[0]?.role === 'user' ? text(nodes[0]) : ''
   const answers = (nodes ?? []).slice(prompt ? 1 : 0).filter(n => n.role === 'assistant').map(text).filter(Boolean)
@@ -825,8 +832,9 @@ function Popover({ turn, rect, z, onOpen, onLeave }: { turn: Item; rect: DOMRect
     const line = (prompt || turn.preview || turn.title).replace(/\s+/g, ' ').trim()
     const ar = page.ar ?? 1.294
     return (
-      <div ref={box} className="pop pagepop" style={{ left: rect.left + inset, top, width: w + 16, transform: `scale(${s})` }}
+      <div ref={box} className="pop pagepop" style={{ left, top, width: w + 16, transform: `scale(${s})` }}
         onMouseLeave={onLeave} onClick={e => open(e)}>
+        {bridge}
         <button className="half" title="Open beside the canvas" onClick={e => open(e, { mode: 'half' })}>◧</button>
         <div className="pop-line" title={line}>{line}</div>
         <div className="pop-page" style={{ height: `min(${Math.round(w * ar)}px, ${Math.round(82 / s)}vh - 56px)` }}><PdfThumb path={page.path} page={page.page} /></div>
@@ -834,8 +842,9 @@ function Popover({ turn, rect, z, onOpen, onLeave }: { turn: Item; rect: DOMRect
     )
   }
   return (
-    <div ref={box} className="pop" style={{ left: rect.left + inset, top, width: w + 16, transform: `scale(${s})`, maxHeight: `${72 / s}vh` }}
+    <div ref={box} className="pop" style={{ left, top, width: w + 16, transform: `scale(${s})`, maxHeight: `${72 / s}vh` }}
       onMouseLeave={onLeave} onClick={e => open(e)}>
+      {bridge}
       <button className="half" title="Open beside the canvas" onClick={e => open(e, { mode: 'half' })}>◧</button>
       <div ref={scroller} className={`pop-scroll${fade.top ? ' ft' : ''}${fade.bottom ? ' fb' : ''}`} onScroll={onScroll}>
         {prompt ? <div className="pop-prompt"><Md text={prompt} /></div> : <div className="title">{turn.title}</div>}
