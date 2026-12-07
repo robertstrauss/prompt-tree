@@ -690,7 +690,7 @@ function Card({ t, x, y, twig, band, settings, parent, sel, hovered, commits, on
     onOpen(t, { mode: 'full', focus, from: el.getBoundingClientRect() })
   }
   return (
-    <div className={`card ${t.kind} st-${t.state}${twig ? ' twig' : ''}${sel ? ' sel' : ''}`} data-id={t.id}
+    <div className={`card ${t.kind} st-${t.state}${t.inferred ? ' inferred' : ''}${twig ? ' twig' : ''}${sel ? ' sel' : ''}`} data-id={t.id}
       style={{ left: x, top: y, height: t.h, width: w }}
       onMouseEnter={e => onHover((e.currentTarget as HTMLElement).getBoundingClientRect())}
       onMouseMove={e => { if (!hovered && (e.movementX || e.movementY)) onHover((e.currentTarget as HTMLElement).getBoundingClientRect()) }}
@@ -710,7 +710,7 @@ function Card({ t, x, y, twig, band, settings, parent, sel, hovered, commits, on
           {showBadge && !settings.cardMeta && <span className={`badge ${badge.hue}`}>{badge.label}</span>}
         </div>
         {settings.cardMeta && <div className="meta">
-          <span>{when(t.ts).slice(5)}</span>
+          <span className={t.inferred ? 'inferred' : undefined} title={t.inferred ? 'Time inferred on import (not recorded)' : undefined}>{t.inferred ? '≈ ' : ''}{when(t.ts).slice(5)}</span>
           {badge && <span className={`badge ${badge.hue}`}>{badge.label}</span>}
           {t.tools > 0 && <span title="tool calls">⚒ {t.tools}</span>}
         </div>}

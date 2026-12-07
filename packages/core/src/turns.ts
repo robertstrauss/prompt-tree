@@ -29,6 +29,8 @@ export interface Turn {
   /** Started by the harness, not typed by a person: a task notification, a slash command or its
    *  output, an interruption marker (hidden unless "show automated events" is on). */
   auto?: boolean
+  /** The first node's time was guessed on import (from neighbours), not recorded: drawn dimmer. */
+  inferred?: boolean
 }
 
 /** A sticky note's prompt: the passage quoted, then the question. */
@@ -165,6 +167,7 @@ function build(tree: Tree, ns: Node[]): Turn {
     preview: clip(answer, 600),
     role: first.role ?? first.kind, models: [...models], images: images.slice(0, 4), visuals: dedupe(visuals).slice(0, 12), tools, kind,
     ...(sticky ? { sticky } : {}),
+    ...(first.meta?.ts_inferred ? { inferred: true } : {}),
     ...(kind === 'prompt' && isAutomated(textOf(first)) ? { auto: true } : {}),
   }
 }

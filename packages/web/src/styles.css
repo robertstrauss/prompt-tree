@@ -644,3 +644,7 @@ span.src-el > .src-bar { top: -24px; right: auto; left: 0; }
 /* in a chat, the search box stays clear of the title bar */
 .app:has(.chatview.full) .searchbox input { width: 150px; }
 .app:has(.chatview.full) .searchbox:has(.count) input { width: 110px; }
+
+/* a time guessed on import (SPEC §1.4): the card and its time dimmer */
+.card.inferred { opacity: .78; }
+.card .meta .inferred { opacity: .6; font-style: italic; }

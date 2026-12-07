@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { appendFileSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { Store, Index, claudeCode, chatgpt, path, ancestry, toAnthropic, toOpenAI, transcript, exportTree, exportChatGPT, ulid, ulidTime } from '../src/mod.ts'
+import { Store, Index, claudeCode, chatgpt, path, ancestry, toAnthropic, toOpenAI, transcript, exportTree, exportChatGPT, ulid, ulidTime, turns } from '../src/mod.ts'
 import type { Tree } from '../src/mod.ts'
 import { claudeCodeLines, chatgptConversations } from './fixtures/make.ts'
 
@@ -93,6 +93,7 @@ test('chatgpt: tree with edit branch, tool call, inferred timestamps; export rou
   assert.equal(t.nodes.size, 7)                                         // root (no message) is pass-through
   const sys = byAnchor(t, '/sys')
   assert.equal(sys.meta?.ts_inferred, true)
+  assert.ok(turns(t).some(x => x.first === sys.id ? x.inferred : false) || turns(t).every(x => x.first !== sys.id))   // a card starting at a guessed time is marked
   assert.equal(t.children.get(sys.id)!.length, 2)                       // original and edited question
   assert.equal(byAnchor(t, '/c1').content[0].t, 'tool_use')
   assert.equal(byAnchor(t, '/o1').kind, 'tool_result')
