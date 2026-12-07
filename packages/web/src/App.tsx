@@ -334,7 +334,7 @@ export function App() {
         )}
         <Canvas scope={`${view}:${root}`} items={items} extraStamps={gitStamps} commitsByTurn={commitsByTurn} onCommit={openDiff} trees={g.trees} settings={settings} selected={open?.turn.id} entered={entered} api={canvas}
           onOpen={onOpen} onFold={onFold} dirs={dirs} onDir={pickRoot} />
-        {!open || open.mode !== 'full' ? <RootPicker root={root} home={home} cwds={[...cwdOf.values()]} onPick={pickRoot} onNew={setNewIn} /> : null}
+        {!open || open.mode !== 'full' ? <RootPicker root={root} home={home} docs={docs} cwds={[...cwdOf.values()]} onPick={pickRoot} onNew={setNewIn} /> : null}
         {newIn !== null && (!open || open.mode !== 'full') && <NewChat key={newIn + view} dir={newIn} home={home} doc={docs} onClose={() => setNewIn(null)}
           onStarted={turn => getGraph().then(ng => {
             setG(ng); setNewIn(null)

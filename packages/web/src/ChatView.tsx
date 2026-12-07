@@ -322,7 +322,7 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
   }, [])
   const [zoom, setZoom] = useState<{ z: number; left: number | null }>(() => ({ z: Number(localStorage.getItem(ZOOM_KEY)) || 1, left: null }))
   useEffect(() => { localStorage.setItem(ZOOM_KEY, String(Math.max(1, zoom.z))) }, [zoom.z])   // (smaller is on the way out)
-  const railW = W > 900 ? (W > 1180 ? 300 : 220) : 0
+  const railW = (W > 900 ? (W > 1180 ? 300 : 220) : 0) / (zen ? 2 : 1)            // zen: a slimmer minimap
   const base = Math.max(MIN_COL, Math.min(800, W - GUTTER - railW - 16))          // its width at zoom 1
   const zMin = Math.min(1, (base + MIN_COL) / 2 / base)                          // halfway down to MIN_COL
   const V = base * Math.max(zMin, zoom.z)
@@ -878,6 +878,22 @@ function Rail({ bubbles, cur, first, onJump, dim, zen, over, settings }: { bubbl
   const box = useRef<HTMLDivElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const [shift, setShift] = useState(0)
+  // tucked away to the right (zen, or the column zoomed into it) with just its lines' ends showing;
+  // it slides back when the pointer comes near
+  const hide = !!(zen || over)
+  const [near, setNear] = useState(false)
+  useEffect(() => {
+    if (!hide) return
+    let raf = 0, x = 0
+    const check = () => {
+      raf = 0
+      const b = box.current, p = b?.offsetParent?.getBoundingClientRect()
+      if (b && p) setNear(x > p.right - 12 - b.offsetWidth - 40)
+    }
+    const move = (e: MouseEvent) => { x = e.clientX; if (!raf) raf = requestAnimationFrame(check) }
+    addEventListener('mousemove', move)
+    return () => { removeEventListener('mousemove', move); cancelAnimationFrame(raf); setNear(false) }
+  }, [hide])
   useLayoutEffect(() => {
     const b = box.current, l = list.current
     if (!b || !l) return
@@ -903,7 +919,7 @@ function Rail({ bubbles, cur, first, onJump, dim, zen, over, settings }: { bubbl
   }
   const aim = useRef({ i: 0, t: 0 })
   return (
-    <div ref={box} className={`rail${dim && !zen ? ' dim' : ''}${zen ? ' zen' : ''}${over ? ' over' : ''}`} onWheel={onWheel}>
+    <div ref={box} className={`rail${dim && !zen ? ' dim' : ''}${zen ? ' zen' : ''}${over ? ' over' : ''}${hide && !near ? ' peek' : ''}`} onWheel={onWheel}>
       <div ref={list} className="rail-list" style={{ transform: `translateY(${shift}px)` }}>
         {bubbles.map((b, i) => {
           const t = b.turn

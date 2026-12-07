@@ -3,7 +3,8 @@
 // text (for search and for an agent asked about it). Notes and questions branch off a page like any
 // turn. The browser reads the PDF (pdf.js) and sends the pages' text; the server stores them.
 import { createHash } from 'node:crypto'
-import { readdirSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { ulid, type Event, type Node, type Store } from '../../core/src/mod.ts'
 
@@ -11,6 +12,25 @@ export interface DocFile { path: string; name: string; size: number; mtime: stri
 
 const SKIP = new Set(['node_modules', 'Library', 'Applications', '.git', 'dist', 'build', '.venv', 'venv', '__pycache__'])
 export const docTreeId = (path: string) => `doc_${createHash('sha256').update(path).digest('hex').slice(0, 16)}`
+
+/** Zotero's attachment folder (its data directory's `storage`), if Zotero is set up here: the data
+ *  directory a profile's prefs.js names, else the default ~/Zotero. */
+export function zoteroStorage(): string | null {
+  const h = homedir(), dirs: string[] = []
+  for (const prof of [join(h, 'Library/Application Support/Zotero/Profiles'), join(h, '.zotero/zotero'), join(process.env.APPDATA ?? join(h, 'AppData/Roaming'), 'Zotero/Zotero/Profiles')]) {
+    let ps: string[] = []
+    try { ps = readdirSync(prof) } catch { continue }
+    for (const p of ps) {
+      let prefs = ''
+      try { prefs = readFileSync(join(prof, p, 'prefs.js'), 'utf8') } catch { continue }
+      const m = prefs.match(/user_pref\("extensions\.zotero\.dataDir",\s*"((?:[^"\\]|\\.)*)"\)/)
+      if (m && !/user_pref\("extensions\.zotero\.useDataDir",\s*false\)/.test(prefs)) dirs.push(JSON.parse(`"${m[1]}"`))
+    }
+  }
+  dirs.push(join(h, 'Zotero'))
+  const d = dirs.find(d => existsSync(join(d, 'zotero.sqlite')) && existsSync(join(d, 'storage')))
+  return d ? join(d, 'storage') : null
+}
 
 /** PDFs under `root` (at most `max`, `depth` folders down; hidden and build folders skipped), newest first. */
 export function listDocs(store: Store, root: string, max = 400, depth = 5): DocFile[] {

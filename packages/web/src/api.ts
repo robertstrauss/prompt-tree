@@ -150,6 +150,9 @@ export const deleteDraft = (key: string) => write('DELETE', '/api/drafts', { key
 // ---- the root folder picker --------------------------------------------------------------------
 
 export interface Dirs { path: string; parent: string | null; home: string; dirs: string[] }
+/** Zotero's attachment folder, when Zotero is set up on this machine (once per page). */
+let zotero: Promise<string | null> | null = null
+export const getZotero = () => (zotero ??= fetch('/api/zotero').then(r => r.json()).then(j => j.storage ?? null, () => null))
 export const makeDir = (path: string): Promise<{ path: string }> => write('POST', '/api/mkdir', { path })
 export async function getDirs(path?: string): Promise<Dirs> {
   const r = await get(`/api/dirs${path ? `?path=${encodeURIComponent(path)}` : ''}`)

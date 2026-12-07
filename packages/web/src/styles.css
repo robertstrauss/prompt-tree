@@ -119,6 +119,9 @@ button:hover { background: #f0eee9; }
 .pop .md { font-size: 13px; line-height: 1.5; color: #2c2c2e; }
 .pop .preview { white-space: pre-wrap; color: #3a3a3c; font-size: 12.5px; }
 .pop .half { position: absolute; right: 8px; top: 8px; z-index: 1; }
+.pagepop .pop-line { padding: 10px 40px 8px 14px; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #3a3a3c; }
+.pagepop .pop-page { margin: 0 8px 8px; border-radius: 6px; overflow: hidden; border: 1px solid #ebe8e1; background: #fff; }
+.pagepop .pop-page .pdfthumb { width: 100%; height: 100%; display: block; }
 .gallery { display: flex; gap: 8px; overflow-x: auto; scroll-snap-type: x mandatory; padding: 0 12px 12px; flex: none; scrollbar-width: thin; }
 .gitem { flex: 0 0 100%; height: 260px; scroll-snap-align: start; border-radius: 8px; overflow: hidden; border: 1px solid #ebe8e1; }
 .gallery:has(.gitem + .gitem) .gitem { flex-basis: calc(100% - 28px); }
@@ -612,6 +615,14 @@ span.src-el > .src-bar { top: -24px; right: auto; left: 0; }
 .rail.zen .ritem.cur { background: var(--ink); opacity: 1; }   /* the current turn: just bolder, no colour */
 .rail.zen .ritem:hover { opacity: 1; }
 .rail.zen .ritem.gone { height: 0; margin: 0; }   /* hidden automated events take no line here either */
+.rail.zen { width: 140px; }
+@media (max-width: 1180px) { .rail.zen { width: 100px; } }
+/* tucked off to the right: only the lines' left ends (zen: 4px, so dots) or the spine's dots show; back on
+   when the pointer comes near (at once), away again after a moment */
+.rail, .rail.zen { transition: opacity .25s, transform .22s cubic-bezier(.2,.7,.2,1); }
+.rail.peek { transform: translateX(calc(100% - 9px)); transition: opacity .25s, transform .35s ease .3s; }
+.rail.zen.peek { transform: translateX(calc(100% - 14px)); opacity: .7; }
+.rail.peek .ritem:hover { font-size: 11.5px; padding: 3px 8px; }
 
 /* timeline in a chat: rules behind the turns, level with their first line; the time at the left edge */
 .trule { position: absolute; left: 0; right: 0; height: 0; border-top: 1px dashed var(--grid); z-index: 0; pointer-events: none; }

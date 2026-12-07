@@ -6,7 +6,7 @@
 // matches, the one option is to create that folder, which then opens a prompt for a new chat in it.
 // ⊕ beside the name opens a new chat's prompt in the root (its folder can be changed there).
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { getDirs, makeDir, type Dirs } from './api.ts'
+import { getDirs, getZotero, makeDir, type Dirs } from './api.ts'
 import { within } from './dirtree.ts'
 
 export const tilde = (p: string, home: string) => (home && (p === home || p.startsWith(home + '/')) ? '~' + p.slice(home.length) : p)
@@ -17,12 +17,15 @@ export const PLUS = <svg viewBox="0 0 16 16" width="16" height="16" fill="none" 
 
 type Opt = { k: 'up' | 'dir'; path: string; label: string; n?: number } | { k: 'open' | 'create'; path: string; label: string }
 
-export function RootPicker({ root, cwds, home, onPick, onNew }: {
-  root: string; cwds: string[]; home: string; onPick: (root: string) => void
+export function RootPicker({ root, cwds, home, docs, onPick, onNew }: {
+  root: string; cwds: string[]; home: string; docs?: boolean; onPick: (root: string) => void
   /** start a new chat in this folder (it exists) */
   onNew: (dir: string) => void
 }) {
   const [open, setOpen] = useState(false)
+  // documents: the Zotero library (its attachment folder) in place of every chat
+  const [zotero, setZotero] = useState<string | null>(null)
+  useEffect(() => { if (docs) getZotero().then(setZotero) }, [docs])
   const [at, setAt] = useState<Dirs | null>(null)
   const [typed, setTyped] = useState('')
   const [probe, setProbe] = useState<{ q: string; d: Dirs | null } | null>(null)   // a typed path: is it a folder?
@@ -102,7 +105,7 @@ export function RootPicker({ root, cwds, home, onPick, onNew }: {
     <div className="rootpick" ref={pane} onPointerDown={e => e.stopPropagation()}>
       <div className="rp-head">
         <button className="rootpath" title="The workspace: only chats that worked in this folder show (⌘O)" onClick={() => (open ? setOpen(false) : start())}>
-          <bdi>{root ? tilde(root, home) : 'all chats'}</bdi>
+          <bdi>{zotero && root === zotero ? 'Zotero library' : root ? tilde(root, home) : 'all chats'}</bdi>
         </button>
         <button className="rp-plus" title="New chat in this folder (⌘⇧O)" onClick={() => { setOpen(false); onNew(root || home) }}>{PLUS}</button>
       </div>
@@ -122,7 +125,9 @@ export function RootPicker({ root, cwds, home, onPick, onNew }: {
             {at && !opts.length && !isPath(typed.trim()) && <div className="rp-none">no subfolders</div>}
           </div>
           <div className="rp-bar">
-            <button className="rp-all" onClick={() => { onPick(''); setOpen(false) }} title="Every chat, coding or not">All chats</button>
+            {docs && zotero
+              ? <button className="rp-all" onClick={() => { onPick(zotero); setOpen(false) }} title={`The PDFs in Zotero's library (${tilde(zotero, home)})`}>Zotero library</button>
+              : <button className="rp-all" onClick={() => { onPick(''); setOpen(false) }} title="Every chat, coding or not">All chats</button>}
             <span className="rp-keys">↑↓ select · ↵ enter · ⌫ up · esc</span>
           </div>
         </div>

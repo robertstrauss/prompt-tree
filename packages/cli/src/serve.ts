@@ -268,6 +268,7 @@ export function serve(store: Store, port = 4777) {
         const q = url.searchParams.get('root') || homedir()
         return json(res, { docs: docs.listDocs(store, resolve(q)) })
       }
+      if (p === '/api/zotero') return json(res, { storage: docs.zoteroStorage() })   // its PDFs, as a documents root
       if (p === '/api/pdf') {                        // a PDF's bytes, for the browser to draw (PDFs only)
         const file = resolve(url.searchParams.get('path') ?? '')
         if (!/\.pdf$/i.test(file) || !existsSync(file) || !statSync(file).isFile()) return json(res, { error: 'not a PDF' }, 404)

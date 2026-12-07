@@ -824,6 +824,20 @@ function Popover({ turn, rect, z, onOpen, onLeave }: { turn: Item; rect: DOMRect
     e.stopPropagation()
     onOpen(turn, { mode: 'full', from: rect, ...o })
   }
+  // a document's page: one line of its text, then the page itself at full width
+  const page = turn.visuals.find(v => v.k === 'page')
+  if (page && page.k === 'page') {
+    const line = (prompt || turn.preview || turn.title).replace(/\s+/g, ' ').trim()
+    const ar = page.ar ?? 1.294
+    return (
+      <div ref={box} className="pop pagepop" style={{ left: rect.left + inset, top, width: w + 16, transform: `scale(${s})` }}
+        onMouseLeave={onLeave} onClick={e => open(e)}>
+        <button className="half" title="Open beside the canvas" onClick={e => open(e, { mode: 'half' })}>◧</button>
+        <div className="pop-line" title={line}>{line}</div>
+        <div className="pop-page" style={{ height: `min(${Math.round(w * ar)}px, ${Math.round(82 / s)}vh - 56px)` }}><PdfThumb path={page.path} page={page.page} /></div>
+      </div>
+    )
+  }
   return (
     <div ref={box} className="pop" style={{ left: rect.left + inset, top, width: w + 16, transform: `scale(${s})`, maxHeight: `${72 / s}vh` }}
       onMouseLeave={onLeave} onClick={e => open(e)}>
