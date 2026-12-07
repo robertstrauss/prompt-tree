@@ -334,6 +334,7 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
   const zoomRef = useRef(zoom); zoomRef.current = zoom
   // During a gesture the content is only transformed (visual position = t + s·layout position), which
   // the compositor does without layout or a render; a pause commits it as a real zoom, once.
+  const barRef = useRef<HTMLDivElement>(null)
   const gesture = useRef<{ s: number; tx: number; ty: number; z0: number; l0: number; timer: number; px: number; py: number } | null>(null)
   // where to scroll after the real zoom, and an element under the pointer to hold still (zoom rounds
   // each element's size, so over a long chat the arithmetic alone drifts)
@@ -389,6 +390,8 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
         l.tx = clampLeft(l.tx + l.s * l.l0, G.base * l.z0 * l.s, G.W) - l.s * l.l0
         c.style.transformOrigin = '0 0'; c.style.willChange = 'transform'
         c.style.transform = `translate(${l.tx}px,${l.ty}px) scale(${l.s})`
+        const bar = barRef.current
+        if (bar?.classList.contains('float')) { bar.style.left = `${l.tx + l.s * l.l0}px`; bar.style.width = `${G.base * l.z0 * l.s}px` }
         clearTimeout(l.timer)
         l.px = px; l.py = py
         l.timer = window.setTimeout(commit, 150)
@@ -779,25 +782,32 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
     under.push(<path key={`n${na.id}`} className={`wire tether${hoverNote === na.id ? ' on' : ''}`} d={`M${spineX},${m.cy}C${spineX + 80},${m.cy} ${noteX - 140},${y} ${noteX},${y}`} />)
   }
 
+  // full screen: the title bar stays at the size of the window's other controls, over the column (not in
+  // its zoom); a gesture moves it along (step)
+  const floatBar = mode === 'full' && !!W
+  const bar = (
+    <div ref={barRef} className={`chat-bar${floatBar ? ' float' : ''}`} style={floatBar ? { left: colLeft, width: V } : undefined}>
+      <span className="chat-title">{title ?? turn.title}</span>
+      {models.map(m => <span key={m.label} className={`badge ${m.hue}`}>{m.label}</span>)}
+      {mode === 'full'
+        ? <button title="Open beside the canvas" onClick={() => onOpen(turn, { mode: 'half' })}>◧</button>
+        : <button title="Full screen" onClick={() => onOpen(turn, { mode: 'full' })}>⤢</button>}
+      <button title="Back to the tree (Esc, pinch out, or click the background)" onClick={exit}>✕</button>
+    </div>
+  )
   const ghostStyle = ghost && { left: ghost.left, top: ghost.top, width: ghost.width, height: ghost.height }
   return (
     <div ref={root} className={`chatview ${mode} phase-${phase}${zen ? ' zen' : ''}`} onMouseMove={zen ? onZenMove : undefined}
       onPointerDown={e => { down.current = { x: e.clientX, y: e.clientY } }} onClick={onBackgroundClick}>
       {ghostStyle && <div className="ghost" style={ghostStyle} />}
+      {floatBar && bar}
       <div ref={scroller} className="chat-scroll">
         <div ref={content} className="chat-content" onMouseUp={onMouseUp}>
           {rules.map(r => <div key={r.key} className="trule" style={{ top: r.y }}><span>{when(r.ts)}</span></div>)}
           <svg className="chat-wires under" width={1} height={1}>{under}</svg>
           <Ops.Provider value={ops}><EditOpener.Provider value={setEditing}><PromptEditor.Provider value={editPrompt}>
           <div ref={col} className="chat-col" style={colStyle}>
-            <div className="chat-bar">
-              <span className="chat-title">{title ?? turn.title}</span>
-              {models.map(m => <span key={m.label} className={`badge ${m.hue}`}>{m.label}</span>)}
-              {mode === 'full'
-                ? <button title="Open beside the canvas" onClick={() => onOpen(turn, { mode: 'half' })}>◧</button>
-                : <button title="Full screen" onClick={() => onOpen(turn, { mode: 'full' })}>⤢</button>}
-              <button title="Back to the tree (Esc, pinch out, or click the background)" onClick={exit}>✕</button>
-            </div>
+            {mode === 'full' && W ? <div className="chat-bar-space" style={{ height: 50 / Math.max(zMin, zoom.z) }} /> : bar}
             {error && <div className="err">{error} <button onClick={() => setAttempt(a => a + 1)}>Retry</button></div>}
             {!nodes && !error && <div className="loading">loading…</div>}
             {shown.map((b, k) => {

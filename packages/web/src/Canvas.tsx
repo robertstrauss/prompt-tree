@@ -71,9 +71,9 @@ export interface CanvasProps {
 const HEAD_H = 34, DIR_ROW = 40, DIR_LABEL = 18
 const dirTop = (height: number) => HEAD_H + 22 + height * DIR_ROW + DIR_LABEL     // above the headers' bottom
 /** The root's parent folder (drawn above the root, to go up), if it has one. */
-const parentDir = (p: string) => (p === '/' || !p ? null : p.replace(/\/[^/]+\/?$/, '') || '/')
 /** Rows the folder tree takes: its own, and one for the root's parent. */
-const dirRows = (D: { tree: DirNode; height: number }) => D.height + (parentDir(D.tree.path) ? 1 : 0)
+// the root itself is not drawn (the workspace name at the top says it), nor its parent: rows from depth 1
+const dirRows = (D: { tree: DirNode; height: number }) => D.height - 1
 const hsOf = (z: number) => Math.min(5, Math.max(1, 0.85 / z))
 
 export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, settings, selected, entered, api, onOpen, onFold, dirs, onDir, scope }: CanvasProps) {
@@ -146,7 +146,7 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
     const mid = CARD_X + CARD_W / 2
     const xlo = Math.min(-m - 84, mid - W / 2), xhi = Math.max(L.width + m - W, L.width - LANE_W + mid - W / 2)
     const D = dirsRef.current
-    const ylo = (D ? Math.min(TOP, -HEAD_H - hsOf(v.z) * (dirTop(dirRows(D)) + 14)) : TOP) - 70 / v.z
+    const ylo = (D && D.height ? Math.min(TOP, -HEAD_H - hsOf(v.z) * (dirTop(dirRows(D)) + 14)) : TOP) - 70 / v.z
     let bottom = -Infinity
     for (const c of L.columns) if (c.x < v.x + W && c.x + c.lanes * LANE_W > v.x) bottom = Math.max(bottom, c.y1)
     if (bottom === -Infinity) bottom = L.height
@@ -197,7 +197,7 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
     const st = stick.current, fd = fade.current
     if (!st || !fd) return
     const v = view.current, hs = hsOf(v.z), D = dirsRef.current
-    const top = -HEAD_H - hs * (D ? dirTop(dirRows(D)) : HEAD_H + 16)     // world y of the block's top
+    const top = -HEAD_H - hs * (D && D.height ? dirTop(dirRows(D)) : HEAD_H + 16)     // world y of the block's top
     const pad = 58 / v.z
     const shift = Math.max(0, v.y + pad - top)
     st.style.transform = shift ? `translateY(${shift}px)` : ''
@@ -557,16 +557,19 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
         const sp = place(d)
         if (!sp) continue
         spans.push(sp)
+        if (n.depth === 0) continue
         const ky = cy(d.depth) - DIR_LABEL / 2
         paths.push(<path key={`${n.path}>${d.path}`} className="dirwire" data-x0={sp[0]} data-x1={sp[1]} data-y={yb} data-yb={ky} d={`M${(sp[0] + sp[1]) / 2},${yb}V${ky}`} />)
       }
       for (const g of n.groups) {
         const x = colOf.get(g)
+        if (n.depth === 0) { if (x !== undefined) spans.push([x, x]); continue }
         if (x === undefined) continue
         spans.push([x, x])
         paths.push(<path key={`${n.path}>${g}`} className="dirwire" d={`M${x},${yb}V${-HEAD_H - 2}`} />)
       }
       if (!spans.length) return undefined
+      if (n.depth === 0) return [Math.min(...spans.map(s => s[0])), Math.max(...spans.map(s => s[1]))]
       const x0 = Math.min(...spans.map(s => s[0])), x1 = Math.max(...spans.map(s => s[1])), x = (x0 + x1) / 2
       if (x1 > x0) paths.push(<path key={`${n.path}=`} className="dirwire" d={`M${x0},${yb}H${x1}`} />)
       paths.push(<path key={`${n.path}|`} className="dirwire" data-x0={x0} data-x1={x1} data-y={y} data-yb={yb} d={`M${x},${y}V${yb}`} />)
@@ -576,15 +579,7 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
         </div>)
       return [x0, x1]
     }
-    const span = place(dirs.tree), up = parentDir(dirs.tree.path)
-    if (span && up) {                              // the root's parent, above it: a click goes up a folder
-      const x = (span[0] + span[1]) / 2, y = cy(-1) + DIR_LABEL / 2
-      paths.push(<path key="up|" className="dirwire up" data-x0={span[0]} data-x1={span[1]} data-y={y} data-yb={cy(0) - DIR_LABEL / 2} d={`M${x},${y}V${cy(0) - DIR_LABEL / 2}`} />)
-      labels.push(
-        <div key="up" className="dirlabel up" data-x0={span[0]} data-x1={span[1]} style={{ left: x, top: `calc(var(--hs) * ${cy(-1)}px)` }}>
-          <button title={`${up}\nclick: go up to this folder`} onClick={() => onDir?.(up)}>{up.split('/').filter(Boolean).at(-1) ?? '/'}</button>
-        </div>)
-    }
+    place(dirs.tree)
     return (
       <div className="dirtree" style={{ top: -HEAD_H }}>
         <svg width={1} height={1} style={{ overflow: 'visible', position: 'absolute', left: 0, top: 0 }}>

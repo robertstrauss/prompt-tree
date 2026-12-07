@@ -29,6 +29,9 @@ const GEAR = (() => {
   return `M${pts.join('L')}Z`
 })()
 
+const SUN = <svg className="sun" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"><circle cx="8" cy="8" r="2.8" /><path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M3.4 12.6l1.1-1.1M11.5 4.5l1.1-1.1" /></svg>
+const MOON = <svg className="moon" viewBox="0 0 16 16" width="12" height="12" fill="currentColor"><path d="M13.2 10.4A5.6 5.6 0 0 1 5.6 2.8a5.6 5.6 0 1 0 7.6 7.6z" /></svg>
+
 function Switch({ label, hint, on, set }: { label: string; hint?: string; on: boolean; set: (v: boolean) => void }) {
   return (
     <label className="switch">
@@ -68,6 +71,10 @@ export function App() {
   const [open, setOpen] = useState<Open | null>(null)
   const [entered, setEntered] = useState(false)
   const [settings, set] = useSettings()
+  const flag = (key: (typeof LABELS)[number]['key']) => {
+    const l = LABELS.find(x => x.key === key)!
+    return <Switch key={key} label={l.label} hint={l.hint} on={settings[key]} set={v => set(key, v)} />
+  }
   useEffect(() => setDark(settings.dark), [settings.dark])
   const [showSettings, setShowSettings] = useState(false)
   const [newIn, setNewIn] = useState<string | null>(null)      // a new chat's prompt is open, in this folder
@@ -313,18 +320,24 @@ export function App() {
         </div>
         {showSettings && (
           <div className="settings" ref={settingsPane}>
-            <div className="settings-head"><b>Settings</b></div>
-            {LABELS.filter(l => !l.advanced).map(l => <Fragment key={l.key}>
-              <Switch label={l.label} on={settings[l.key]} set={v => set(l.key, v)} />
-              {l.key === 'previews' && settings.previews && <div className="kinds">
-                {KINDS.map(k => <label key={k.key}><input type="checkbox" checked={settings[k.key]} onChange={e => set(k.key, e.target.checked)} />{k.label}</label>)}
-              </div>}
-            </Fragment>)}
+            <div className="settings-head"><b>Settings</b>
+              <button className={`theme${settings.dark ? ' dark' : ''}`} role="switch" aria-checked={settings.dark} title={settings.dark ? 'Dark mode (click for light)' : 'Light mode (click for dark)'}
+                onClick={() => set('dark', !settings.dark)}>{SUN}{MOON}<span className="tknob" /></button>
+            </div>
             <div className="seg-row"><span className="slabel">New prompts</span><DefaultNew value={settings.defaultNew} set={v => set('defaultNew', v)} /></div>
+            {flag('expandCompacted')}
+            {flag('subagents')}
+            <div className="settings-sec">Appearance</div>
             <div className="seg-row"><span className="slabel">Minimap density</span>
               <span className="seg">{([[false, 'Compact'], [true, 'Big visuals']] as const).map(([v, l]) =>
                 <button key={l} className={settings.railVisuals === v ? 'on' : ''} onClick={() => set('railVisuals', v)}>{l}</button>)}</span>
             </div>
+            {flag('hoverPreview')}
+            {flag('dotGrid')}
+            {flag('previews')}
+            {settings.previews && <div className="kinds">
+              {KINDS.map(k => <label key={k.key}><input type="checkbox" checked={settings[k.key]} onChange={e => set(k.key, e.target.checked)} />{k.label}</label>)}
+            </div>}
             <details className="advanced">
               <summary>Advanced</summary>
               {LABELS.filter(l => l.advanced).map(l => <Switch key={l.key} label={l.label} hint={l.hint} on={settings[l.key]} set={v => set(l.key, v)} />)}

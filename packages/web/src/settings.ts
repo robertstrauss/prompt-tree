@@ -52,14 +52,13 @@ export const visualKind = (v: Visual): Flag =>
 
 /** Shown in the settings pane; `advanced` ones sit in a section that must be opened, with a hint. */
 export const LABELS: { key: Flag; label: string; hint?: string; advanced?: boolean }[] = [
-  { key: 'expandCompacted', label: 'Expand all compacted context' },
+  { key: 'expandCompacted', label: 'Show compacted context' },
   { key: 'subagents', label: 'Show subagent branches' },
-  { key: 'automated', label: 'Show automated events', hint: 'Task notifications, slash commands and their output, as thin lines' },
-  { key: 'previews', label: 'Rich previews on cards' },
-  { key: 'cardMeta', label: 'Timestamps and tool counts on cards' },
   { key: 'hoverPreview', label: 'Hover preview' },
   { key: 'dotGrid', label: 'Dot grid' },
-  { key: 'dark', label: 'Dark mode' },
+  { key: 'previews', label: 'Card previews' },
+  { key: 'automated', label: 'Show automated events', advanced: true, hint: 'Task notifications, slash commands and their output, as thin lines' },
+  { key: 'cardMeta', label: 'Timestamps and tool counts on cards', advanced: true },
   { key: 'axisSnap', label: 'Snap scrolling to an axis', advanced: true, hint: 'A scroll close to horizontal or vertical moves along that axis only' },
   { key: 'guessedLinks', label: 'Link headless runs by timing', advanced: true,
     hint: 'Attach `claude -p` runs to the shell call running when they began, when the command does not name the prompt' },

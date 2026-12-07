@@ -31,6 +31,16 @@ button:hover { background: #f0eee9; }
 .settings { position: absolute; z-index: 41; right: 12px; top: 54px; width: 340px; max-height: calc(100% - 70px); overflow: auto; background: #fff;
             border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 14px 40px rgba(0,0,0,.16); padding: 10px 14px; }
 .settings-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
+.settings-sec { margin-top: 8px; padding: 10px 0 2px; border-top: 1px solid #f0eee9; font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.settings-sec + .seg-row { border-top: 0; }
+/* light/dark: a switch with a sun and a moon on its track */
+.theme { position: relative; width: 46px; height: 24px; padding: 0 6px; border-radius: 12px; border: 1px solid var(--line); background: #f1efea;
+         display: flex; align-items: center; justify-content: space-between; color: #8c8c8c; cursor: pointer; }
+.theme .tknob { position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.2);
+                transition: transform .2s ease; transform: translateX(22px); }
+.theme.dark .tknob { transform: none; }   /* the knob covers the mode not in use */
+.theme svg { position: relative; z-index: 1; }
+.theme:not(.dark) .sun, .theme.dark .moon { color: #e0a100; }
 .advanced > summary { cursor: pointer; padding: 8px 0 6px; border-top: 1px solid #f0eee9; color: var(--muted); font-size: 12.5px; }
 .round svg path { stroke-linejoin: round; }
 .switch { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-top: 1px solid #f0eee9; cursor: pointer; }
@@ -142,6 +152,8 @@ button:hover { background: #f0eee9; }
 /* full screen: the title bar sits up in the row of the search box and the buttons */
 .chatview.full .chat-bar { top: 10px; min-height: 36px; padding: 4px 8px 4px 14px; }
 .chatview.full .chat-content { padding-top: 10px; }
+.chat-bar.float { position: absolute; top: 10px; margin: 0; z-index: 7; box-sizing: border-box; }
+.chatview.phase-enter .chat-bar.float, .chatview.phase-exit .chat-bar.float { opacity: 0; transition: opacity .12s; }
 .chat-bar .badge { font-size: 10.5px; }
 .chatview.half .chat-col { width: calc(100% - 74px); min-width: 0; margin-left: 56px; }
 .chatview.half .chat-bar { top: 8px; }
