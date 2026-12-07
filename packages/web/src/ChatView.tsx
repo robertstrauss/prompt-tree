@@ -42,7 +42,9 @@ interface Props {
 }
 
 /** A prompt on its way: what was sent, and the reply as it streams in. */
-interface Pending { after: number; prompt: string; model: string; out: string[]; tools: string[]; error?: string; done?: boolean }
+interface Reply { model: string; out: string[]; tools: string[]; error?: string; done?: boolean; turn?: string }
+/** A prompt being sent, and its replies as they come: one, or one per model when sent to several. */
+interface Pending { after: number; prompt: string; runs: Reply[] }
 const modelOf = (b: { nodes: PathNode[] }) => b.nodes.findLast(n => n.actor?.model && n.actor.model !== '<synthetic>')?.actor?.model
 
 interface Bubble { key: string; turn?: Turn; nodes: PathNode[] }
@@ -95,35 +97,44 @@ export function ChatView({ turn, focus, from, mode, title, turnsById, kids, sett
   const allDrafts = useDrafts()
   const [opened, setOpened] = useState<Set<string>>(new Set())      // "branch here" composers opened (maybe still empty)
   const lastIdx = bubbles.length - 1
-  const stopRun = useRef<(() => void) | null>(null)
-  useEffect(() => () => stopRun.current?.(), [])
-  const send = async (i: number, text: string, model: string, branch: boolean) => {
+  const stopRuns = useRef<(() => void)[]>([])
+  useEffect(() => () => stopRuns.current.forEach(f => f()), [])
+  /** Send to one model, or to several: each its own run and its own branch (the first keeps `branch`,
+   *  the rest always branch, so they are siblings under the same turn). Once all are done, the
+   *  first reply that came opens. */
+  const send = async (i: number, text: string, models: string[], branch: boolean) => {
     const b = bubbles[i], node = b.nodes.at(-1)!, key = b.turn?.id ?? b.key
-    setPending({ after: i, prompt: text, model, out: [], tools: [] })
-    try {
-      const run = await sendPrompt({ tree: node.tree, node: node.id, text, model, branch })
-      drafts.remove(key)
-      setOpened(o => { const n = new Set(o); n.delete(key); return n })
-      if (i < lastIdx) setTimeout(() => setCut(i), 380)            // after the leaving animation
-      requestAnimationFrame(() => { const s = scroller.current; if (s) s.scrollTo({ top: s.scrollHeight, behavior: 'smooth' }) })
-      stopRun.current = runEvents(run, e => {
-        if (e.type === 'pt_text') {                  // a local model: the reply so far
-          setPending(p => p && { ...p, out: [e.text] })
+    setPending({ after: i, prompt: text, runs: models.map(model => ({ model, out: [], tools: [] })) })
+    const upd = (k: number, f: (r: Reply) => Reply) => setPending(p => p && { ...p, runs: p.runs.map((r, j) => (j === k ? f(r) : r)) })
+    let left = models.length
+    const turns: (string | undefined)[] = []          // each run's new turn, in the order of `models`
+    const finished = () => { if (--left) return; const t = turns.find(Boolean); if (t) onSent(t) }
+    const ids = await Promise.all(models.map((model, k) => sendPrompt({ tree: node.tree, node: node.id, text, model, branch: branch || k > 0 })
+      .catch(e => { upd(k, r => ({ ...r, error: (e as Error).message, done: true })); finished(); return null })))
+    if (ids.every(x => x === null)) return
+    drafts.remove(key)
+    setOpened(o => { const n = new Set(o); n.delete(key); return n })
+    if (i < lastIdx) setTimeout(() => setCut(i), 380)            // after the leaving animation
+    requestAnimationFrame(() => { const s = scroller.current; if (s) s.scrollTo({ top: s.scrollHeight, behavior: 'smooth' }) })
+    ids.forEach((run, k) => {
+      if (!run) return
+      stopRuns.current.push(runEvents(run, e => {
+        if (e.type === 'pt_text') {                  // a local model or an API: the reply so far
+          upd(k, r => ({ ...r, out: [e.text] }))
         } else if (e.type === 'assistant') {
           const c = e.message?.content ?? []
           const txt = c.filter((x: any) => x.type === 'text').map((x: any) => x.text).join('\n\n')
           const tools = c.filter((x: any) => x.type === 'tool_use').map((x: any) => x.name)
-          setPending(p => p && { ...p, out: txt ? [...p.out, txt] : p.out, tools: [...p.tools, ...tools] })
+          upd(k, r => ({ ...r, out: txt ? [...r.out, txt] : r.out, tools: [...r.tools, ...tools] }))
         } else if (e.type === 'result' && e.is_error) {
-          setPending(p => p && { ...p, error: String(e.result ?? 'the agent reported an error') })
+          upd(k, r => ({ ...r, error: String(e.result ?? 'the agent reported an error') }))
         } else if (e.type === 'pt_done') {
-          setPending(p => p && { ...p, done: true, error: e.error ?? p.error })
-          if (e.turn && !e.error) onSent(e.turn)
+          upd(k, r => ({ ...r, done: true, error: e.error ?? r.error, turn: e.turn }))
+          if (!e.error) turns[k] = e.turn
+          finished()
         }
-      })
-    } catch (e) {
-      setPending(p => p && { ...p, error: (e as Error).message, done: true })
-    }
+      }))
+    })
   }
 
   // scroll the target near the top once the path is in
@@ -432,15 +443,16 @@ export function ChatView({ turn, focus, from, mode, title, turnsById, kids, sett
                 </Fragment>
               )
             })}
-            {pending && <div className="pending">
-              <div className="bubble sent"><div className="bubble-head"><span className="ts">you · {pending.model.replace(/^claude-/, '')}</span></div>
+            {pending && <div className={`pending${pending.runs.length > 1 ? ' several' : ''}`}>
+              <div className="bubble sent"><div className="bubble-head"><span className="ts">you · {pending.runs.map(r => r.model.replace(/^claude-/, '')).join(', ')}</span></div>
                 <div className="msg user"><Md text={pending.prompt} /></div></div>
-              <div className="bubble reply">
-                {pending.tools.length > 0 && <div className="steps-live">⚒ {pending.tools.length} steps: {[...new Set(pending.tools)].join(', ')}</div>}
-                {pending.out.map((o, k) => <div key={k} className="msg assistant"><Md text={o} /></div>)}
-                {pending.error ? <div className="err">{pending.error}</div>
-                  : !pending.done ? <div className="typing"><span /><span /><span /></div> : null}
-              </div>
+              <div className="replies">{pending.runs.map(r => <div key={r.model} className="bubble reply">
+                {pending.runs.length > 1 && <div className="bubble-head"><span className={`badge ${modelBadge(r.model)?.hue ?? 'other'}`}>{modelBadge(r.model)?.label ?? r.model}</span></div>}
+                {r.tools.length > 0 && <div className="steps-live">⚒ {r.tools.length} steps: {[...new Set(r.tools)].join(', ')}</div>}
+                {r.out.map((o, k) => <div key={k} className="msg assistant"><Md text={o} /></div>)}
+                {r.error ? <div className="err">{r.error}</div>
+                  : !r.done ? <div className="typing"><span /><span /><span /></div> : null}
+              </div>)}</div>
             </div>}
             {nodes && !pending && bubbles.length > 0 && <div className="composer-slot end">
               <Composer draftKey={bubbles[lastIdx].turn?.id ?? bubbles[lastIdx].key} defaultModel={modelOf(bubbles[lastIdx])} atEnd

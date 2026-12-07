@@ -443,3 +443,16 @@ span.src-el > .src-bar { top: -24px; right: auto; left: 0; }
 
 .searchbox .count .sem { margin-left: 5px; color: #b9b4a8; }
 .searchbox .count .sem.on { color: var(--accent); }
+.pending .replies { display: flex; flex-direction: column; gap: 10px; }
+.pending.several .replies { flex-direction: row; align-items: flex-start; overflow-x: auto; }
+.pending.several .replies > .bubble { flex: 1 1 0; min-width: 210px; margin: 0; }
+.composer .several { position: relative; display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.composer .add-model { width: 22px; height: 22px; border-radius: 6px; border: 1px solid var(--line); background: #fff; color: var(--muted); padding: 0; line-height: 1; cursor: pointer; }
+.composer .add-model:hover { color: var(--ink); border-color: #c9c4b8; }
+.composer .also { font-size: 11.5px; background: #f1efea; border-radius: 6px; padding: 1px 2px 1px 7px; white-space: nowrap; }
+.composer .also button { border: 0; background: none; color: var(--muted); padding: 0 4px; cursor: pointer; }
+.several-menu { position: absolute; bottom: 28px; left: 0; z-index: 20; min-width: 220px; max-height: 320px; overflow: auto; background: #fff;
+  border: 1px solid var(--line); border-radius: 9px; box-shadow: 0 8px 24px rgba(0,0,0,.12); padding: 6px 10px 8px; font-size: 12.5px; }
+.several-head { color: var(--muted); font-size: 11.5px; padding: 2px 0 4px; }
+.several-agent { font-weight: 600; font-size: 11.5px; padding: 6px 0 2px; }
+.several-menu label { display: flex; gap: 6px; align-items: center; padding: 2px 0; cursor: pointer; }

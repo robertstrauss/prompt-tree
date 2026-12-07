@@ -94,7 +94,7 @@ export function StickyNote({ id, index, quote, style, defaultModel, send, made, 
             {run?.error && <div className="err">{run.error}</div>}
           </div>
         : <Composer draftKey={id} defaultModel={defaultModel} atEnd={false} dismissable autoFocus
-            onSend={(t, m) => ask(t, m)} onDismiss={onClose} />}
+            single onSend={(t, m) => ask(t, m[0])} onDismiss={onClose} />}
     </div>
   )
 }

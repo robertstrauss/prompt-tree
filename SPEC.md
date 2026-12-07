@@ -127,6 +127,9 @@ then neighbouring nodes. Inferred timestamps are marked `meta.ts_inferred = true
   reply becomes a child of `n`. The canvas shows a model badge where the model changes along a path.
 - A "send to several" option starts one sibling branch per selected model from the same prompt,
   for comparing answers.
+  **Built (2026-12-07):** "+" beside the model picker adds models; the prompt goes to each as its own
+  run and branch (siblings under the turn), the replies stream side by side, and the first to succeed
+  opens when all are done. Not in sticky notes.
 
 ### 2.2 Connections screen (ACP first)
 

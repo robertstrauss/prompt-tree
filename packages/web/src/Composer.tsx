@@ -1,7 +1,8 @@
 // The prompt field, the same wherever it shows: at the end of a chat, or between turns to branch.
 // A rich markdown editor (headings, typeset LaTeX editable as source), the agent and model to send to,
 // and send (⌘↵). Sending somewhere other than the end of the chat, or to another model, starts a
-// branch: the send button shows a branch then. What is typed is a draft, saved as you type.
+// branch: the send button shows a branch then. "+" adds more models: the prompt goes to each, one
+// sibling branch per model, to compare their answers (SPEC §2.1). What is typed is a draft, saved as you type.
 import { useEffect, useRef, useState } from 'react'
 import type { EditorView } from '@codemirror/view'
 import { createEditor } from './editor.ts'
@@ -22,12 +23,13 @@ export interface ComposerProps {
   atEnd: boolean              // after the chat's last turn (else sending branches)
   dismissable?: boolean       // goes away when left empty
   autoFocus?: boolean
+  single?: boolean            // no "send to several" (sticky notes)
   busy?: boolean
-  onSend: (text: string, model: string, branch: boolean) => void
+  onSend: (text: string, models: string[], branch: boolean) => void
   onDismiss?: () => void
 }
 
-export function Composer({ draftKey, defaultModel, atEnd, dismissable, autoFocus, busy, onSend, onDismiss }: ComposerProps) {
+export function Composer({ draftKey, defaultModel, atEnd, dismissable, autoFocus, single, busy, onSend, onDismiss }: ComposerProps) {
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView | null>(null)
   const saved = drafts.get(draftKey)
@@ -36,16 +38,18 @@ export function Composer({ draftKey, defaultModel, atEnd, dismissable, autoFocus
   const [error, setError] = useState<string | null>(null)
   const [model, setModel] = useState(saved?.model || defaultModel || 'claude-opus-5-5')
   const [focused, setFocused] = useState(false)
-  const S = useRef({ text, model }); S.current = { text, model }
-  const branch = !atEnd || (!!defaultModel && model !== defaultModel)
+  const [also, setAlso] = useState<string[]>([])           // send to several: the other models
+  const [picking, setPicking] = useState(false)
+  const S = useRef({ text, model, also }); S.current = { text, model, also }
+  const branch = !atEnd || (!!defaultModel && model !== defaultModel) || also.length > 0
 
   useEffect(() => { agents().then(setList, e => setError((e as Error).message)) }, [])
 
   const save = (t: string, m: string) => { if (t.trim()) drafts.save(draftKey, draftKey, t, m); else drafts.remove(draftKey) }
   const send = () => {
-    const { text: t, model: m } = S.current
+    const { text: t, model: m, also: more } = S.current
     if (!t.trim() || busyRef.current) return
-    onSendRef.current(t, m, branchRef.current)
+    onSendRef.current(t, [m, ...more.filter(x => x !== m)], branchRef.current)
   }
   const busyRef = useRef(busy); busyRef.current = busy
   const onSendRef = useRef(onSend); onSendRef.current = onSend
@@ -78,6 +82,13 @@ export function Composer({ draftKey, defaultModel, atEnd, dismissable, autoFocus
   if (defaultModel && !models.some(m => m.id === defaultModel)) models.unshift(extra(defaultModel))
   if (!models.some(m => m.id === model)) models.push(extra(model))
   const chosen = list?.find(a => a.name === agentOf(model))
+  const label = (id: string) => models.find(m => m.id === id)?.label ?? id.replace(/^claude-/, '')
+  useEffect(() => {
+    if (!picking) return
+    const close = (e: PointerEvent) => { if (!(e.target as HTMLElement).closest?.('.several')) setPicking(false) }
+    addEventListener('pointerdown', close, true)
+    return () => removeEventListener('pointerdown', close, true)
+  }, [picking])
   const unavailable = !!list && !!chosen && !chosen.available
 
   return (
@@ -94,9 +105,21 @@ export function Composer({ draftKey, defaultModel, atEnd, dismissable, autoFocus
           ))}
           {!list && <option value={model}>{model.replace(/^claude-/, '')}</option>}
         </select>
+        {!single && <span className="several">
+          {also.map(m => <span key={m} className="also" title="also sent to this model, as its own branch">+ {label(m)}
+            <button title="Don't send to this one" onClick={() => setAlso(a => a.filter(x => x !== m))}>×</button></span>)}
+          <button className="add-model" title="Send to several models: one branch each, to compare" onClick={() => setPicking(p => !p)}>+</button>
+          {picking && <div className="several-menu">
+            <div className="several-head">Also send to</div>
+            {list?.filter(a => a.available).map(a => <div key={a.id} className="several-group"><div className="several-agent">{a.name}</div>
+              {models.filter(m => m.agent === a.name && m.id !== model).map(m => <label key={m.id}>
+                <input type="checkbox" checked={also.includes(m.id)} onChange={e => setAlso(x => e.target.checked ? [...x, m.id] : x.filter(y => y !== m.id))} />{m.label}</label>)}
+            </div>)}
+          </div>}
+        </span>}
         {error && <span className="composer-err">{error}</span>}
         {unavailable && <span className="composer-err">{chosen!.id === 'claude-code' ? 'claude not found' : chosen!.hint === 'no API key' ? `${chosen!.name}: no API key` : `${chosen!.name} isn't available`}</span>}
-        <span className="composer-hint">{branch ? (atEnd ? 'another model: sends as a branch' : 'sends as a new branch from here') : ''}</span>
+        <span className="composer-hint">{also.length ? `sends to ${also.length + 1} models, a branch each` : branch ? (atEnd ? 'another model: sends as a branch' : 'sends as a new branch from here') : ''}</span>
         <button className="send" disabled={!text.trim() || busy || !!unavailable} onClick={send}
           title={branch ? 'Branch: send with only the context above (⌘↵)' : 'Send (⌘↵)'}>{branch ? BRANCH : ARROW}</button>
       </div>
