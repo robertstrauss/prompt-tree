@@ -95,7 +95,7 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
   // timeline: rows are the distinct timestamps of the cards near the screen horizontally (so gaps
   // don't scale with time, and only what is on screen or about to be makes room)
   const [inView, setInView] = useState('')        // ids of cards near the screen, for the timeline
-  const tl = useRef<{ rank: (ts: string) => number; extra: Set<string>; has: Set<string> } | null>(null)
+  const tl = useRef<{ rank: (ts: string) => number; extra: Set<string>; has: Set<string>; stamps: string[] } | null>(null)
   const L: Layout = useMemo(() => {
     if (!settings.timeline) { tl.current = null; return L0 }
     const near = new Set(inView.split(',').filter(Boolean))
@@ -110,7 +110,7 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
       while (lo < hi) { const m = (lo + hi) >> 1; if (stamps[m] < ts) lo = m + 1; else hi = m }
       return lo
     }
-    tl.current = { rank, extra, has: new Set(stamps) }
+    tl.current = { rank, extra, has: new Set(stamps), stamps }
     const minRows = new Map([...extra].map(ts => [rank(ts), GIT_ROW]))
     return layout(items, { ...opts, rowOf: id => rank(byId.get(id)!.ts), minRows, ...(near.size ? { sizes: (id: string) => near.has(id) } : {}) })
   }, [L0, settings.timeline, inView, extraStamps])  // eslint-disable-line react-hooks/exhaustive-deps
@@ -658,11 +658,55 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
       <span>Continue…</span></div>
   })
 
+  // ---- timeline scrubber (SPEC §4.5): the time under the pointer; a scroll over it steps row by row --
+  const [scrub, setScrub] = useState<string | null>(null)
+  const scrubBox = useRef<HTMLDivElement>(null)
+  const scrubRow = useRef(-1)
+  const rowAt = (wy: number) => {                   // the row whose band holds world y
+    let best = -1, top = -Infinity
+    for (const [r, y] of LR.current.rowY ?? []) if (y <= wy && y > top) { best = r; top = y }
+    return best
+  }
+  const tsOf = (row: number) => tl.current?.stamps[row]
+  const onScrubMove = (e: React.MouseEvent) => {
+    if (!settings.timeline || !host.current) return
+    const v = view.current, wy = (e.clientY - host.current.getBoundingClientRect().top) / v.z + v.y
+    const r = rowAt(wy)
+    scrubRow.current = r
+    const ts = r >= 0 ? tsOf(r) ?? null : null
+    setScrub(prev => (prev === ts ? prev : ts))
+  }
+  useEffect(() => {
+    const el = scrubBox.current
+    if (!el) return
+    let acc = 0
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault()
+      const h = host.current, rowY = LR.current.rowY
+      if (!h || !rowY?.size) return
+      acc += (Math.abs(e.deltaY) > Math.abs(e.deltaX) ? e.deltaY : e.deltaX) * (e.deltaMode ? 16 : 1)
+      const n = Math.trunc(acc / 24)
+      if (!n) return
+      acc -= n * 24
+      const rows = [...rowY.keys()].sort((a, b) => a - b)
+      const v = view.current, mid = v.y + h.clientHeight / 2 / v.z
+      const from = scrubRow.current >= 0 && rowY.has(scrubRow.current) ? scrubRow.current : rowAt(mid)
+      const i = Math.max(0, Math.min(rows.length - 1, rows.indexOf(from) + n))
+      const r = rows[i]
+      scrubRow.current = r
+      view.current = { ...v, y: rowY.get(r)! - h.clientHeight / 2 / v.z }   // that row to the middle
+      setHover(null); apply()
+      setScrub(tsOf(r) ?? null)
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => el.removeEventListener('wheel', onWheel)
+  }, [settings.timeline, entered])                // eslint-disable-line react-hooks/exhaustive-deps
+
   const h = hover && settings.hoverPreview && !entered && byId.get(hover.id)
   return (
     <>
       <div ref={host} className={`canvas ${band}${settings.dotGrid ? ' grid' : ''}${entered ? ' entered' : ''}`}
-        onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp}>
+        onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onMouseMove={onScrubMove}>
         <div ref={layer} className="layer">
           {band !== 'far' && ghosts}
           {/* zero-size with overflow: a world-sized SVG (tens of thousands of px) can exhaust GPU memory */}
@@ -678,6 +722,8 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
           </div>
         </div>
       </div>
+      {settings.timeline && !entered && <div ref={scrubBox} className="scrubber" title="The time under the pointer. Scroll here to step through time row by row">
+        {scrub ? when(scrub) : 'time'}</div>}
       {h && hover && <Popover turn={h} rect={hover.rect} z={view.current.z} onOpen={onOpen} onLeave={() => setHover(null)} />}
     </>
   )
