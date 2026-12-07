@@ -5,7 +5,7 @@ every model lives in one **append-only, timestamped DAG**. It is shown as neat, 
 on a zoomable canvas. You can search it, prune it to what's relevant, and zoom straight into any
 node to keep chatting from it.
 
-Status: draft spec, 2026-12-05; milestones 1–2 built 2026-12-06 (see §11–12), milestone 3 on 2026-12-07 (notes in §1.3, §2.2, §2.3); ideas for later in §14. Items marked **(verify)** are assumptions to check before building.
+Status: draft spec, 2026-12-05; milestones 1–2 built 2026-12-06 (see §11–12), milestone 3 on 2026-12-07 (notes in §1.3, §2.2, §2.3), milestone 4 on 2026-12-07 (note in §4.3); ideas for later in §14. Items marked **(verify)** are assumptions to check before building.
 
 ---
 
@@ -321,6 +321,16 @@ any descendant matches.
 - **Density is kept constant.** Dead branches shrink to thin lines and lanes are re-packed, so matching
   branches move next to each other. Layout changes animate (positions tween, about 200 ms, interruptible).
 - Search runs as you type, debounced. Clearing it animates back to the full tree.
+- **Built (2026-12-07):** exact (FTS5, BM25) plus semantic: each turn's prompt and final answer is
+  embedded by a local embedding model on an OpenAI-compatible endpoint (the first model named like
+  `nomic-embed-text`, `bge`, `e5`…, or `PT_EMBED_MODEL`), cached in `index.sqlite` by the text's hash,
+  and compared by cosine; the two lists merge by reciprocal rank. Cloud endpoints are never used for
+  embeddings. The search box marks semantic matching with ≈ (its tooltip says which model, how far the
+  embedding has got, or why there is none). Dead heads and tails are both drawn as thin lines (no
+  nodules); the LLM re-rank is not built.
+- **Automated events** (task notifications, slash commands without a request, their output, interruption
+  markers) are hidden, their children moved up to the nearest shown turn; the setting "Show automated
+  events" draws them as thin lines like non-matches, previewed on hover, in the tree and the minimap.
 
 ### 4.4 Zoom and gestures
 

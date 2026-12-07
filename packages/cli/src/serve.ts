@@ -9,6 +9,7 @@ import * as agent from './agent.ts'
 import * as local from './local.ts'
 import * as anthropic from './anthropic.ts'
 import * as edit from './edit.ts'
+import { Embeddings, embedModel, fuse } from './embed.ts'
 import { Index, Store, ancestry, claudeCode, graph, path, seedPrompt, transcript, type Graph, type Tree } from '../../core/src/mod.ts'
 
 const WEB = fileURLToPath(new URL('../../web/dist/', import.meta.url))
@@ -39,6 +40,7 @@ export function serve(store: Store, port = 4777) {
     return graphCache!
   }
   let index: Index | null = null
+  let emb: Embeddings | null = null
   let gitCache: { key: string; repos: gitx.Repo[]; calls: gitx.CommitCall[] } | null = null
   const gitInfo = () => {
     const g = currentGraph()
@@ -192,17 +194,33 @@ export function serve(store: Store, port = 4777) {
         res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'max-age=3600' })
         return res.end(gitx.show(knownRepo(url.searchParams.get('repo')), url.searchParams.get('sha') ?? ''))
       }
-      if (p === '/api/search') {                     // full text (FTS5): the turns holding matching nodes
+      if (p === '/api/search') {                     // exact (FTS5) and semantic (local embeddings), merged
         const q = url.searchParams.get('q') ?? ''
         index ??= new Index(store)
         index.sync()
+        emb ??= new Embeddings(index.db)
         const g = currentGraph()
-        const hits = new Map<string, string>()          // turn → snippet
+        const exact = new Map<string, string>()         // turn → snippet
         for (const r of index.search(q, 3000, true)) {
           const t = g.turnAt(r.tree, r.id)
-          if (t && !hits.has(t)) hits.set(t, r.snip)
+          if (t && !exact.has(t)) exact.set(t, r.snip)
         }
-        return json(res, { q, turns: [...hits].map(([id, snip]) => ({ id, snip })) })
+        ;(async () => {
+        const m = await embedModel()
+        let near: string[] = []
+        if (m) {
+          emb!.update(m, g.turns.filter(t => !t.auto).map(t => ({ id: t.id, text: `${t.title}\n\n${t.preview}` })))
+          // the last word may be half typed: wait for a pause in the typing's words before asking
+          if (q.trim().split(/\s+/).length > 1 || q.endsWith(' ')) near = (await emb!.query(m, q).catch(e => { emb!.error = (e as Error).message; return [] })).map(h => h.id)
+        }
+        const title = new Map(g.turns.map(t => [t.id, t.title]))
+        const ids = fuse([...exact.keys()], near).filter(id => title.has(id))
+        return json(res, {
+          q, turns: ids.map(id => ({ id, snip: exact.get(id) ?? `≈ ${title.get(id)}`, ...(exact.has(id) ? {} : { near: true }) })),
+          semantic: m ? { model: m.id, ...emb!.progress, ...(emb!.error ? { error: emb!.error } : {}) } : null,
+        })
+        })().catch(e => json(res, { error: (e as Error).message }, 500))
+        return
       }
       let w = p.match(/^\/api\/turn\/([^/]+)\/([^/]+)\/([^/]+)$/)      // one turn's nodes: first … last
       if (w) {

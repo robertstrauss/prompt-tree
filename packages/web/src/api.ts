@@ -51,10 +51,13 @@ export async function getTurn(tree: string, first: string, last: string): Promis
   return r.json()
 }
 
-export async function search(q: string): Promise<{ id: string; snip: string }[]> {
+export interface SearchHit { id: string; snip: string; near?: boolean }
+/** Semantic search's state: the local embedding model, how many turns it has embedded, any error (null: no model). */
+export type Semantic = { model: string; done: number; total: number; error?: string } | null
+export async function search(q: string): Promise<{ turns: SearchHit[]; semantic: Semantic }> {
   const r = await get(`/api/search?q=${encodeURIComponent(q)}`)
   if (!r.ok) throw await failure(r, 'search')
-  return (await r.json()).turns
+  return r.json()
 }
 
 export interface Repo { root: string; name: string; groups: string[]; last_ts: string }

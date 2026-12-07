@@ -17,7 +17,8 @@ button:hover { background: #f0eee9; }
              border: 1px solid var(--line); border-radius: 18px; padding: 4px 10px; box-shadow: 0 2px 10px rgba(0,0,0,.06); }
 .searchbox input { border: 0; outline: 0; background: none; font: inherit; font-size: 13.5px; width: 260px; }
 .searchbox .glass { color: var(--muted); font-size: 15px; }
-.searchbox .count { color: var(--muted); font-size: 12px; }
+.searchbox .count { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.searchbox:has(.count) input { width: 196px; }
 .searchbox .clear { border: 0; background: none; padding: 0 2px; color: var(--muted); font-size: 16px; line-height: 1; }
 .stats { color: var(--muted); font-size: 12px; background: rgba(246,245,242,.85); padding: 2px 6px; border-radius: 6px; }
 .split .stats { display: none; }
@@ -439,3 +440,6 @@ span.src-el > .src-bar { top: -24px; right: auto; left: 0; }
 .msg:hover .msg-edit { opacity: 1; }
 .msg .msg-edit:hover { color: var(--accent); border-color: var(--line, #ddd8cc); background: #fff; }
 .ep-msg { padding: 4px 8px; }
+
+.searchbox .count .sem { margin-left: 5px; color: #b9b4a8; }
+.searchbox .count .sem.on { color: var(--accent); }

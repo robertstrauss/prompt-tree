@@ -2,7 +2,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { Canvas, type CanvasApi, type OpenOpts } from './Canvas.tsx'
 import { ChatView } from './ChatView.tsx'
 import { DiffView, GitSidebar } from './GitSidebar.tsx'
-import { getDirs, getGraph, getLog, getRepos, getShow, search as searchApi, type Commit, type Graph, type Repo, type Turn } from './api.ts'
+import { getDirs, getGraph, getLog, getRepos, getShow, search as searchApi, type SearchHit, type Semantic, type Commit, type Graph, type Repo, type Turn } from './api.ts'
 import { CARD, prepare, type Item, type Search } from './prepare.ts'
 import { KINDS, LABELS, useSettings } from './settings.ts'
 import { useDrafts } from './drafts.ts'
@@ -36,6 +36,13 @@ function Switch({ label, hint, on, set }: { label: string; hint?: string; on: bo
   )
 }
 
+/** The search count's tooltip: what kind of matching ran. */
+function semanticNote(s: Semantic | undefined): string {
+  if (!s) return 'Exact matches only: no local embedding model found (e.g. `ollama pull nomic-embed-text`, or set PT_EMBED_MODEL)'
+  if (s.error) return `Exact matches only: ${s.model} failed (${s.error})`
+  return `Exact and semantic matches (${s.model}${s.done < s.total ? `, ${s.done} of ${s.total} turns embedded so far` : ''}); ≈ marks turns found by meaning only`
+}
+
 interface Open extends OpenOpts { turn: Turn; key: number }
 
 export function App() {
@@ -58,7 +65,7 @@ export function App() {
   }, [showSettings])
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [q, setQ] = useState('')
-  const [hits, setHits] = useState<{ q: string; list: { id: string; snip: string }[] } | null>(null)
+  const [hits, setHits] = useState<{ q: string; list: SearchHit[]; semantic?: Semantic } | null>(null)
   const [hitAt, setHitAt] = useState(-1)
   const canvas = useRef<CanvasApi | null>(null)
   // git sidebar: repositories, the one shown (followed or pinned), its commits, an open diff
@@ -106,7 +113,7 @@ export function App() {
   useEffect(() => {
     const s = q.trim()
     if (!s) { setHits(null); return }
-    const t = setTimeout(() => searchApi(s).then(list => { setHits({ q: s, list }); setHitAt(-1) }, () => setHits({ q: s, list: [] })), 220)
+    const t = setTimeout(() => searchApi(s).then(r => { setHits({ q: s, list: r.turns, semantic: r.semantic }); setHitAt(-1) }, () => setHits({ q: s, list: [] })), 220)
     return () => clearTimeout(t)
   }, [q])
   const search: Search | null = useMemo(() => (hits ? { hits: new Map(hits.list.map(h => [h.id, h.snip])) } : null), [hits])
@@ -224,7 +231,8 @@ export function App() {
                 if (e.key === 'Escape') { setQ(''); (e.target as HTMLInputElement).blur() }
                 if (e.key === 'Enter') jump(e.shiftKey ? -1 : 1)
               }} />
-            {hits && <span className="count">{hits.list.length ? `${hitAt >= 0 ? `${hitAt + 1} / ` : ''}${hits.list.length} turns` : 'no matches'}</span>}
+            {hits && <span className="count" title={semanticNote(hits.semantic)}>{hits.list.length ? `${hitAt >= 0 ? `${hitAt + 1} / ` : ''}${hits.list.length} turns` : 'no matches'}
+              <span className={`sem${hits.semantic && !hits.semantic.error ? ' on' : ''}`}>{hits.semantic ? (hits.semantic.error ? '≈ !' : hits.semantic.done < hits.semantic.total ? `≈ ${Math.floor(100 * hits.semantic.done / hits.semantic.total)} %` : '≈') : ''}</span></span>}
             {q && <button className="clear" title="Clear (Esc)" onClick={() => setQ('')}>×</button>}
           </div>
           <span className="stats">{conversations} conversations · {items.filter(t => (t.kind as string) !== 'draft').length} turns</span>
