@@ -3,7 +3,7 @@
 import { writeFileSync } from 'node:fs'
 import { parseArgs } from 'node:util'
 import {
-  Store, Index, claudeCode, chatgpt, path, transcript, toAnthropic, toOpenAI, exportTree, preview,
+  Store, Index, claudeCode, chatgpt, codex, path, transcript, toAnthropic, toOpenAI, exportTree, preview,
   type Tree, type Node,
 } from '../../core/src/mod.ts'
 import { serve } from './serve.ts'
@@ -12,6 +12,7 @@ const HELP = `pt — prompt-tree
 
   pt import claude-code [file …]     Claude Code sessions (default: all of ~/.claude/projects); re-run to pick up new turns
   pt import chatgpt <conversations.json>
+  pt import codex [file …]           Codex CLI sessions (default: all of ~/.codex/sessions); re-run to pick up new turns
   pt ls [-n 30]                      trees, most recent first
   pt show <tree|node> [--full]       a tree's branches, or one node
   pt context <node> [--format transcript|json|anthropic|openai]
@@ -72,7 +73,18 @@ function main() {
         const rs = files.flatMap(f => chatgpt.importChatGPT(store, f))
         index()
         console.log(`chatgpt: ${rs.length} conversations, ${rs.reduce((s, r) => s + r.added, 0)} new nodes`)
-      } else die(`unknown source ${kind ?? ''} (claude-code | chatgpt)`)
+      } else if (kind === 'codex') {
+        const list = files.length ? files : codex.sessionFiles()
+        let added = 0, trees = 0
+        for (const f of list) {
+          const r = codex.importCodex(store, f)
+          if (r.skipped) console.error(`pt: ${f}: ${r.skipped}`)
+          if (r.added) trees++
+          added += r.added
+        }
+        index()
+        console.log(`codex: ${list.length} sessions read, ${added} new nodes in ${trees} trees`)
+      } else die(`unknown source ${kind ?? ''} (claude-code | chatgpt | codex)`)
       return
     }
     case 'ls': {
