@@ -22,6 +22,8 @@ import { PdfPage } from './pdf.tsx'
 const RAIL_VIS_W = 244
 /** Full screen: the column's narrowest (pinching out further leaves), the gutter left of it for the spine. */
 const MIN_COL = 380, GUTTER = 56
+/** Pinching out past the smallest column: this much more (in wheel delta) leaves for the tree. */
+const ESCAPE = 16
 const ZOOM_KEY = 'pt.chatZoom'
 /** A column `V` wide in a view `W` wide stays on screen: inside it when it fits, else covering it. */
 function clampLeft(l: number, V: number, W: number) {
@@ -322,7 +324,7 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
   useEffect(() => { localStorage.setItem(ZOOM_KEY, String(Math.max(1, zoom.z))) }, [zoom.z])   // (smaller is on the way out)
   const railW = W > 900 ? (W > 1180 ? 300 : 220) : 0
   const base = Math.max(MIN_COL, Math.min(800, W - GUTTER - railW - 16))          // its width at zoom 1
-  const zMin = Math.min(1, MIN_COL / base)
+  const zMin = Math.min(1, (base + MIN_COL) / 2 / base)                          // halfway down to MIN_COL
   const V = base * Math.max(zMin, zoom.z)
   // centred; in a narrow window the space on the left is used, down to a narrow gutter
   const defLeft = V + GUTTER + railW + 16 <= W ? Math.max(GUTTER, Math.min((W - V) / 2, W - railW - 16 - V)) : clampLeft((W - V) / 2, V, W)
@@ -330,13 +332,23 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
   const overRail = mode === 'full' && colLeft + V > W - railW - 8                 // reaching the minimap: it goes on top
   const geom = useRef({ full: false, base, zMin, defLeft, W }); geom.current = { full: mode === 'full' && W > 0, base, zMin, defLeft, W }
   const zoomRef = useRef(zoom); zoomRef.current = zoom
-  const pendingScroll = useRef<{ y: number; top: number; ratio: number } | null>(null)
+  // During a gesture the content is only transformed (visual position = t + s·layout position), which
+  // the compositor does without layout or a render; a pause commits it as a real zoom, once.
+  const gesture = useRef<{ s: number; tx: number; ty: number; z0: number; l0: number; timer: number; px: number; py: number } | null>(null)
+  // where to scroll after the real zoom, and an element under the pointer to hold still (zoom rounds
+  // each element's size, so over a long chat the arithmetic alone drifts)
+  const pendingScroll = useRef<{ top: number; el: Element | null; y: number } | null>(null)
   useLayoutEffect(() => {
-    const p = pendingScroll.current, s = scroller.current
-    if (!p || !s) return
+    const c = content.current, s = scroller.current
+    if (gesture.current || !c) return
+    c.style.transform = ''; c.style.transformOrigin = ''; c.style.willChange = ''
+    const p = pendingScroll.current
+    if (p && s) {
+      s.scrollTop = p.top
+      if (p.el?.isConnected) s.scrollTop += p.el.getBoundingClientRect().top - p.y
+    }
     pendingScroll.current = null
-    s.scrollTop = (p.top + p.y) * p.ratio - p.y
-  }, [zoom.z])
+  }, [zoom])
   const colStyle: React.CSSProperties | undefined = mode === 'full' && W
     ? { width: base, minWidth: 0, zoom: Math.max(zMin, zoom.z), marginLeft: colLeft / Math.max(zMin, zoom.z) } : undefined
 
@@ -365,13 +377,27 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
     let out = 0, t = 0
     const onWheel = (e: WheelEvent) => {
       const k = e.deltaMode ? 16 : 1, dx = e.deltaX * k, dy = e.deltaY * k
-      const G = geom.current, Z = zoomRef.current, s = scroller.current
+      const G = geom.current, s = scroller.current, c = content.current
+      const C = zoomRef.current, L = gesture.current
+      const Z = L ? { z: L.z0 * L.s, left: L.tx + L.s * L.l0 } : { z: C.z, left: C.left ?? G.defLeft }
+      // move the content by an affine step; a pause commits it
+      const step = (r: number, vx: number, vy: number, dx = 0) => {
+        const px = e.clientX, py = e.clientY
+        if (!s || !c) return
+        const l = gesture.current ?? (gesture.current = { s: 1, tx: 0, ty: 0, z0: C.z, l0: C.left ?? G.defLeft, timer: 0, px: 0, py: 0 })
+        l.s *= r; l.tx = vx * (1 - r) + r * l.tx - dx; l.ty = vy * (1 - r) + r * l.ty
+        l.tx = clampLeft(l.tx + l.s * l.l0, G.base * l.z0 * l.s, G.W) - l.s * l.l0
+        c.style.transformOrigin = '0 0'; c.style.willChange = 'transform'
+        c.style.transform = `translate(${l.tx}px,${l.ty}px) scale(${l.s})`
+        clearTimeout(l.timer)
+        l.px = px; l.py = py
+        l.timer = window.setTimeout(commit, 150)
+      }
       // full screen: a pinch over the column scales it (and its text), around the pointer; two fingers
       // sideways pan it once it is bigger than its smallest. Pinching out at the smallest leaves.
       if (G.full && s && !(e.ctrlKey || e.metaKey) && Math.abs(dx) > Math.abs(dy) && Z.z > G.zMin + 1e-3 && (e.target as HTMLElement).closest?.('.chat-col')) {
         e.preventDefault()
-        const V = G.base * Z.z
-        setZoom({ z: Z.z, left: clampLeft((Z.left ?? G.defLeft) - dx, V, G.W) })
+        step(1, 0, 0, dx)
         return
       }
       if (!(e.ctrlKey || e.metaKey)) return
@@ -379,19 +405,33 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
       const now = performance.now()
       if (now - t > 300) out = 0
       t = now
-      if (G.full && s && !(dy > 0 && Z.z <= G.zMin + 1e-3)) {
-        out = 0
-        const z = Math.max(G.zMin, Math.min(3, Z.z * Math.exp(-dy * 0.01)))
-        if (z === Z.z) return
-        const sr = s.getBoundingClientRect(), x = e.clientX - sr.left, y = e.clientY - sr.top
-        const V = G.base * Z.z, V2 = G.base * z, l = Z.left ?? G.defLeft
-        pendingScroll.current = { y, top: s.scrollTop, ratio: z / Z.z }
-        setZoom({ z, left: clampLeft(x - (x - l) * V2 / V, V2, G.W) })
+      if (G.full && s) {
+        // no commit (a long relayout) while the fingers still move, even with nothing left to scale
+        const L2 = gesture.current
+        if (L2) { clearTimeout(L2.timer); L2.timer = window.setTimeout(commit, 150) }
+        const want = Z.z * Math.exp(-dy * 0.01), z = Math.max(G.zMin, Math.min(3, want))
+        // what a pinch out goes past the smallest counts towards leaving, so one long pinch still leaves
+        out = want < G.zMin ? out + Math.log(G.zMin / want) / 0.01 : 0
+        if (out > ESCAPE) { cancelLive(); exitRef.current(); return }
+        if (Math.abs(z - Z.z) < 1e-6) return
+        const sr = s.getBoundingClientRect()
+        step(z / Z.z, e.clientX - sr.left, e.clientY - sr.top + s.scrollTop)
         return
       }
       out = Math.max(0, out + dy)
-      if (out > 70) exitRef.current()
+      if (out > ESCAPE) exitRef.current()
     }
+    const commit = () => {
+      const l = gesture.current, s = scroller.current
+      if (!l) return
+      gesture.current = null
+      const pad = col.current?.offsetTop ?? 0                   // above the column nothing scales
+      const el = document.elementFromPoint(l.px, l.py)
+      const at = el && content.current?.contains(el) ? el : null
+      pendingScroll.current = s ? { top: s.scrollTop - l.ty + pad * (1 - l.s), el: at, y: at?.getBoundingClientRect().top ?? 0 } : null
+      setZoom({ z: l.z0 * l.s, left: l.tx + l.s * l.l0 })
+    }
+    const cancelLive = () => { if (gesture.current) clearTimeout(gesture.current.timer); gesture.current = null }
     el.addEventListener('wheel', onWheel, { passive: false })
     return () => { removeEventListener('keydown', onKey); el.removeEventListener('wheel', onWheel) }
   }, [])
