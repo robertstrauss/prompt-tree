@@ -369,9 +369,12 @@ export function ChatView({ turn, focus, from, mode, title, turnsById, kids, sett
       wires.push(<circle key={`d${i}`} className={`dot ${m.hue}`} cx={spineX} cy={m.cy} r={6} />)
       const branches = (m.id ? kids.get(m.id) ?? [] : []).filter(k => !onPath.has(k.id) && (settings.subagents || !k.spawn) && !(k.sticky && !k.sticky.dismissed))
       branches.forEach((k, j) => {
-        const ly = m.cy + 26 + j * 36, lx = spineX - 60
+        // beside the canvas there is little room left of the spine: a short wire to a glyph chip that
+        // shows its title on hover
+        const half = mode === 'half'
+        const ly = m.cy + 26 + j * 36, lx = half ? spineX - 14 : spineX - 60
         wires.push(<path key={`w${k.id}`} className={`wire${k.spawn ? ' spawn' : ' branch'}`}
-          d={`M${spineX},${m.cy}C${spineX - 40},${m.cy} ${spineX - 30},${ly} ${lx},${ly}`} />)
+          d={half ? `M${spineX},${m.cy}Q${spineX},${ly} ${lx},${ly}` : `M${spineX},${m.cy}C${spineX - 40},${m.cy} ${spineX - 30},${ly} ${lx},${ly}`} />)
         labels.push(
           <button key={`b${k.id}`} className={`blabel${k.spawn ? ' spawn' : ''}`} style={{ left: lx, top: ly - 14 }}
             title={k.spawn ? SPAWN_TITLE[k.spawn] : 'a branch from this turn: open it'} onClick={() => onOpen(k, { mode, focus: k.first })}>

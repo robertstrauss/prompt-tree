@@ -135,7 +135,7 @@ button:hover { background: #f0eee9; }
 .ghost { position: fixed; z-index: 25; background: #fff; border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,.12); pointer-events: none; }
 .chat-col { position: relative; --cw: min(800px, 100% - 600px); width: var(--cw); min-width: 400px;
             margin-left: max(290px, calc((100% - 300px - var(--cw)) / 2)); }   /* left: branch labels; right: the rail */
-.chatview.half .chat-col { width: calc(100% - 180px); min-width: 0; margin-left: 160px; }
+.chatview.half .chat-col { width: calc(100% - 74px); min-width: 0; margin-left: 56px; }
 .chatview.half .chat-bar { top: 8px; }
 .chatview.half .chat-content { padding-top: 8px; }
 .chat-bar { position: sticky; top: 52px; z-index: 3; display: flex; gap: 8px; align-items: center; padding: 8px 12px; margin-bottom: 14px;
@@ -175,7 +175,8 @@ button:hover { background: #f0eee9; }
           background: #fff; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-shadow: 0 2px 8px rgba(0,0,0,.06); }
 .blabel .glyph { color: var(--muted); }
 .blabel.spawn { border-style: dashed; border-color: #b9b1e6; color: #4b3fa8; }
-.chatview.half .blabel { max-width: 130px; }
+.chatview.half .blabel { max-width: 30px; padding: 0 8px; justify-content: flex-end; z-index: 3; transition: max-width .15s; }
+.chatview.half .blabel:hover { max-width: 320px; transform: translateX(-30px); }
 .plain { font-size: 14px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; margin: .4em 0; }
 .bubble .foldin { font-size: 11px; padding: 0 8px; line-height: 18px; border-radius: 9px; color: var(--muted); }
 
