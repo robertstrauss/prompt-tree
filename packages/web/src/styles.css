@@ -157,7 +157,20 @@ button:hover { background: #f0eee9; }
 .bpart.page { padding: 0; overflow: hidden; }
 .bpart.page .msg.page { margin: 0; }
 .bpart.page .pdfpage { border: 0; border-radius: 0; box-shadow: none; }
-.bubble.current > .bpart:last-of-type { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(47,111,222,.18); }
+.bubble.current > .bpart:last-of-type { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(47,111,222,.18); animation: cur-fade .8s ease 1s forwards; }
+@keyframes cur-fade { to { border-color: var(--line); box-shadow: 0 0 0 2px rgba(47,111,222,0); } }   /* where it opened: shown, then gone */
+/* a branch made from this view: its headline between the turns, indented */
+.bline { display: flex; align-items: center; gap: 8px; width: 80%; margin: -4px 0 18px 20%; height: 32px; padding: 0 12px; border: 1px solid var(--line);
+  border-radius: 10px; background: #fff; font: inherit; font-size: 13px; color: var(--ink); text-align: left; cursor: pointer; box-shadow: 0 1px 3px rgba(0,0,0,.04); }
+.bline:hover { border-color: var(--accent); }
+.bline.spawn { border-style: dashed; border-color: #b9b1e6; }
+.bline .glyph { color: var(--muted); flex: none; }
+.bline .bl-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bline .badge { flex: none; }
+/* where this view left the line it branched off: a wire off the left edge (hover: its title; click: go there) */
+.chat-wires .fork-out { pointer-events: auto; cursor: pointer; }
+.chat-wires .fork-out .hit { fill: none; stroke: transparent; stroke-width: 14; }
+.chat-wires .fork-out:hover .wire { stroke: var(--accent); }
 .bubble.compact > .bpart { background: #f6f4ef; border-style: dashed; }
 /* filtered out by the chat's search: a thin line */
 .bubble.miss { height: 6px; overflow: hidden; margin-bottom: 8px; border-radius: 3px; background: var(--line); cursor: pointer; }
@@ -439,6 +452,7 @@ span.src-el > .src-bar { top: -24px; right: auto; left: 0; }
 .sticky-q .md p, .sticky-a .md p { margin: 4px 0; }
 .sticky-a { border-top: 1px solid #efe4b4; margin-top: 6px; padding-top: 4px; }
 .rail.dim { opacity: .12; }
+.rail.over { z-index: 6; }   /* the column zoomed into it: the minimap stays on top */
 
 /* the editor pane (§2.4): source beside a live preview */
 .ep-back { position: fixed; inset: 0; z-index: 60; background: rgba(29,29,31,.28); display: grid; place-items: center; animation: rise .15s ease-out; }
@@ -587,7 +601,9 @@ span.src-el > .src-bar { top: -24px; right: auto; left: 0; }
 .chatview .chat-wires path, .chatview .chat-wires circle { transition: opacity .3s; }
 .rail.zen .rail-list::before, .rail.zen .rdot, .rail.zen .rtitle, .rail.zen .rthumbs, .rail.zen .rvis { display: none; }
 .rail.zen .ritem { height: 4px; min-height: 0; padding: 0; margin: 0 0 5px; border: 0; border-radius: 2px; background: var(--wire); box-shadow: none; opacity: .55; overflow: hidden; }
-.rail.zen .ritem.cur { background: var(--accent); opacity: 1; }
+.rail.zen { opacity: .45; transition: opacity .25s; }
+.rail.zen:hover { opacity: .9; }
+.rail.zen .ritem.cur { background: var(--ink); opacity: 1; }   /* the current turn: just bolder, no colour */
 .rail.zen .ritem:hover { opacity: 1; }
 
 /* timeline in a chat: rules behind the turns, level with their first line; the time at the left edge */

@@ -5,7 +5,7 @@
 // screen. Entering zooms the canvas into the card until it is the column; leaving (click the
 // background, pinch out, Esc, ✕) zooms back out from the turn on screen.
 import { Fragment, createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { blobUrl, deleteNode, getPath, insertNode, modelBadge, newChat, runEvents, sendPrompt, setSticky, when, type PathNode, type Turn } from './api.ts'
+import { blobUrl, deleteNode, getGraph, getPath, insertNode, modelBadge, newChat, runEvents, sendPrompt, setSticky, when, type PathNode, type Turn } from './api.ts'
 import { Composer, EDITOR } from './Composer.tsx'
 import { drafts, useDrafts } from './drafts.ts'
 import type { Block } from '../../core/src/types.ts'
@@ -20,6 +20,13 @@ import { PdfPage } from './pdf.tsx'
 
 /** The width a minimap visual gets (the rail, less its line and padding). */
 const RAIL_VIS_W = 244
+/** Full screen: the column's narrowest (pinching out further leaves), the gutter left of it for the spine. */
+const MIN_COL = 380, GUTTER = 56
+const ZOOM_KEY = 'pt.chatZoom'
+/** A column `V` wide in a view `W` wide stays on screen: inside it when it fits, else covering it. */
+function clampLeft(l: number, V: number, W: number) {
+  return V <= W - 32 ? Math.max(16, Math.min(W - V - 16, l)) : Math.max(W - V - 16, Math.min(16, l))
+}
 
 interface Props {
   turn: Turn
@@ -91,6 +98,7 @@ const lerp = (a: DOMRect, b: DOMRect, e: number) =>
 
 export function ChatView({ turn, focus, from, mode, compose, title, turnsById, kids, settings, onOpen, zoomCanvas, onLeave, onClosed, onSent, onRefresh, find, zen, onTimeApi, doc }: Props) {
   const [nodes, setNodes] = useState<PathNode[] | null>(null)
+  const nodesRef = useRef(nodes); nodesRef.current = nodes
   const [error, setError] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
   const animated = !!from && mode === 'full'
@@ -301,6 +309,37 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
     zoomCanvas(turn.id, 'in', to.width / CARD_W, (r, e) => setGhost(lerp(r, to, e))).then(() => { setPhase('open'); setGhost(null) })
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
+  // ---- the column's zoom (full screen): its width and text scale together; it can be panned sideways ---
+  const [W, setW] = useState(0)
+  useEffect(() => {
+    const s = scroller.current
+    if (!s) return
+    const ro = new ResizeObserver(() => setW(s.clientWidth))
+    ro.observe(s)
+    return () => ro.disconnect()
+  }, [])
+  const [zoom, setZoom] = useState<{ z: number; left: number | null }>(() => ({ z: Number(localStorage.getItem(ZOOM_KEY)) || 1, left: null }))
+  useEffect(() => { localStorage.setItem(ZOOM_KEY, String(Math.max(1, zoom.z))) }, [zoom.z])   // (smaller is on the way out)
+  const railW = W > 900 ? (W > 1180 ? 300 : 220) : 0
+  const base = Math.max(MIN_COL, Math.min(800, W - GUTTER - railW - 16))          // its width at zoom 1
+  const zMin = Math.min(1, MIN_COL / base)
+  const V = base * Math.max(zMin, zoom.z)
+  // centred; in a narrow window the space on the left is used, down to a narrow gutter
+  const defLeft = V + GUTTER + railW + 16 <= W ? Math.max(GUTTER, Math.min((W - V) / 2, W - railW - 16 - V)) : clampLeft((W - V) / 2, V, W)
+  const colLeft = zoom.left ?? defLeft
+  const overRail = mode === 'full' && colLeft + V > W - railW - 8                 // reaching the minimap: it goes on top
+  const geom = useRef({ full: false, base, zMin, defLeft, W }); geom.current = { full: mode === 'full' && W > 0, base, zMin, defLeft, W }
+  const zoomRef = useRef(zoom); zoomRef.current = zoom
+  const pendingScroll = useRef<{ y: number; top: number; ratio: number } | null>(null)
+  useLayoutEffect(() => {
+    const p = pendingScroll.current, s = scroller.current
+    if (!p || !s) return
+    pendingScroll.current = null
+    s.scrollTop = (p.top + p.y) * p.ratio - p.y
+  }, [zoom.z])
+  const colStyle: React.CSSProperties | undefined = mode === 'full' && W
+    ? { width: base, minWidth: 0, zoom: Math.max(zMin, zoom.z), marginLeft: colLeft / Math.max(zMin, zoom.z) } : undefined
+
   // ---- leave: zoom out from the turn on screen ------------------------------------------------------
   const leaving = useRef(false)
   const exit = () => {
@@ -325,12 +364,32 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
     const el = root.current!
     let out = 0, t = 0
     const onWheel = (e: WheelEvent) => {
+      const k = e.deltaMode ? 16 : 1, dx = e.deltaX * k, dy = e.deltaY * k
+      const G = geom.current, Z = zoomRef.current, s = scroller.current
+      // full screen: a pinch over the column scales it (and its text), around the pointer; two fingers
+      // sideways pan it once it is bigger than its smallest. Pinching out at the smallest leaves.
+      if (G.full && s && !(e.ctrlKey || e.metaKey) && Math.abs(dx) > Math.abs(dy) && Z.z > G.zMin + 1e-3 && (e.target as HTMLElement).closest?.('.chat-col')) {
+        e.preventDefault()
+        const V = G.base * Z.z
+        setZoom({ z: Z.z, left: clampLeft((Z.left ?? G.defLeft) - dx, V, G.W) })
+        return
+      }
       if (!(e.ctrlKey || e.metaKey)) return
       e.preventDefault()
       const now = performance.now()
       if (now - t > 300) out = 0
       t = now
-      out = Math.max(0, out + e.deltaY * (e.deltaMode ? 16 : 1))
+      if (G.full && s && !(dy > 0 && Z.z <= G.zMin + 1e-3)) {
+        out = 0
+        const z = Math.max(G.zMin, Math.min(3, Z.z * Math.exp(-dy * 0.01)))
+        if (z === Z.z) return
+        const sr = s.getBoundingClientRect(), x = e.clientX - sr.left, y = e.clientY - sr.top
+        const V = G.base * Z.z, V2 = G.base * z, l = Z.left ?? G.defLeft
+        pendingScroll.current = { y, top: s.scrollTop, ratio: z / Z.z }
+        setZoom({ z, left: clampLeft(x - (x - l) * V2 / V, V2, G.W) })
+        return
+      }
+      out = Math.max(0, out + dy)
       if (out > 70) exitRef.current()
     }
     el.addEventListener('wheel', onWheel, { passive: false })
@@ -350,15 +409,16 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
   // ---- spine and branch wires (measured from the bubbles) -------------------------------------------
   const [marks, setMarks] = useState<{ id?: string; index: number; cy: number; top: number; h: number; left: number; hue: string }[]>([])
   const [slots, setSlots] = useState<{ index: number; top: number; left: number }[]>([])     // "branch here" prompts
+  const [blines, setBlines] = useState<{ id: string; index: number; top: number; left: number; h: number; spawn: boolean }[]>([])   // branches, inline
   const [noteAt, setNoteAt] = useState<{ id: string; top: number; anchor: number }[]>([])    // sticky notes, placed
   const [colRight, setColRight] = useState(0)
   // ---- sticky notes (§3.1): a passage selected, a side question beside it ---------------------------
   // open: asked here, maybe not sent yet (kept as drafts); kept: branches made from a sticky note
-  const [notes, setNotes] = useState<{ key: string; index: number; quote: string; y?: number; kind?: NoteKind }[]>(() => {
+  const [notes, setNotes] = useState<{ key: string; turn: string; index: number; quote: string; y?: number; kind?: NoteKind }[]>(() => {
     const qs = stickyQuotes.all()
     return Object.entries(qs).flatMap(([key, q]) => {
       const i = bubbles.findIndex(b => (b.turn?.id ?? b.key) === q.turn)
-      return i >= 0 ? [{ key, index: i, quote: q.quote, kind: q.kind }] : []
+      return i >= 0 ? [{ key, turn: q.turn, index: i, quote: q.quote, kind: q.kind }] : []
     })
   })
   useEffect(() => {                                    // (the path arrives after the first render)
@@ -367,9 +427,12 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
       const have = new Set(prev.map(n => n.key))
       const more = Object.entries(qs).flatMap(([key, q]) => {
         const i = bubbles.findIndex(b => (b.turn?.id ?? b.key) === q.turn)
-        return i >= 0 && !have.has(key) ? [{ key, index: i, quote: q.quote, kind: q.kind }] : []
+        return i >= 0 && !have.has(key) ? [{ key, turn: q.turn, index: i, quote: q.quote, kind: q.kind }] : []
       })
-      return more.length ? [...prev, ...more] : prev
+      // the path may have changed (a note inserted above, a turn deleted): each note stays at its turn
+      const moved = prev.map(n => { const i = bubbles.findIndex(b => (b.turn?.id ?? b.key) === n.turn); return i === n.index ? n : { ...n, index: i } }).filter(n => n.index >= 0)
+      const same = moved.length === prev.length && moved.every((n, k) => n === prev[k])
+      return more.length || !same ? [...moved, ...more] : prev
     })
   }, [bubbles])
   const kept = useMemo(() => shown.flatMap((b, k) => (b.turn ? kids.get(b.turn.id) ?? [] : [])
@@ -412,7 +475,7 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
     const b = bubbles[index], turnKey = b.turn?.id ?? b.key
     const key = `sticky:${turnKey}:${kind}:${hash(quote)}`
     stickyQuotes.set(key, { turn: turnKey, quote, kind })
-    setNotes(n => (n.some(x => x.key === key) ? n : [...n, { key, index, quote, y, kind }]))
+    setNotes(n => (n.some(x => x.key === key) ? n : [...n, { key, turn: turnKey, index, quote, y, kind }]))
     setAsk(null)
     getSelection()?.removeAllRanges()
   }
@@ -453,7 +516,18 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
     copyContent: n => { localStorage.removeItem(CLIP); navigator.clipboard?.writeText(textOf(n)).catch(() => {}) },
     del: n => {
       const t = window.setTimeout(async () => {
-        try { await deleteNode({ tree: n.tree, node: n.id }); await reload() } catch (e) { setError((e as Error).message) }
+        try {
+          await deleteNode({ tree: n.tree, node: n.id })
+          // the end of this path is gone (a branch's only note, say): back to where it came from, at the
+          // turn it started from; a tree of its own: back to the explorer
+          if (n.id === nodesRef.current?.at(-1)?.id || n.id === turn.last) {
+            const p = n.parents[0], g = p ? await getGraph() : null
+            const t = g?.turns.find(x => x.tree === n.tree && (x.last === p || x.first === p))
+            if (t) onSent(t.id); else { await onRefresh(); exitRef.current() }
+            return
+          }
+          await reload()
+        } catch (e) { setError((e as Error).message) }
         setDeleting(d => { const m = new Map(d); m.delete(n.id); return m })
       }, 5000)
       setDeleting(d => new Map(d).set(n.id, t))
@@ -532,11 +606,15 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
         return { index: Number(e.dataset.after), top: Math.round(r.top - o.top), left: Math.round(r.left - o.left) }
       })
       setSlots(prev => (JSON.stringify(prev) === JSON.stringify(sl) ? prev : sl))
+      const bl = [...c.querySelectorAll<HTMLElement>('.bline[data-id]')].map(e => {
+        const r = e.getBoundingClientRect()
+        return { id: e.dataset.id!, index: Number(e.dataset.after), top: Math.round(r.top - o.top), left: Math.round(r.left - o.left), h: Math.round(r.height), spawn: e.classList.contains('spawn') }
+      })
+      setBlines(prev => (JSON.stringify(prev) === JSON.stringify(bl) ? prev : bl))
       const cr = col.current ? Math.round(col.current.getBoundingClientRect().right - o.left) : 0
       setColRight(prev => (prev === cr ? prev : cr))
       // notes: level with their passage, stacked without overlapping
-      const want = [...c.querySelectorAll<HTMLElement>('.sticky[data-id], .blabel.right[data-id]')].map(e => {
-        if (e.classList.contains('blabel')) return { id: e.dataset.id!, anchor: Number(e.dataset.cy), h: e.offsetHeight }
+      const want = [...c.querySelectorAll<HTMLElement>('.sticky[data-id]')].map(e => {
         const b = c.querySelector<HTMLElement>(`.bubble[data-index="${e.dataset.index}"]`)
         const anchor = b ? anchorY(b, e.dataset.quote ?? '') - o.top : 0
         return { id: e.dataset.id!, anchor: Math.round(anchor), h: e.offsetHeight }
@@ -550,7 +628,7 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
     ro.observe(c)
     c.querySelectorAll('.sticky').forEach(e => ro.observe(e))
     return () => ro.disconnect()
-  }, [shown, notes, kept, opened, allDrafts, kids])
+  }, [shown, notes, kept, opened, allDrafts, kids, zoom, W])
 
   // ---- timeline for the git sidebar: a time's y is between the rules of the turns around it ----------
   const marksRef = useRef(marks); marksRef.current = marks
@@ -603,34 +681,40 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
     return n
   }
   const rank = (a: Turn, b: Turn) => +!!a.spawn - +!!b.spawn || size(b) - size(a) || (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : a.id < b.id ? -1 : 1)
+  // each turn's branches not on this path: ranked as the canvas ranks a fork's children (the one with most
+  // descendants carries on its lane; ties: the earliest), the ones before this view's are the line it
+  // branched off (`forks`); the others were made from it (`inline`)
+  const forks = new Map<number, Turn[]>(), inline = new Map<number, Turn[]>()
+  shown.forEach((b, k) => {
+    const i = first + k, next = bubbles[i + 1]?.turn
+    const bs = (b.turn ? kids.get(b.turn.id) ?? [] : []).filter(x => !onPath.has(x.id) && (settings.subagents || !x.spawn) && !(x.sticky && !x.sticky.dismissed))
+    const f = bs.filter(x => !!next && rank(x, next) < 0)
+    if (f.length) forks.set(i, f)
+    const o = bs.filter(x => !f.includes(x))
+    if (o.length) inline.set(i, o)
+  })
   const wires: React.ReactNode[] = [], labels: React.ReactNode[] = []
-  const right: { k: Turn; m: (typeof marks)[number] }[] = []
   if (marks.length) {
     wires.push(<path key="spine" className="spine" d={`M${spineX},${marks[0].cy}V${marks.at(-1)!.cy}`} />)
     marks.forEach((m, i) => {
       wires.push(<circle key={`d${i}`} className={`dot ${m.hue}`} cx={spineX} cy={m.cy} r={6} />)
-      const branches = (m.id ? kids.get(m.id) ?? [] : []).filter(k => !onPath.has(k.id) && (settings.subagents || !k.spawn) && !(k.sticky && !k.sticky.dismissed))
-      // the line this view branched off from (older than the turn it continues with) stays on the left;
-      // branches made from this view go to the right, with the notes
-      // ranked as the canvas ranks a fork's children (the one with most descendants carries on its lane;
-      // ties: the earliest): the ones ranked before this view's are what it branched off
-      const next = bubbles[m.index + 1]?.turn
-      const from = (k: Turn) => !!next && rank(k, next) < 0
-      for (const k of branches.filter(k => !from(k))) right.push({ k, m })
-      branches.filter(from).forEach((k, j) => {
-        // beside the canvas there is little room left of the spine: a short wire to a glyph chip that
-        // shows its title on hover
-        const half = mode === 'half'
-        const ly = m.cy + 26 + j * 36, lx = half ? spineX - 14 : spineX - 60
-        wires.push(<path key={`w${k.id}`} className={`wire${k.spawn ? ' spawn' : ' branch'}`}
-          d={half ? `M${spineX},${m.cy}Q${spineX},${ly} ${lx},${ly}` : `M${spineX},${m.cy}C${spineX - 40},${m.cy} ${spineX - 30},${ly} ${lx},${ly}`} />)
-        labels.push(
-          <button key={`b${k.id}`} className={`blabel${k.spawn ? ' spawn' : ''}`} style={{ left: lx, top: ly - 14 }}
-            title={k.spawn ? SPAWN_TITLE[k.spawn] : 'a branch from this turn: open it'} onClick={() => onOpen(k, { mode, focus: k.first })}>
-            {k.title.slice(0, 70) || '(empty)'}<span className="glyph">{k.spawn ? '↲' : k.sticky ? '🗒' : '⑂'}</span>
-          </button>)
+      // where this view left the line it branched off: a wire off the screen to the left (its title on
+      // hover; a click goes back to that line, at this turn)
+      ;(forks.get(m.index) ?? []).forEach((k, j) => {
+        const y = m.cy + 18 + j * 14, d = `M${spineX},${m.cy}C${spineX - 30},${m.cy} ${spineX - 40},${y} -20,${y}`
+        const fork = bubbles[m.index]?.turn
+        wires.push(<g key={`f${k.id}`} className="fork-out" onClick={() => onOpen(k, { mode, focus: fork?.last ?? k.first })}>
+          <title>{`branched off from: ${k.title || '(empty)'}`}</title>
+          <path className={`wire${k.spawn ? ' spawn' : ' branch'}`} d={d} /><path className="hit" d={d} /></g>)
       })
     })
+  }
+  // branches made from this view: a headline between the turns, indented, off the spine
+  for (const bl of blines) {
+    const m = marks.find(x => x.index === bl.index)
+    if (!m) continue
+    const y = bl.top + bl.h / 2, r = 14
+    wires.push(<path key={`bl${bl.id}`} className={`wire${bl.spawn ? ' spawn' : ' branch'}`} d={`M${spineX},${m.cy}V${y - r}Q${spineX},${y} ${spineX + r},${y}H${bl.left}`} />)
   }
 
   // a "branch here" prompt leaves the spine at its turn, like the branch it will make
@@ -647,17 +731,7 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
     const a = noteAt.find(x => x.id === id)
     return { left: noteX, top: a?.top ?? (y ?? 0) - 14, visibility: a || y !== undefined ? 'visible' : 'hidden' }
   }
-  for (const { k, m } of right) {
-    const a = noteAt.find(x => x.id === k.id), y = (a?.top ?? m.cy - 14) + 14
-    under.push(<path key={`r${k.id}`} className={`wire${k.spawn ? ' spawn' : ' branch'}`} d={`M${spineX},${m.cy}C${spineX + 80},${m.cy} ${noteX - 140},${y} ${noteX},${y}`} />)
-    labels.push(
-      <button key={`b${k.id}`} className={`blabel right${k.spawn ? ' spawn' : ''}`} data-id={k.id} data-cy={m.cy} style={place(k.id, m.cy)}
-        title={k.spawn ? SPAWN_TITLE[k.spawn] : 'a branch from this turn: open it'} onClick={() => onOpen(k, { mode, focus: k.first })}>
-        <span className="glyph">{k.spawn ? '↲' : '⑂'}</span>{k.title.slice(0, 70) || '(empty)'}
-      </button>)
-  }
   for (const na of noteAt) {
-    if (right.some(r => r.k.id === na.id)) continue
     const idx = [...notes.map(n => ({ id: n.key, index: n.index })), ...kept.map(k => ({ id: k.t.id, index: k.index }))].find(n => n.id === na.id)?.index
     const m = marks.find(x => x.index === idx)
     if (!m) continue
@@ -675,7 +749,7 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
           {rules.map(r => <div key={r.key} className="trule" style={{ top: r.y }}><span>{when(r.ts)}</span></div>)}
           <svg className="chat-wires under" width={1} height={1}>{under}</svg>
           <Ops.Provider value={ops}><EditOpener.Provider value={setEditing}><PromptEditor.Provider value={editPrompt}>
-          <div ref={col} className="chat-col">
+          <div ref={col} className="chat-col" style={colStyle}>
             <div className="chat-bar">
               <span className="chat-title">{title ?? turn.title}</span>
               {models.map(m => <span key={m.label} className={`badge ${m.hue}`}>{m.label}</span>)}
@@ -699,6 +773,11 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
                     fold={fold} onFold={() => setStart(fold === 'folded' ? compactBefore(i - 1) : i)}
                     onBranch={i < lastIdx && !pending ? () => setOpened(o => new Set(o).add(key)) : undefined}
                     miss={!!findIdx && !findIdx.includes(i) && !reveal.has(i)} onReveal={() => setReveal(r => new Set(r).add(i))} />
+                  {inline.get(i)?.map(k => <button key={k.id} className={`bline${k.spawn ? ' spawn' : ''}`} data-id={k.id} data-after={i}
+                    title={k.spawn ? SPAWN_TITLE[k.spawn] : 'a branch from this turn: open it'} onClick={e => { e.stopPropagation(); onOpen(k, { mode, focus: k.first }) }}>
+                    <span className="glyph">{k.spawn ? '↲' : '⑂'}</span><span className="bl-title">{k.title || '(empty)'}</span>
+                    {(() => { const x = modelBadge(k.models?.[0]); return x && <span className={`badge ${x.hue}`}>{x.label}</span> })()}
+                  </button>)}
                   {midDraft && <div className="composer-slot mid" data-after={i}>
                     <Composer draftKey={key} defaultModel={doc ? EDITOR : modelOf(b)} atEnd={false} dismissable autoFocus={opened.has(key)}
                       onSend={(t, m, br) => (doc && m.length === 1 && m[0] === EDITOR ? insert(i, t) : send(i, t, m, br))}
@@ -748,14 +827,14 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
       </div>
       {editing && <EditorPane e={editing} onClose={() => setEditing(null)}
         onSaved={turn => { setEditing(null); if (turn) onSent(turn); else reload() }} />}
-      {mode === 'full' && bubbles.length > 0 && <Rail zen={zen} settings={settings} bubbles={bubbles} cur={cur} first={first} onJump={jumpTo} />}
+      {mode === 'full' && bubbles.length > 0 && <Rail over={overRail} zen={zen} settings={settings} bubbles={bubbles} cur={cur} first={first} onJump={jumpTo} />}
     </div>
   )
 }
 
 /** The prompt rail: every turn of this chat (compacted ones too) as a small card, centred on the turn
  *  on screen. A wheel over it steps turn by turn, faster as you scroll faster; a click jumps there. */
-function Rail({ bubbles, cur, first, onJump, dim, zen, settings }: { bubbles: Bubble[]; cur: { i: number; f: number }; first: number; onJump: (i: number) => void; dim?: boolean; zen?: boolean; settings: Settings }) {
+function Rail({ bubbles, cur, first, onJump, dim, zen, over, settings }: { bubbles: Bubble[]; cur: { i: number; f: number }; first: number; onJump: (i: number) => void; dim?: boolean; zen?: boolean; over?: boolean; settings: Settings }) {
   const box = useRef<HTMLDivElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const [shift, setShift] = useState(0)
@@ -784,7 +863,7 @@ function Rail({ bubbles, cur, first, onJump, dim, zen, settings }: { bubbles: Bu
   }
   const aim = useRef({ i: 0, t: 0 })
   return (
-    <div ref={box} className={`rail${dim && !zen ? ' dim' : ''}${zen ? ' zen' : ''}`} onWheel={onWheel}>
+    <div ref={box} className={`rail${dim && !zen ? ' dim' : ''}${zen ? ' zen' : ''}${over ? ' over' : ''}`} onWheel={onWheel}>
       <div ref={list} className="rail-list" style={{ transform: `translateY(${shift}px)` }}>
         {bubbles.map((b, i) => {
           const t = b.turn

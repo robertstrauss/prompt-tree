@@ -23,6 +23,18 @@ export const stickyQuotes = {
 /** The DOM range of a passage in an element, matched with whitespace collapsed (a selection's text and
  *  the DOM's differ in spacing); if the whole passage isn't found (math, say), its first 40 characters. */
 export function rangeOf(root: HTMLElement, quote: string): Range | null {
+  // a turn's bubble: its reply first (the prompt above it may quote the same words)
+  if (root.classList.contains('bubble')) {
+    for (const part of [...root.querySelectorAll<HTMLElement>(':scope > .bpart:not(.prompt)'), root]) {
+      const r = rangeIn(part, quote)
+      if (r) return r
+    }
+    return null
+  }
+  return rangeIn(root, quote)
+}
+
+function rangeIn(root: HTMLElement, quote: string): Range | null {
   const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
     acceptNode: n => ((n.parentElement?.closest('.katex-mathml, .src-bar, .msg-edit, button') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT)),
   })
@@ -37,8 +49,12 @@ export function rangeOf(root: HTMLElement, quote: string): Range | null {
       at.push({ n, o: i })
     }
   }
+  // the whole passage; else its start; else (a selection across math holds the formula's source too)
+  // the first piece of it that is in the text
   const q = quote.replace(/\s+/g, '')
-  for (const want of [q, q.slice(0, 40)]) {
+  const pieces = [q, q.slice(0, 40), q.slice(0, 16)]
+  for (let i = 0; i + 12 <= q.length && pieces.length < 60; i += 6) pieces.push(q.slice(i, i + 12))
+  for (const want of pieces) {
     if (!want) continue
     const i = all.indexOf(want)
     if (i < 0) continue
