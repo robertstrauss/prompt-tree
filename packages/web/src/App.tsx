@@ -2,13 +2,14 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { Canvas, type CanvasApi, type OpenOpts } from './Canvas.tsx'
 import { ChatView } from './ChatView.tsx'
 import { DiffView, GitSidebar } from './GitSidebar.tsx'
-import { getDirs, getGraph, getLog, getRepos, getShow, search as searchApi, type SearchHit, type Semantic, type Commit, type Graph, type Repo, type Turn } from './api.ts'
+import { getDirs, getGraph, getLog, getRepos, getShow, search as searchApi, getAgents, type Agent, type SearchHit, type Semantic, type Commit, type Graph, type Repo, type Turn } from './api.ts'
 import { CARD, prepare, type Item, type Search } from './prepare.ts'
 import { KINDS, LABELS, useSettings } from './settings.ts'
 import { useDrafts } from './drafts.ts'
 import { oneLine } from '../../core/src/turns.ts'
 import { commonDir, dirTree, within } from './dirtree.ts'
 import { RootPicker, tilde } from './RootPicker.tsx'
+import { NewChat } from './NewChat.tsx'
 
 // the root folder ('' = every chat, coding or not); unset: the folder holding every session's
 const ROOT_KEY = 'pt.root'
@@ -43,6 +44,20 @@ function semanticNote(s: Semantic | undefined): string {
   return `Exact and semantic matches (${s.model}${s.done < s.total ? `, ${s.done} of ${s.total} turns embedded so far` : ''}); ≈ marks turns found by meaning only`
 }
 
+/** The settings' "new prompt sends to": the shell, the editor, or an agent's model. */
+function DefaultNew({ value, set }: { value: string; set: (v: string) => void }) {
+  const [list, setList] = useState<Agent[]>([])
+  useEffect(() => { getAgents().then(setList, () => {}) }, [])
+  return (
+    <select className="defnew" value={value} onChange={e => set(e.target.value)} title="What a new chat's prompt field sends to; in a chat, fields keep the chat's own">
+      <option value="shell">Shell</option>
+      <option value="editor">Editor (note)</option>
+      {list.filter(a => a.available).map(a => <optgroup key={a.id} label={a.name}>{a.models.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}</optgroup>)}
+      {!list.some(a => a.models.some(m => m.id === value)) && !['shell', 'editor'].includes(value) && <option value={value}>{value}</option>}
+    </select>
+  )
+}
+
 interface Open extends OpenOpts { turn: Turn; key: number }
 
 export function App() {
@@ -52,6 +67,7 @@ export function App() {
   const [entered, setEntered] = useState(false)
   const [settings, set] = useSettings()
   const [showSettings, setShowSettings] = useState(false)
+  const [newIn, setNewIn] = useState<string | null>(null)      // a new chat's prompt is open, in this folder
   const settingsPane = useRef<HTMLDivElement>(null)
   const settingsButton = useRef<HTMLButtonElement>(null)
   useEffect(() => {                                  // a click anywhere else closes the settings
@@ -215,7 +231,7 @@ export function App() {
   if (!g) return <div className="boot">loading…</div>
   const conversations = new Set(items.map(t => t.group)).size
   const chat = open && (
-    <ChatView key={open.key} turn={open.turn} focus={open.focus} from={open.from} mode={open.mode} title={g.trees.find(t => t.id === open.turn.group)?.title} turnsById={turnsById} kids={kids}
+    <ChatView key={open.key} turn={open.turn} focus={open.focus} from={open.from} mode={open.mode} compose={open.compose} title={g.trees.find(t => t.id === open.turn.group)?.title} turnsById={turnsById} kids={kids}
       settings={settings} onOpen={onOpen} zoomCanvas={zoomCanvas} onLeave={onLeave} onClosed={onClosed} onSent={onSent} onRefresh={onRefresh} />
   )
   return (
@@ -257,6 +273,7 @@ export function App() {
                 {KINDS.map(k => <label key={k.key}><input type="checkbox" checked={settings[k.key]} onChange={e => set(k.key, e.target.checked)} />{k.label}</label>)}
               </div>}
             </Fragment>)}
+            <div className="seg-row"><span className="slabel">New prompt sends to</span><DefaultNew value={settings.defaultNew} set={v => set('defaultNew', v)} /></div>
             <div className="seg-row"><span className="slabel">Minimap density</span>
               <span className="seg">{([[false, 'Compact'], [true, 'Big visuals']] as const).map(([v, l]) =>
                 <button key={l} className={settings.railVisuals === v ? 'on' : ''} onClick={() => set('railVisuals', v)}>{l}</button>)}</span>
@@ -270,7 +287,13 @@ export function App() {
         )}
         <Canvas items={items} extraStamps={gitStamps} commitsByTurn={commitsByTurn} onCommit={openDiff} trees={g.trees} settings={settings} selected={open?.turn.id} entered={entered} api={canvas}
           onOpen={onOpen} onFold={onFold} dirs={dirs} onDir={pickRoot} />
-        {!open || open.mode !== 'full' ? <RootPicker root={root} home={home} cwds={[...cwdOf.values()]} onPick={pickRoot} /> : null}
+        {!open || open.mode !== 'full' ? <RootPicker root={root} home={home} cwds={[...cwdOf.values()]} onPick={pickRoot} onNew={setNewIn} /> : null}
+        {newIn !== null && (!open || open.mode !== 'full') && <NewChat key={newIn} dir={newIn} home={home} onClose={() => setNewIn(null)}
+          onStarted={turn => getGraph().then(ng => {
+            setG(ng); setNewIn(null)
+            const t = ng.turns.find(x => x.id === turn)
+            if (t) { setOpen({ mode: 'full', turn: t, focus: t.last, key: ++openKey.current }); setEntered(true) }
+          })} />}
         {open?.mode === 'full' && chat}
         {diff && <DiffView sha={diff.sha} text={diff.text} onClose={() => setDiff(null)} />}
       </div>

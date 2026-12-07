@@ -3,7 +3,7 @@
 // transform is written straight to the DOM on every input event; React re-renders only when the set
 // of visible cards or the zoom band changes. Zooming in past the closest zoom on a card enters it (§5).
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
-import { layout, type Layout } from '../../core/src/layout.ts'
+import { layout, type Layout, type Placed } from '../../core/src/layout.ts'
 import type { Visual } from '../../core/src/turns.ts'
 import { blobUrl, getTurn, modelBadge, prefetchPath, when, type PathNode, type TreeMeta, type Turn } from './api.ts'
 import { CARD, previewOf, type Item } from './prepare.ts'
@@ -27,7 +27,7 @@ interface View { x: number; y: number; z: number }     // screen = (world - (x, 
 type Band = 'far' | 'mid' | 'near'
 const bandOf = (z: number): Band => (z < FAR ? 'far' : z < 1.4 ? 'mid' : 'near')
 
-export interface OpenOpts { mode: 'full' | 'half'; focus?: string; from?: DOMRect }
+export interface OpenOpts { mode: 'full' | 'half'; focus?: string; from?: DOMRect; /** focus the prompt at the chat's end */ compose?: boolean }
 export interface CanvasApi {
   /** Center a card at zoom z (default: keep zoom); returns its screen rect. */
   focus: (id: string, z?: number) => DOMRect | null
@@ -67,6 +67,10 @@ export interface CanvasProps {
 // folder tree above the headers, in header units (scaled by --hs with them, from the headers' bottom)
 const HEAD_H = 34, DIR_ROW = 40, DIR_LABEL = 18
 const dirTop = (height: number) => HEAD_H + 22 + height * DIR_ROW + DIR_LABEL     // above the headers' bottom
+/** The root's parent folder (drawn above the root, to go up), if it has one. */
+const parentDir = (p: string) => (p === '/' || !p ? null : p.replace(/\/[^/]+\/?$/, '') || '/')
+/** Rows the folder tree takes: its own, and one for the root's parent. */
+const dirRows = (D: { tree: DirNode; height: number }) => D.height + (parentDir(D.tree.path) ? 1 : 0)
 const hsOf = (z: number) => Math.min(5, Math.max(1, 0.85 / z))
 
 export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, settings, selected, entered, api, onOpen, onFold, dirs, onDir }: CanvasProps) {
@@ -139,7 +143,7 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
     const mid = CARD_X + CARD_W / 2
     const xlo = Math.min(-m - 84, mid - W / 2), xhi = Math.max(L.width + m - W, L.width - LANE_W + mid - W / 2)
     const D = dirsRef.current
-    const ylo = (D ? Math.min(TOP, -HEAD_H - hsOf(v.z) * (dirTop(D.height) + 14)) : TOP) - 70 / v.z
+    const ylo = (D ? Math.min(TOP, -HEAD_H - hsOf(v.z) * (dirTop(dirRows(D)) + 14)) : TOP) - 70 / v.z
     let bottom = -Infinity
     for (const c of L.columns) if (c.x < v.x + W && c.x + c.lanes * LANE_W > v.x) bottom = Math.max(bottom, c.y1)
     if (bottom === -Infinity) bottom = L.height
@@ -190,7 +194,7 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
     const st = stick.current, fd = fade.current
     if (!st || !fd) return
     const v = view.current, hs = hsOf(v.z), D = dirsRef.current
-    const top = -HEAD_H - hs * (D ? dirTop(D.height) : HEAD_H + 16)     // world y of the block's top
+    const top = -HEAD_H - hs * (D ? dirTop(dirRows(D)) : HEAD_H + 16)     // world y of the block's top
     const pad = 58 / v.z
     const shift = Math.max(0, v.y + pad - top)
     st.style.transform = shift ? `translateY(${shift}px)` : ''
@@ -444,7 +448,7 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
   // drag the background to pan
   const drag = useRef<{ x: number; y: number; vx: number; vy: number } | null>(null)
   const onPointerDown = (e: React.PointerEvent) => {
-    if (e.button !== 0 || (e.target as HTMLElement).closest('.card, .pop, button')) return
+    if (e.button !== 0 || (e.target as HTMLElement).closest('.card, .pop, button, .ghostcard')) return
     drag.current = { x: e.clientX, y: e.clientY, vx: view.current.x, vy: view.current.y }
     ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
   }
@@ -565,7 +569,15 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
         </div>)
       return [x0, x1]
     }
-    place(dirs.tree)
+    const span = place(dirs.tree), up = parentDir(dirs.tree.path)
+    if (span && up) {                              // the root's parent, above it: a click goes up a folder
+      const x = (span[0] + span[1]) / 2, y = cy(-1) + DIR_LABEL / 2
+      paths.push(<path key="up|" className="dirwire up" data-x0={span[0]} data-x1={span[1]} data-y={y} data-yb={cy(0) - DIR_LABEL / 2} d={`M${x},${y}V${cy(0) - DIR_LABEL / 2}`} />)
+      labels.push(
+        <div key="up" className="dirlabel up" data-x0={span[0]} data-x1={span[1]} style={{ left: x, top: `calc(var(--hs) * ${cy(-1)}px)` }}>
+          <button title={`${up}\nclick: go up to this folder`} onClick={() => onDir?.(up)}>{up.split('/').filter(Boolean).at(-1) ?? '/'}</button>
+        </div>)
+    }
     return (
       <div className="dirtree" style={{ top: -HEAD_H }}>
         <svg width={1} height={1} style={{ overflow: 'visible', position: 'absolute', left: 0, top: 0 }}>
@@ -618,12 +630,28 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
       sel={selected === id} onHover={rect => hoverCard(id, rect)} hovered={hover?.id === id} onOpen={onOpen} onFold={onFold} />
   })
 
+  // under the last card of each tree's main line, a dashed ghost bubble: a click opens the chat with
+  // its prompt focused
+  const ends = useMemo(() => {
+    const last = new Map<number, Placed>()
+    for (const p of L.placed.values()) if (p.lane === 0 && !p.twig && (!last.get(p.col) || p.y > last.get(p.col)!.y)) last.set(p.col, p)
+    return [...last.values()].map(p => p.id)
+  }, [L])
+  const ghosts = ends.filter(id => shown.has(id)).map(id => {
+    const p = P(id), t = byId.get(id)
+    if (!p || !t || (t.kind as string) === 'draft' || (t.state !== 'normal' && t.state !== 'hit')) return null
+    return <div key={`g${id}`} className="ghostcard" style={{ left: p.x + CARD_X, top: p.y + p.h + GAP }}
+      title="Continue this chat" onClick={e => { e.stopPropagation(); onOpen(t, { mode: 'full', focus: t.last, compose: true, from: (e.currentTarget as HTMLElement).getBoundingClientRect() }) }}>
+      <span>Continue…</span></div>
+  })
+
   const h = hover && settings.hoverPreview && !entered && byId.get(hover.id)
   return (
     <>
       <div ref={host} className={`canvas ${band}${settings.dotGrid ? ' grid' : ''}${entered ? ' entered' : ''}`}
         onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp}>
         <div ref={layer} className="layer">
+          {band !== 'far' && ghosts}
           {/* zero-size with overflow: a world-sized SVG (tens of thousands of px) can exhaust GPU memory */}
           <svg className="wires" width={1} height={1} style={{ overflow: 'visible', position: 'absolute', left: 0, top: 0 }}>
             {timeLines?.lines}{wires}{dots}

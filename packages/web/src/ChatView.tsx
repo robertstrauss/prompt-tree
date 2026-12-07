@@ -38,13 +38,19 @@ interface Props {
   onSent: (turnId: string) => void
   /** Reload the graph, staying here (a sticky note was made or dismissed). */
   onRefresh: () => Promise<void>
+  /** focus the prompt at the end (opened from a tree's ghost bubble) */
+  compose?: boolean
 }
 
 /** A prompt on its way: what was sent, and the reply as it streams in. */
 interface Reply { model: string; out: string[]; tools: string[]; error?: string; done?: boolean; turn?: string }
 /** A prompt being sent, and its replies as they come: one, or one per model when sent to several. */
 interface Pending { after: number; prompt: string; runs: Reply[] }
-const modelOf = (b: { nodes: PathNode[] }) => b.nodes.findLast(n => n.actor?.model && n.actor.model !== '<synthetic>')?.actor?.model
+/** What a field after this turn sends to by default: the turn's model, or its editor or shell. */
+const modelOf = (b: { nodes: PathNode[] }) => {
+  const n = b.nodes.findLast(n => (n.actor?.model && n.actor.model !== '<synthetic>') || n.actor?.agent === 'editor' || n.actor?.agent === 'shell')
+  return n?.actor?.model && n.actor.model !== '<synthetic>' ? n.actor.model : n?.actor?.agent
+}
 
 interface Bubble { key: string; turn?: Turn; nodes: PathNode[] }
 const EditOpener = createContext<((e: EditOpen) => void) | null>(null)
@@ -55,7 +61,7 @@ const hash = (s: string) => { let h = 5381; for (let i = 0; i < s.length; i++) h
 const lerp = (a: DOMRect, b: DOMRect, e: number) =>
   new DOMRect(a.x + (b.x - a.x) * e, a.y + (b.y - a.y) * e, a.width + (b.width - a.width) * e, a.height + (b.height - a.height) * e)
 
-export function ChatView({ turn, focus, from, mode, title, turnsById, kids, settings, onOpen, zoomCanvas, onLeave, onClosed, onSent, onRefresh }: Props) {
+export function ChatView({ turn, focus, from, mode, compose, title, turnsById, kids, settings, onOpen, zoomCanvas, onLeave, onClosed, onSent, onRefresh }: Props) {
   const [nodes, setNodes] = useState<PathNode[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
@@ -135,6 +141,17 @@ export function ChatView({ turn, focus, from, mode, title, turnsById, kids, sett
       }))
     })
   }
+
+  // opened to continue it: the end's prompt in view (its field takes the focus itself)
+  useEffect(() => {
+    if (!compose || !nodes) return
+    const t = setTimeout(() => {
+      const c = content.current?.querySelector('.composer-slot.end .composer') as HTMLElement | null
+      c?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+      ;(c?.querySelector('.cm-content') as HTMLElement | null)?.focus({ preventScroll: true })
+    }, 420)
+    return () => clearTimeout(t)
+  }, [compose, !!nodes])                            // eslint-disable-line react-hooks/exhaustive-deps
 
   // scroll the target near the top once the path is in
   const pendingJump = useRef<number | null>(null)
@@ -447,17 +464,17 @@ export function ChatView({ turn, focus, from, mode, title, turnsById, kids, sett
             })}
             {pending && <div className={`pending${pending.runs.length > 1 ? ' several' : ''}`}>
               <div className="bubble sent"><div className="bubble-head"><span className="ts">you · {pending.runs.map(r => r.model.replace(/^claude-/, '')).join(', ')}</span></div>
-                <div className="msg user"><Md text={pending.prompt} /></div></div>
+                <div className={`msg user${pending.runs[0]?.model === 'shell' ? ' shell' : ''}`}>{pending.runs[0]?.model === 'shell' ? <pre>$ {pending.prompt}</pre> : <Md text={pending.prompt} />}</div></div>
               <div className="replies">{pending.runs.map(r => <div key={r.model} className="bubble reply">
                 {pending.runs.length > 1 && <div className="bubble-head"><span className={`badge ${modelBadge(r.model)?.hue ?? 'other'}`}>{modelBadge(r.model)?.label ?? r.model}</span></div>}
                 {r.tools.length > 0 && <div className="steps-live">⚒ {r.tools.length} steps: {[...new Set(r.tools)].join(', ')}</div>}
-                {r.out.map((o, k) => <div key={k} className="msg assistant"><Md text={o} /></div>)}
+                {r.out.map((o, k) => r.model === 'shell' ? <div key={k} className="msg shell"><pre>{o}</pre></div> : <div key={k} className="msg assistant"><Md text={o} /></div>)}
                 {r.error ? <div className="err">{r.error}</div>
                   : !r.done ? <div className="typing"><span /><span /><span /></div> : null}
               </div>)}</div>
             </div>}
             {nodes && !pending && bubbles.length > 0 && <div className="composer-slot end">
-              <Composer draftKey={bubbles[lastIdx].turn?.id ?? bubbles[lastIdx].key} defaultModel={modelOf(bubbles[lastIdx])} atEnd
+              <Composer draftKey={bubbles[lastIdx].turn?.id ?? bubbles[lastIdx].key} defaultModel={modelOf(bubbles[lastIdx])} atEnd autoFocus={compose}
                 onSend={(t, m, br) => send(lastIdx, t, m, br)} />
             </div>}
           </div>
@@ -616,7 +633,7 @@ function Message({ node, live, index }: { node: PathNode; live: boolean; index: 
   if (node.meta?.compact_summary) {
     return <details className="summary" data-node={node.id}><summary>summary of the earlier conversation</summary><Blocks blocks={node.content} node={node} live={live} /></details>
   }
-  return <div className={`msg ${node.role}`} data-node={node.id}><Blocks blocks={node.content} node={node} live={live} /><EditMsg node={node} index={index} /></div>
+  return <div className={`msg ${node.role}${node.actor?.agent === 'shell' ? ' shell' : node.actor?.agent === 'editor' ? ' note' : ''}`} data-node={node.id}><Blocks blocks={node.content} node={node} live={live} /><EditMsg node={node} index={index} /></div>
 }
 
 function Steps({ nodes, open, live }: { nodes: PathNode[]; open: boolean; live: boolean }) {
@@ -654,7 +671,19 @@ function BlockBody({ b, i, node, live }: { b: Block; i: number; node: PathNode; 
       return <><details className="summary seed"><summary>the conversation so far, given to Claude Code with this prompt</summary><div className="plain">{seed}</div></details>{body}</>
     }
     case 'image': return <Src kind="image" source="" formats={[imageFormat(blobUrl(b.blob, b.mime))]}><VisualView v={{ k: 'image', node: node.id, blob: b.blob, mime: b.mime }} tree="" /></Src>
-    case 'code': return <Src kind="code" lang={b.lang} source={b.src}><pre className="code"><code>{b.src}</code></pre></Src>
+    case 'code': {
+      const out = (b.outputs ?? []).filter(o => o.t === 'text').map(o => (o as { md: string }).md).join('\n')
+      if (node.actor?.agent === 'shell') {           // a command run from the shell field: a terminal's look
+        const exit = node.meta?.exit as number | null | undefined
+        return <Src kind="code" lang="shell" source={b.src}><pre className="shell-run"><span className="sh-p">$ </span>{b.src}{out ? `\n${out.replace(/\n$/, '')}` : ''}
+          {exit ? <span className="sh-exit">{`\n[exit ${exit}]`}</span> : null}</pre></Src>
+      }
+      return <>
+        <Src kind="code" lang={b.lang} source={b.src}><pre className="code"><code>{b.src}</code></pre></Src>
+        {out && <pre className="code-out">{out}</pre>}
+        {b.outputs?.some(o => o.t !== 'text') && <Blocks blocks={b.outputs.filter(o => o.t !== 'text')} node={node} live={live} />}
+      </>
+    }
     case 'thinking': return b.text ? <details className="think"><summary>thinking</summary><div className="pre">{b.text}</div></details> : <div className="think">thinking (redacted)</div>
     case 'tool_use': {
       const input = b.input as Record<string, unknown> | null

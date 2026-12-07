@@ -1,6 +1,6 @@
 // pt serve: JSON API over the store, and the built web UI. Local only (127.0.0.1).
 import { createServer, type ServerResponse } from 'node:http'
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, extname, isAbsolute, join, normalize, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -9,8 +9,9 @@ import * as agent from './agent.ts'
 import * as local from './local.ts'
 import * as anthropic from './anthropic.ts'
 import * as edit from './edit.ts'
+import * as modes from './modes.ts'
 import { Embeddings, embedModel, fuse } from './embed.ts'
-import { Index, Store, ancestry, claudeCode, graph, path, seedPrompt, transcript, type Graph, type Tree } from '../../core/src/mod.ts'
+import { Index, Store, ancestry, ulid, claudeCode, graph, path, seedPrompt, transcript, type Graph, type Tree } from '../../core/src/mod.ts'
 
 const WEB = fileURLToPath(new URL('../../web/dist/', import.meta.url))
 const MIME: Record<string, string> = {
@@ -61,6 +62,11 @@ export function serve(store: Store, port = 4777) {
     res.end(JSON.stringify(body))
   }
 
+  /** The folder a turn worked in: its node's, the nearest one above it on the path, or its conversation's. */
+  const cwdAt = (tid: string, tree: Tree, node: string): string | undefined =>
+    (tree.nodes.get(node)?.meta?.cwd as string | undefined) ?? path(tree, node).findLast(x => x.meta?.cwd)?.meta?.cwd as string | undefined
+      ?? currentGraph().trees.find(t => t.id === tid || t.merged.includes(tid))?.cwd
+
   const drafts = new agent.Drafts(store.home)
   const externals = new edit.ExternalEdits(store.home)
   // a session being written by a run: import it and say which turn it now ends at
@@ -96,6 +102,12 @@ export function serve(store: Store, port = 4777) {
             const tree = conv(String(b.tree))
             const n = tree.nodes.get(String(b.node))
             const api = anthropic.isAnthropic(String(b.model))
+            if (modes.isMode(String(b.model))) {              // the editor (a note) or the shell (a command run here)
+              if (!n) throw new Error('that turn is not in the store')
+              const r = { store, tree: String(b.tree), anchor: n.id, text: String(b.text ?? ''), cwd: cwdAt(String(b.tree), tree, n.id),
+                turnOf: (t: string, id: string) => { get(t); return currentGraph().turnAt(t, id) } }
+              return json(res, { run: (b.model === modes.SHELL ? modes.startShell(r) : modes.startNote(r)).id })
+            }
             if (api || local.isLocal(String(b.model))) {      // a local model or an API: replay the path, write the reply here
               if (!n) throw new Error('that turn is not in the store')
               const run = (api ? anthropic.startAnthropicRun : local.startLocalRun)({ store, tree: String(b.tree), conv: tree, anchor: n.id, text: String(b.text ?? ''), model: String(b.model),
@@ -103,8 +115,7 @@ export function serve(store: Store, port = 4777) {
               return json(res, { run: run.id })
             }
             if (n?.source?.adapter === 'prompt-tree') {         // not Claude Code's: a new session, seeded with the conversation
-              const tid = String(b.tree), cwd = (n.meta?.cwd as string | undefined) ?? path(tree, n.id).findLast(x => x.meta?.cwd)?.meta?.cwd as string | undefined
-                ?? currentGraph().trees.find(t => t.id === tid || t.merged.includes(tid))?.cwd
+              const tid = String(b.tree), cwd = cwdAt(tid, tree, n.id)
               const prompt = seedPrompt(transcript(path(tree, n.id)), String(b.text ?? ''))
               if (!String(b.text ?? '').trim()) throw new Error('empty prompt')
               const run = agent.startSeededRun({ prompt, cwd, model: String(b.model ?? '') }, sync, file => {
@@ -118,6 +129,30 @@ export function serve(store: Store, port = 4777) {
             const run = agent.startRun({ file: n.source.uri, anchor: n.source.anchor, cwd: n.meta?.cwd as string | undefined,
               text: String(b.text ?? ''), model: String(b.model ?? ''), branch: !!b.branch }, sync)
             return json(res, { run: run.id })
+          }
+          if (p === '/api/new' && req.method === 'POST') {      // a new chat in a folder: an agent, a model, a note or a command
+            const model = String(b.model ?? ''), text = String(b.text ?? '')
+            const cwd = String(b.cwd ?? '') || homedir()
+            if (!existsSync(cwd)) throw new Error(`no folder ${cwd}`)
+            if (!text.trim()) throw new Error('empty prompt')
+            const turnOf = (t: string, id: string) => { get(t); return currentGraph().turnAt(t, id) }
+            if (!modes.isMode(model) && !anthropic.isAnthropic(model) && !local.isLocal(model)) {   // Claude Code: a new session there
+              const run = agent.startSeededRun({ prompt: text, cwd, model }, sync, file => { claudeCode.importClaudeCode(store, file) })
+              return json(res, { run: run.id })
+            }
+            const ts = new Date().toISOString(), tid = `pt_${ulid(ts)}`
+            store.append(tid, [{ e: 'tree', tree: { id: tid, adapter: 'prompt-tree', created: ts } }, { e: 'meta', id: tid, ts, set: { cwd } }])
+            const r = { store, tree: tid, text, cwd, turnOf }
+            const run = modes.isMode(model) ? (model === modes.SHELL ? modes.startShell(r) : modes.startNote(r))
+              : (anthropic.isAnthropic(model) ? anthropic.startAnthropicRun : local.startLocalRun)({ ...r, conv: get(tid).tree, model })
+            return json(res, { run: run.id })
+          }
+          if (p === '/api/mkdir' && req.method === 'POST') {    // a new folder (and its parents) for a new chat
+            const q = String(b.path ?? '').trim()
+            if (!q) throw new Error('no folder given')
+            const dir = resolve(isAbsolute(q) ? q : join(homedir(), q.replace(/^~\/?/, '')))
+            mkdirSync(dir, { recursive: true })
+            return json(res, { path: dir })
           }
           if (p === '/api/sticky' && req.method === 'POST') {   // mark a turn as a sticky note (§3.1), or dismiss one
             const t = currentGraph().turns.find(x => x.id === String(b.turn))

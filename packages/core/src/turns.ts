@@ -158,13 +158,16 @@ function build(tree: Tree, ns: Node[]): Turn {
   return {
     id: turnKey(tree.info.id, first.id), tree: tree.info.id, parent: null, ts: first.ts, last_ts: last.ts,
     first: first.id, last: last.id, nodes: ns.length,
-    title: kind === 'compact' ? 'context compacted' : oneLine((sticky ? stickyQuestion(textOf(first)) : textOf(first)) || answer, 140),
+    title: kind === 'compact' ? 'context compacted' : oneLine((sticky ? stickyQuestion(textOf(first)) : textOf(first)) || commandOf(first) || answer, 140),
     preview: clip(answer, 600),
     role: first.role ?? first.kind, models: [...models], images: images.slice(0, 4), visuals: dedupe(visuals).slice(0, 12), tools, kind,
     ...(sticky ? { sticky } : {}),
     ...(kind === 'prompt' && isAutomated(textOf(first)) ? { auto: true } : {}),
   }
 }
+
+/** A shell turn's command, as typed (`$ ls -la`). */
+const commandOf = (n: Node) => { const c = n.actor?.agent === 'shell' && n.content.find(b => b.t === 'code'); return c ? `$ ${(c as { src: string }).src}` : '' }
 
 function textOf(n: Node): string {
   return n.content.filter(b => b.t === 'text').map(b => (b as { md: string }).md).join('\n')

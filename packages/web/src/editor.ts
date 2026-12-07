@@ -3,7 +3,7 @@
 // cursor is in an equation its LaTeX source shows above the typeset result (inline math: the source
 // alone). Built on CodeMirror 6.
 import { EditorState, RangeSetBuilder, StateEffect, StateField, type Extension, type Range } from '@codemirror/state'
-import { Decoration, EditorView, WidgetType, keymap, placeholder as ph, type DecorationSet } from '@codemirror/view'
+import { Decoration, EditorView, drawSelection, WidgetType, keymap, placeholder as ph, type DecorationSet } from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
 import { HighlightStyle, syntaxHighlighting, syntaxTree } from '@codemirror/language'
 import { markdown } from '@codemirror/lang-markdown'
@@ -114,13 +114,17 @@ export interface EditorOpts {
   onBlur?: () => void
   /** Plain text (code, LaTeX, HTML): no markdown styling or typeset math. */
   plain?: boolean
+  /** A terminal's feel: a blinking block cursor, and ↵ submits (⇧↵ for a new line). */
+  terminal?: boolean
 }
 
 export function createEditor(parent: HTMLElement, o: EditorOpts): EditorView {
   const extensions: Extension[] = [
     history(),
+    ...(o.terminal ? [drawSelection({ cursorBlinkRate: 0 })] : []),
     keymap.of([
       { key: 'Mod-Enter', run: () => { o.onSubmit(); return true } },
+      ...(o.terminal ? [{ key: 'Enter', run: () => { o.onSubmit(); return true } }] : []),
       { key: 'Escape', run: v => { v.contentDOM.blur(); return true } },
       ...defaultKeymap, ...historyKeymap, indentWithTab,
     ]),

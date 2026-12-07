@@ -51,7 +51,7 @@ export interface LocalReq {
   store: Store
   tree: string                         // the store tree the turn's last node is in (new nodes go there)
   conv: Tree                           // the whole conversation, for the path
-  anchor: string                       // the node to reply under
+  anchor?: string                      // the node to reply under (none: the first prompt of a new tree)
   text: string
   model: string
   turnOf: (tree: string, node: string) => string | undefined   // after writing: the new turn's id
@@ -63,15 +63,15 @@ export function startLocalRun(r: LocalReq): Run {
   const ep = ENDPOINTS.find(e => r.model.startsWith(e.id + '/'))
   if (!ep) throw new Error('unknown model')
   const name = r.model.slice(ep.id.length + 1)
-  if (!r.conv.nodes.has(r.anchor)) throw new Error('that turn is not in the store')
-  const ctx = path(r.conv, r.anchor)
+  if (r.anchor && !r.conv.nodes.has(r.anchor)) throw new Error('that turn is not in the store')
+  const ctx = (r.anchor ? path(r.conv, r.anchor) : [])
   const replay = toOpenAI(r.store, ctx, r.model)
   const run = newRun('')
   run.emit(JSON.stringify({ type: 'pt_start', branch: false, model: r.model }))
 
   const t0 = new Date().toISOString()
   const prompt: Node = {
-    id: ulid(t0), parents: [r.anchor], ts: t0, kind: 'message', role: 'user', actor: { provider: 'user' },
+    id: ulid(t0), parents: r.anchor ? [r.anchor] : [], ts: t0, kind: 'message', role: 'user', actor: { provider: 'user' },
     content: [{ t: 'text', md: r.text }], source: { adapter: 'prompt-tree', uri: ep.base },
     meta: { context_transform: replay.transform },
   }

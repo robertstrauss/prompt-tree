@@ -120,6 +120,10 @@ async function write(method: string, url: string, body: unknown): Promise<any> {
 }
 
 /** Send `text` after the node (a turn's last node) of `tree`; returns the run id. */
+/** A new chat in a folder; returns the run (its pt_done carries the new turn). */
+export async function newChat(req: { cwd: string; text: string; model: string }): Promise<string> {
+  return (await write('POST', '/api/new', req)).run
+}
 export async function sendPrompt(req: { tree: string; node: string; text: string; model: string; branch: boolean }): Promise<string> {
   return (await write('POST', '/api/send', req)).run
 }
@@ -144,6 +148,7 @@ export const deleteDraft = (key: string) => write('DELETE', '/api/drafts', { key
 // ---- the root folder picker --------------------------------------------------------------------
 
 export interface Dirs { path: string; parent: string | null; home: string; dirs: string[] }
+export const makeDir = (path: string): Promise<{ path: string }> => write('POST', '/api/mkdir', { path })
 export async function getDirs(path?: string): Promise<Dirs> {
   const r = await get(`/api/dirs${path ? `?path=${encodeURIComponent(path)}` : ''}`)
   if (!r.ok) throw await failure(r, 'folders')

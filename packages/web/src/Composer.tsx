@@ -2,12 +2,20 @@
 // A rich markdown editor (headings, typeset LaTeX editable as source), the agent and model to send to,
 // and send (⌘↵). Sending somewhere other than the end of the chat, or to another model, starts a
 // branch: the send button shows a branch then. "+" adds more models: the prompt goes to each, one
-// sibling branch per model, to compare their answers (SPEC §2.1). What is typed is a draft, saved as you type.
+// sibling branch per model, to compare their answers (SPEC §2.1). Besides agents, the field can be
+// the editor (a note, sent to no one) or the shell (the default shell runs it in the chat's folder:
+// black, monospace, a prompt and a block cursor); ⌥⌘A, ⌥⌘E and ⌥⌘T switch the focused field to the
+// last agent, the editor and the shell. What is typed is a draft, saved as you type.
 import { useEffect, useRef, useState } from 'react'
 import type { EditorView } from '@codemirror/view'
 import { createEditor } from './editor.ts'
 import { drafts } from './drafts.ts'
 import { getAgents, type Agent } from './api.ts'
+import { readSettings } from './settings.ts'
+
+export const EDITOR = 'editor', SHELL = 'shell'
+const isMode = (m: string) => m === EDITOR || m === SHELL
+let lastAgent = ''                                  // the agent ⌥⌘A goes back to
 
 let agentsP: Promise<Agent[]> | null = null
 const agents = () => (agentsP ??= getAgents().catch(e => { agentsP = null; throw e }))
@@ -36,12 +44,14 @@ export function Composer({ draftKey, defaultModel, atEnd, dismissable, autoFocus
   const [text, setText] = useState(saved?.text ?? '')
   const [list, setList] = useState<Agent[] | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [model, setModel] = useState(saved?.model || defaultModel || 'claude-opus-5-5')
+  const [model, setModelRaw] = useState(saved?.model || defaultModel || readSettings().defaultNew || 'claude-opus-5-5')
+  const setModel = (m: string) => { if (!isMode(m)) lastAgent = m; setModelRaw(m) }
+  const shell = model === SHELL
   const [focused, setFocused] = useState(false)
   const [also, setAlso] = useState<string[]>([])           // send to several: the other models
   const [picking, setPicking] = useState(false)
   const S = useRef({ text, model, also }); S.current = { text, model, also }
-  const branch = !atEnd || (!!defaultModel && model !== defaultModel) || also.length > 0
+  const branch = !atEnd || (!!defaultModel && model !== defaultModel && !(isMode(model) && isMode(defaultModel))) || also.length > 0
 
   useEffect(() => { agents().then(setList, e => setError((e as Error).message)) }, [])
 
@@ -49,7 +59,7 @@ export function Composer({ draftKey, defaultModel, atEnd, dismissable, autoFocus
   const send = () => {
     const { text: t, model: m, also: more } = S.current
     if (!t.trim() || busyRef.current) return
-    onSendRef.current(t, [m, ...more.filter(x => x !== m)], branchRef.current)
+    onSendRef.current(t, isMode(m) ? [m] : [m, ...more.filter(x => x !== m)], branchRef.current)
   }
   const busyRef = useRef(busy); busyRef.current = busy
   const onSendRef = useRef(onSend); onSendRef.current = onSend
@@ -59,7 +69,9 @@ export function Composer({ draftKey, defaultModel, atEnd, dismissable, autoFocus
   useEffect(() => {
     const v = createEditor(host.current!, {
       doc: text,
-      placeholder: atEnd ? 'Message…  (markdown and LaTeX · ⌘↵ to send)' : 'Branch from here…  (⌘↵ to send)',
+      placeholder: shell ? 'a command  (↵ to run, ⇧↵ for a new line)' : model === EDITOR ? 'A note…  (markdown and LaTeX · ⌘↵ to save)'
+        : atEnd ? 'Message…  (markdown and LaTeX · ⌘↵ to send)' : 'Branch from here…  (⌘↵ to send)',
+      plain: shell, terminal: shell,
       onChange: t => { setText(t); save(t, S.current.model) },
       onSubmit: send,
       onFocus: () => setFocused(true),
@@ -73,15 +85,30 @@ export function Composer({ draftKey, defaultModel, atEnd, dismissable, autoFocus
     view.current = v
     if (autoFocus) requestAnimationFrame(() => v.contentDOM.focus({ preventScroll: true }))   // (focus alone would scroll to it, maybe before it is placed)
     return () => v.destroy()
-  }, [draftKey])                                   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [draftKey, shell, model === EDITOR])          // eslint-disable-line react-hooks/exhaustive-deps
+  // ⌥⌘A / ⌥⌘E / ⌥⌘T: this field (if it has the focus) to the last agent, the editor, the shell
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => {
+      if (!e.metaKey || !e.altKey || !host.current?.contains(document.activeElement)) return
+      const to = e.code === 'KeyE' ? EDITOR : e.code === 'KeyT' ? SHELL : e.code === 'KeyA'
+        ? (lastAgent || (defaultModel && !isMode(defaultModel) ? defaultModel : readSettings().defaultNew) || 'claude-opus-5-5') : null
+      if (!to || isMode(to) && to === model) return
+      e.preventDefault()
+      setModel(isMode(to) ? to : to); save(S.current.text, to)
+      requestAnimationFrame(() => view.current?.focus())
+    }
+    addEventListener('keydown', k, true)
+    return () => removeEventListener('keydown', k, true)
+  })
+  useEffect(() => { if (focused) view.current?.focus() }, [shell, model === EDITOR])   // eslint-disable-line react-hooks/exhaustive-deps
 
   const models = list?.flatMap(a => a.models.map(m => ({ ...m, agent: a.name }))) ?? []
   // a model not offered now (this chat's, or a saved draft's): under its agent, by its id's prefix
   const agentOf = (id: string) => list?.find(a => a.id !== 'claude-code' && id.startsWith(a.id + '/'))?.name ?? 'Claude Code'
   const extra = (id: string) => ({ id, label: id.replace(/^claude-/, '').replace(/^[\w-]+\//, ''), agent: agentOf(id) })
   if (defaultModel && !models.some(m => m.id === defaultModel)) models.unshift(extra(defaultModel))
-  if (!models.some(m => m.id === model)) models.push(extra(model))
-  const chosen = list?.find(a => a.name === agentOf(model))
+  if (!isMode(model) && !models.some(m => m.id === model)) models.push(extra(model))
+  const chosen = isMode(model) ? undefined : list?.find(a => a.name === agentOf(model))
   const label = (id: string) => models.find(m => m.id === id)?.label ?? id.replace(/^claude-/, '')
   useEffect(() => {
     if (!picking) return
@@ -92,12 +119,17 @@ export function Composer({ draftKey, defaultModel, atEnd, dismissable, autoFocus
   const unavailable = !!list && !!chosen && !chosen.available
 
   return (
-    <div className={`composer${focused ? ' focused' : ''}${text.trim() ? ' has-text' : ''}${branch ? ' branching' : ''}`}
+    <div className={`composer${shell ? ' shell' : model === EDITOR ? ' editor' : ''}${focused ? ' focused' : ''}${text.trim() ? ' has-text' : ''}${branch ? ' branching' : ''}`}
       onClick={e => { e.stopPropagation(); if (!(e.target as HTMLElement).closest('select, button')) view.current?.focus() }}>
+      {shell && <span className="sh-prompt" aria-hidden>$</span>}
       <div ref={host} className="composer-field" />
       <div className="composer-bar">
         <select value={model} title="Agent and model to send to"
           onChange={e => { setModel(e.target.value); save(S.current.text, e.target.value) }}>
+          <optgroup label="Not an agent">
+            <option value={EDITOR} title="Save it as a note, sent to no one (⌥⌘E)">Editor (note)</option>
+            <option value={SHELL} title="Run it in the default shell, in the chat's folder (⌥⌘T)">Shell</option>
+          </optgroup>
           {list?.filter(a => a.available || a.name === agentOf(model) || a.id === 'claude-code').map(a => (
             <optgroup key={a.id} label={a.available ? a.name : `${a.name} (${a.id === "claude-code" ? "not found on PATH" : a.hint ?? "not running"})`}>
               {models.filter(m => m.agent === a.name).map(m => <option key={m.id} value={m.id}>{m.label}{m.id === defaultModel ? ' · this chat' : ''}</option>)}
@@ -105,7 +137,7 @@ export function Composer({ draftKey, defaultModel, atEnd, dismissable, autoFocus
           ))}
           {!list && <option value={model}>{model.replace(/^claude-/, '')}</option>}
         </select>
-        {!single && <span className="several">
+        {!single && !isMode(model) && <span className="several">
           {also.map(m => <span key={m} className="also" title="also sent to this model, as its own branch">+ {label(m)}
             <button title="Don't send to this one" onClick={() => setAlso(a => a.filter(x => x !== m))}>×</button></span>)}
           <button className="add-model" title="Send to several models: one branch each, to compare" onClick={() => setPicking(p => !p)}>+</button>
@@ -119,9 +151,9 @@ export function Composer({ draftKey, defaultModel, atEnd, dismissable, autoFocus
         </span>}
         {error && <span className="composer-err">{error}</span>}
         {unavailable && <span className="composer-err">{chosen!.id === 'claude-code' ? 'claude not found' : chosen!.hint === 'no API key' ? `${chosen!.name}: no API key` : `${chosen!.name} isn't available`}</span>}
-        <span className="composer-hint">{also.length ? `sends to ${also.length + 1} models, a branch each` : branch ? (atEnd ? 'another model: sends as a branch' : 'sends as a new branch from here') : ''}</span>
+        <span className="composer-hint">{shell ? 'runs in this chat\'s folder' : model === EDITOR ? 'saves a note, sends nothing' : also.length ? `sends to ${also.length + 1} models, a branch each` : branch ? (atEnd ? 'another model: sends as a branch' : 'sends as a new branch from here') : ''}</span>
         <button className="send" disabled={!text.trim() || busy || !!unavailable} onClick={send}
-          title={branch ? 'Branch: send with only the context above (⌘↵)' : 'Send (⌘↵)'}>{branch ? BRANCH : ARROW}</button>
+          title={shell ? 'Run (⌘↵)' : model === EDITOR ? 'Save the note (⌘↵)' : branch ? 'Branch: send with only the context above (⌘↵)' : 'Send (⌘↵)'}>{shell ? '↵' : branch ? BRANCH : ARROW}</button>
       </div>
     </div>
   )

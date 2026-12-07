@@ -80,7 +80,7 @@ export function graph(trees: Tree[]): Graph {
     const title = members.map(m => (m.meta.title as string | undefined) ?? m.info.title).find(Boolean) ?? null
     const pf = facts(primary)
     gtrees.push({ id: primary.info.id, title, adapter: primary.info.adapter, merged: members.slice(1).map(m => m.info.id),
-                  ...(pf?.cwd ? { cwd: pf.cwd } : {}),
+                  ...(pf?.cwd ?? primary.meta.cwd ? { cwd: (pf?.cwd ?? primary.meta.cwd) as string } : {}),
                   ...(pf && (pf.subagent || pf.entrypoint?.startsWith('sdk')) ? { agent: true } : {}) })
   }
 

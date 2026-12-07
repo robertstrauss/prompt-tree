@@ -37,10 +37,10 @@ export function startAnthropicRun(r: LocalReq): Run {
   if (!r.text.trim()) throw new Error('empty prompt')
   const model = r.model.slice(PREFIX.length)
   if (!/^claude-[\w.-]+$/.test(model)) throw new Error('unknown model')
-  if (!r.conv.nodes.has(r.anchor)) throw new Error('that turn is not in the store')
+  if (r.anchor && !r.conv.nodes.has(r.anchor)) throw new Error('that turn is not in the store')
   const api = client()
   if (!api) throw new Error('No Anthropic API key: run `ant auth login`, set ANTHROPIC_API_KEY, or add one with `security add-generic-password -s prompt-tree -a anthropic -w`')
-  const replay = toAnthropic(r.store, path(r.conv, r.anchor))
+  const replay = toAnthropic(r.store, (r.anchor ? path(r.conv, r.anchor) : []))
   const messages = replay.messages.map(m => ({ ...m, content: [...m.content] }))
   if (messages.at(-1)?.role === 'user') messages.at(-1)!.content.push({ type: 'text', text: r.text })
   else messages.push({ role: 'user', content: [{ type: 'text', text: r.text }] })
@@ -59,7 +59,7 @@ export function startAnthropicRun(r: LocalReq): Run {
   run.emit(JSON.stringify({ type: 'pt_start', branch: false, model: r.model }))
   const t0 = new Date().toISOString()
   const prompt: Node = {
-    id: ulid(t0), parents: [r.anchor], ts: t0, kind: 'message', role: 'user', actor: { provider: 'user' },
+    id: ulid(t0), parents: r.anchor ? [r.anchor] : [], ts: t0, kind: 'message', role: 'user', actor: { provider: 'user' },
     content: [{ t: 'text', md: r.text }], source: { adapter: 'prompt-tree', uri: 'https://api.anthropic.com' },
     meta: { context_transform: replay.transform },
   }

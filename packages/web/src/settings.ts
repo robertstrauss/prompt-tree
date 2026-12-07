@@ -15,6 +15,9 @@ export interface Settings {
   gitSidebar: boolean
   automated: boolean         // task notifications, slash commands and their output: thin lines (off: hidden)
   railVisuals: boolean       // minimap density: visuals at full width under each title (off: compact)
+  /** What a new chat's prompt field sends to: 'editor', 'shell', or a model id. In a chat, its fields
+   *  keep the chat's own (the model, the editor or the shell of the turn they follow). */
+  defaultNew: string
   // which kinds of rich output the previews show (kept while previews are off)
   showImages: boolean
   showEquations: boolean
@@ -26,11 +29,14 @@ export interface Settings {
 
 export const DEFAULTS: Settings = {
   expandCompacted: false, subagents: true, guessedLinks: true, previews: true, cardMeta: false,
-  hoverPreview: true, axisSnap: true, dotGrid: true, timeline: false, gitSidebar: false, automated: false, railVisuals: false,
+  hoverPreview: true, axisSnap: true, dotGrid: true, timeline: false, gitSidebar: false, automated: false, railVisuals: false, defaultNew: 'claude-opus-5-5',
   showImages: true, showEquations: true, showWidgets: true, showPdfs: true, showMarkdown: true, showFiles: true,
 }
 
-export const KINDS: { key: keyof Settings; label: string }[] = [
+/** The on/off settings. */
+export type Flag = { [K in keyof Settings]: Settings[K] extends boolean ? K : never }[keyof Settings]
+
+export const KINDS: { key: Flag; label: string }[] = [
   { key: 'showImages', label: 'Images' },
   { key: 'showEquations', label: 'Equations' },
   { key: 'showWidgets', label: 'Interactive widgets' },
@@ -39,12 +45,12 @@ export const KINDS: { key: keyof Settings; label: string }[] = [
   { key: 'showFiles', label: 'All other files' },
 ]
 
-export const visualKind = (v: Visual): keyof Settings =>
+export const visualKind = (v: Visual): Flag =>
   v.k === 'image' ? 'showImages' : v.k === 'eq' ? 'showEquations' : v.k === 'widget' ? 'showWidgets' : v.k === 'md' ? 'showMarkdown'
   : /\.pdf$/i.test(v.name) ? 'showPdfs' : 'showFiles'
 
 /** Shown in the settings pane; `advanced` ones sit in a section that must be opened, with a hint. */
-export const LABELS: { key: keyof Settings; label: string; hint?: string; advanced?: boolean }[] = [
+export const LABELS: { key: Flag; label: string; hint?: string; advanced?: boolean }[] = [
   { key: 'expandCompacted', label: 'Expand all compacted context' },
   { key: 'subagents', label: 'Show subagent branches' },
   { key: 'automated', label: 'Show automated events', hint: 'Task notifications, slash commands and their output, as thin lines' },
@@ -58,11 +64,14 @@ export const LABELS: { key: keyof Settings; label: string; hint?: string; advanc
 ]
 
 const KEY = 'prompt-tree.settings'
-export function useSettings(): [Settings, (k: keyof Settings, v: boolean) => void] {
+/** The settings as saved (for code outside React's tree of them). */
+export const readSettings = (): Settings => { try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) ?? '{}') } } catch { return DEFAULTS } }
+
+export function useSettings(): [Settings, <K extends keyof Settings>(k: K, v: Settings[K]) => void] {
   const [s, setS] = useState<Settings>(() => {
     try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) ?? '{}') } } catch { return DEFAULTS }
   })
-  const set = useCallback((k: keyof Settings, v: boolean) => setS(prev => {
+  const set = useCallback(<K extends keyof Settings>(k: K, v: Settings[K]) => setS(prev => {
     const next = { ...prev, [k]: v }
     localStorage.setItem(KEY, JSON.stringify(next))
     return next
