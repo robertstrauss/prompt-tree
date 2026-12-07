@@ -9,6 +9,7 @@ import rehypeKatex from 'rehype-katex'
 import 'katex/dist/katex.min.css'
 import { guardDollars } from './dollars.ts'
 import { MATH_FORMATS, Src, TABLE_FORMATS, texOf } from './Source.tsx'
+import { FENCE_LANGS, Fence } from './Fence.tsx'
 
 const KATEX = { throwOnError: false, errorColor: 'inherit', strict: false }
 const InMath = createContext(false)            // inside an equation already wrapped: its inner spans aren't
@@ -42,6 +43,9 @@ export function Md({ text, plain }: { text: string; plain?: boolean }) {
     pre: ({ node, ...props }) => {
       const code = (node?.children ?? []).find((c: any) => c.tagName === 'code') as any
       const lang = classes(code).find(c => c.startsWith('language-'))?.slice(9)
+      const source = textOf(code ?? node).replace(/\n$/, '')
+      if (lang && FENCE_LANGS.has(lang))            // drawn: a diagram, a chart, a widget (§2.5)
+        return <Src kind={lang === 'mermaid' ? 'diagram' : lang === 'html-widget' ? 'widget' : 'chart'} lang={lang} source={source}><Fence lang={lang} src={source} /></Src>
       return <Src kind="code" lang={lang} source={textOf(code ?? node).replace(/\n$/, '')}><pre {...props} /></Src>
     },
   }), [src, plain])

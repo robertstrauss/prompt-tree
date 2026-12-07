@@ -659,3 +659,10 @@ span.src-el > .src-bar { top: -24px; right: auto; left: 0; }
 .scrubber { position: absolute; z-index: 25; top: 54px; right: 12px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 8px;
             background: rgba(255,255,255,.92); backdrop-filter: blur(6px); font: 12px ui-monospace, SFMono-Regular, Menlo, monospace;
             color: var(--ink); cursor: ns-resize; user-select: none; min-width: 128px; text-align: center; }
+
+/* fenced blocks drawn in place (SPEC §2.5) */
+.fence.diagram { display: flex; justify-content: center; padding: 8px 0; overflow-x: auto; }
+.fence.diagram svg { max-width: 100%; height: auto; }
+.fence.chart { padding: 6px 0; overflow-x: auto; }
+.fence.widget { display: block; width: 100%; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.fence-err .fence-msg { font-size: 12px; color: #b3261e; margin: 4px 0; }

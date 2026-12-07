@@ -5,9 +5,9 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 
 export interface Format { label: string; get: (el: HTMLElement) => string | Promise<Blob> }
-export type Kind = 'math' | 'inline-math' | 'table' | 'code' | 'widget' | 'image' | 'message'
+export type Kind = 'math' | 'inline-math' | 'table' | 'code' | 'widget' | 'image' | 'message' | 'diagram' | 'chart'
 
-const LABEL: Record<Kind, string> = { math: 'LaTeX', 'inline-math': 'LaTeX', table: 'Markdown', code: 'code', widget: 'HTML', image: 'image', message: 'Markdown' }
+const LABEL: Record<Kind, string> = { math: 'LaTeX', 'inline-math': 'LaTeX', table: 'Markdown', code: 'code', widget: 'HTML', image: 'image', message: 'Markdown', diagram: 'Mermaid', chart: 'Vega-Lite' }
 
 /** Where an element's source lives (a message's block), so it can be edited into a new branch. */
 export interface EditTarget { tree: string; node: string; block: number }
