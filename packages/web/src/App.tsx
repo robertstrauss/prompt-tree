@@ -5,6 +5,7 @@ import { DiffView, GitSidebar } from './GitSidebar.tsx'
 import { getDirs, getGraph, getLog, getRepos, getShow, search as searchApi, getAgents, type Agent, type SearchHit, type Semantic, type Commit, type Graph, type Repo, type Turn } from './api.ts'
 import { CARD, prepare, type Item, type Search } from './prepare.ts'
 import { KINDS, LABELS, useSettings } from './settings.ts'
+import { setDark } from './dark.ts'
 import { useDrafts } from './drafts.ts'
 import { oneLine } from '../../core/src/turns.ts'
 import { commonDir, dirTree, within } from './dirtree.ts'
@@ -66,6 +67,7 @@ export function App() {
   const [open, setOpen] = useState<Open | null>(null)
   const [entered, setEntered] = useState(false)
   const [settings, set] = useSettings()
+  useEffect(() => setDark(settings.dark), [settings.dark])
   const [showSettings, setShowSettings] = useState(false)
   const [newIn, setNewIn] = useState<string | null>(null)      // a new chat's prompt is open, in this folder
   const settingsPane = useRef<HTMLDivElement>(null)

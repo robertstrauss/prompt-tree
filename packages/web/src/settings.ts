@@ -14,6 +14,7 @@ export interface Settings {
   timeline: boolean
   gitSidebar: boolean
   automated: boolean         // task notifications, slash commands and their output: thin lines (off: hidden)
+  dark: boolean              // dark mode
   railVisuals: boolean       // minimap density: visuals at full width under each title (off: compact)
   /** What a new chat's prompt field sends to: 'editor', 'shell', or a model id. In a chat, its fields
    *  keep the chat's own (the model, the editor or the shell of the turn they follow). */
@@ -29,7 +30,7 @@ export interface Settings {
 
 export const DEFAULTS: Settings = {
   expandCompacted: false, subagents: true, guessedLinks: true, previews: true, cardMeta: false,
-  hoverPreview: true, axisSnap: true, dotGrid: true, timeline: false, gitSidebar: false, automated: false, railVisuals: false, defaultNew: 'claude-opus-5-5',
+  hoverPreview: true, axisSnap: true, dotGrid: true, timeline: false, gitSidebar: false, automated: false, dark: false, railVisuals: false, defaultNew: 'claude-opus-5-5',
   showImages: true, showEquations: true, showWidgets: true, showPdfs: true, showMarkdown: true, showFiles: true,
 }
 
@@ -58,6 +59,7 @@ export const LABELS: { key: Flag; label: string; hint?: string; advanced?: boole
   { key: 'cardMeta', label: 'Timestamps and tool counts on cards' },
   { key: 'hoverPreview', label: 'Hover preview' },
   { key: 'dotGrid', label: 'Dot grid' },
+  { key: 'dark', label: 'Dark mode' },
   { key: 'axisSnap', label: 'Snap scrolling to an axis', advanced: true, hint: 'A scroll close to horizontal or vertical moves along that axis only' },
   { key: 'guessedLinks', label: 'Link headless runs by timing', advanced: true,
     hint: 'Attach `claude -p` runs to the shell call running when they began, when the command does not name the prompt' },

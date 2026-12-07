@@ -99,10 +99,10 @@ const style = HighlightStyle.define([
   { tag: t.strong, fontWeight: '700' },
   { tag: t.emphasis, fontStyle: 'italic' },
   { tag: t.strikethrough, textDecoration: 'line-through' },
-  { tag: t.monospace, fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: '0.9em', background: '#f1efe9', borderRadius: '3px' },
-  { tag: [t.link, t.url], color: '#2f6fde' },
-  { tag: t.quote, color: '#6b675f' },
-  { tag: [t.processingInstruction, t.meta], color: '#a8a397' },
+  { tag: t.monospace, fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: '0.9em', background: 'var(--code-bg)', borderRadius: '3px' },
+  { tag: [t.link, t.url], color: 'var(--accent)' },
+  { tag: t.quote, color: 'var(--quote)' },
+  { tag: [t.processingInstruction, t.meta], color: 'var(--faint)' },
 ])
 
 export interface EditorOpts {

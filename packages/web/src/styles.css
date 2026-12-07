@@ -1,5 +1,6 @@
 :root {
   --bg: #f6f5f2; --ink: #1d1d1f; --muted: #6e6e73; --line: #d9d6cf; --card: #fff; --wire: #b8b3a8; --grid: #d3cfc6; --accent: #2f6fde;
+  --code-bg: #f1efe9; --quote: #6b675f; --faint: #a8a397;
   --opus: #7c4dff; --sonnet: #2f6fde; --haiku: #0f9d8a; --fable: #d9480f; --gpt: #16a34a; --gemini: #c2410c; --other: #8a8a8a;
   font: 13px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif; color: var(--ink);
 }
