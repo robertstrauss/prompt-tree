@@ -4,14 +4,15 @@
 // agent. On the right, a prompt rail: the whole linear chat as small cards, centred on the turn on
 // screen. Entering zooms the canvas into the card until it is the column; leaving (click the
 // background, pinch out, Esc, ✕) zooms back out from the turn on screen.
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { blobUrl, getPath, modelBadge, runEvents, sendPrompt, setSticky, when, type PathNode, type Turn } from './api.ts'
 import { Composer } from './Composer.tsx'
 import { drafts, useDrafts } from './drafts.ts'
 import type { Block } from '../../core/src/types.ts'
 import { oneLine } from '../../core/src/turns.ts'
 import { Md } from './md.tsx'
-import { Src, imageFormat } from './Source.tsx'
+import { EditCtx, Src, imageFormat, type EditOpen } from './Source.tsx'
+import { EditorPane } from './EditorPane.tsx'
 import { StickyNote, anchorY, stickyQuotes } from './Sticky.tsx'
 import { CARD_W, SPAWN_TITLE, VisualView, type OpenOpts } from './Canvas.tsx'
 import type { Settings } from './settings.ts'
@@ -41,6 +42,7 @@ interface Pending { after: number; prompt: string; model: string; out: string[];
 const modelOf = (b: { nodes: PathNode[] }) => b.nodes.findLast(n => n.actor?.model && n.actor.model !== '<synthetic>')?.actor?.model
 
 interface Bubble { key: string; turn?: Turn; nodes: PathNode[] }
+const EditOpener = createContext<((e: EditOpen) => void) | null>(null)
 const hash = (s: string) => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return (h >>> 0).toString(36) }
 const lerp = (a: DOMRect, b: DOMRect, e: number) =>
   new DOMRect(a.x + (b.x - a.x) * e, a.y + (b.y - a.y) * e, a.width + (b.width - a.width) * e, a.height + (b.height - a.height) * e)
@@ -233,7 +235,7 @@ export function ChatView({ turn, focus, from, mode, title, turnsById, kids, sett
   const onBackgroundClick = (e: React.MouseEvent) => {
     const d = down.current
     if (!d || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 4) return
-    if ((e.target as HTMLElement).closest('.bubble, .chat-bar, .blabel, .rail, button, a, .err, .loading, .composer, .pending, .sticky, .ask-btn')) return
+    if ((e.target as HTMLElement).closest('.bubble, .chat-bar, .blabel, .rail, button, a, .err, .loading, .composer, .pending, .sticky, .ask-btn, .ep-back')) return
     if (getSelection()?.toString()) return
     exit()
   }
@@ -265,6 +267,7 @@ export function ChatView({ turn, focus, from, mode, title, turnsById, kids, sett
   }, [bubbles])
   const kept = useMemo(() => shown.flatMap((b, k) => (b.turn ? kids.get(b.turn.id) ?? [] : [])
     .filter(t => t.sticky && !t.sticky.dismissed).map(t => ({ t, index: first + k }))), [shown, kids, first])
+  const [editing, setEditing] = useState<EditOpen | null>(null)
   const [ask, setAsk] = useState<{ index: number; quote: string; x: number; y: number } | null>(null)
   const openNote = (index: number, quote: string, y?: number) => {
     const b = bubbles[index], turnKey = b.turn?.id ?? b.key
@@ -383,6 +386,7 @@ export function ChatView({ turn, focus, from, mode, title, turnsById, kids, sett
       <div ref={scroller} className="chat-scroll">
         <div ref={content} className="chat-content" onMouseUp={onMouseUp}>
           <svg className="chat-wires under" width={1} height={1}>{under}</svg>
+          <EditOpener.Provider value={setEditing}>
           <div ref={col} className="chat-col">
             <div className="chat-bar">
               <span className="chat-title">{title ?? turn.title}</span>
@@ -428,6 +432,7 @@ export function ChatView({ turn, focus, from, mode, title, turnsById, kids, sett
                 onSend={(t, m, br) => send(lastIdx, t, m, br)} />
             </div>}
           </div>
+          </EditOpener.Provider>
           <svg className="chat-wires" width={1} height={1}>{wires}</svg>
           {labels}
           {ask && <button className="ask-btn" style={{ left: Math.min(ask.x, colRight - 40), top: ask.y - 34 }} title="Ask about this passage (⌘⇧K)"
@@ -446,6 +451,8 @@ export function ChatView({ turn, focus, from, mode, title, turnsById, kids, sett
           ))}
         </div>
       </div>
+      {editing && <EditorPane e={editing} onClose={() => setEditing(null)}
+        onSaved={turn => { setEditing(null); if (turn) onSent(turn); else onRefresh() }} />}
       {mode === 'full' && bubbles.length > 0 && <Rail dim={notes.length + kept.length > 0} bubbles={bubbles} cur={cur} first={first} onJump={jumpTo} />}
     </div>
   )
@@ -579,7 +586,14 @@ function Blocks({ blocks, node, live }: { blocks: Block[]; node: PathNode; live:
 
 const stripReminders = (s: string) => s.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '').trim()
 
-function BlockView({ b, i, node, live }: { b: Block; i: number; node: PathNode; live: boolean }) {
+function BlockView(p: { b: Block; i: number; node: PathNode; live: boolean }) {
+  const open = useContext(EditOpener)
+  const { node, i } = p
+  const ctx = useMemo(() => (open && node.tree ? { at: { tree: node.tree, node: node.id, block: i }, open } : null), [open, node.tree, node.id, i])
+  return <EditCtx.Provider value={ctx}><BlockBody {...p} /></EditCtx.Provider>
+}
+
+function BlockBody({ b, i, node, live }: { b: Block; i: number; node: PathNode; live: boolean }) {
   switch (b.t) {
     case 'text': return live ? <Md text={b.md} /> : <div className="plain">{stripReminders(b.md)}</div>
     case 'image': return <Src kind="image" source="" formats={[imageFormat(blobUrl(b.blob, b.mime))]}><VisualView v={{ k: 'image', node: node.id, blob: b.blob, mime: b.mime }} tree="" /></Src>
@@ -602,7 +616,7 @@ function BlockView({ b, i, node, live }: { b: Block; i: number; node: PathNode; 
             <summary>← {b.is_error ? 'error: ' : ''}{oneLine(text, 110) || (imgs.length ? `${imgs.length} image(s)` : '(empty)')}</summary>
             <pre>{text}</pre>
           </details>
-          {imgs.map((c, k) => <BlockView key={k} b={c} i={k} node={node} live={live} />)}
+          {imgs.map((c, k) => <BlockBody key={k} b={c} i={k} node={node} live={live} />)}
         </>
       )
     }

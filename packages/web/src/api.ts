@@ -149,3 +149,17 @@ export async function getDirs(path?: string): Promise<Dirs> {
 
 /** Mark the turn a sticky note's question made (with its quote), or dismiss it from beside the chat. */
 export const setSticky = (turn: string, s: { quote?: string; dismissed?: boolean }) => write('POST', '/api/sticky', { turn, ...s })
+
+// ---- editing a rendered element's source (§2.4) ------------------------------------------------
+
+export interface RunOut { code: number | null; out: string; ms: number; runtime: 'python' | 'js' | 'shell'; cwd?: string }
+export const runCode = (r: { lang: string; src: string; tree?: string; node?: string }): Promise<RunOut> => write('POST', '/api/run-code', r)
+/** Save an edit as a child of the message; returns the turn it starts. */
+export const saveEdit = (r: { tree: string; node: string; block: number; from: string; to: string; run?: RunOut }): Promise<{ node: string; turn?: string }> =>
+  write('POST', '/api/edit', r)
+export const openExternal = (r: { text: string; kind: string; lang?: string }): Promise<{ id: string }> => write('POST', '/api/external', r)
+export async function readExternal(id: string): Promise<{ text: string; mtime: number; file: string }> {
+  const r = await get(`/api/external/${id}`)
+  if (!r.ok) throw await failure(r, 'external file')
+  return r.json()
+}

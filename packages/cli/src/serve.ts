@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import * as gitx from './git.ts'
 import * as agent from './agent.ts'
 import * as local from './local.ts'
+import * as edit from './edit.ts'
 import { Index, Store, ancestry, claudeCode, graph, type Graph, type Tree } from '../../core/src/mod.ts'
 
 const WEB = fileURLToPath(new URL('../../web/dist/', import.meta.url))
@@ -58,6 +59,7 @@ export function serve(store: Store, port = 4777) {
   }
 
   const drafts = new agent.Drafts(store.home)
+  const externals = new edit.ExternalEdits(store.home)
   // a session being written by a run: import it and say which turn it now ends at
   const sync = (file: string) => {
     claudeCode.importClaudeCode(store, file)
@@ -77,10 +79,12 @@ export function serve(store: Store, port = 4777) {
     const url = new URL(req.url ?? '/', 'http://x')
     const p = url.pathname
     // writes only from this UI: JSON (a cross-site form can't send it without a preflight we never
-    // answer) from this origin
+    // answer) from this origin, addressed to this machine by name (a rebound DNS name pointing a site
+    // at 127.0.0.1 would pass the origin check, but not this)
     if (req.method !== 'GET' && req.method !== 'HEAD') {
-      const origin = req.headers.origin, host = req.headers.host
-      if (!String(req.headers['content-type']).startsWith('application/json') || (origin && origin !== `http://${host}`))
+      const origin = req.headers.origin, host = req.headers.host ?? ''
+      if (!/^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(host) || !String(req.headers['content-type']).startsWith('application/json')
+          || (origin && origin !== `http://${host}`))
         return json(res, { error: 'forbidden' }, 403)
       ;(async () => {
         try {
@@ -113,6 +117,22 @@ export function serve(store: Store, port = 4777) {
               set: { sticky: { quote, ...(b.dismissed ?? was?.dismissed ? { dismissed: true } : {}) } } }])
             return json(res, { ok: true })
           }
+          if (p === '/api/edit' && req.method === 'POST') {    // an element's source edited: a child node (§2.4)
+            const tid = String(b.tree), n = get(tid).tree.nodes.get(String(b.node))
+            if (!n) throw new Error('that message is not in the store')
+            const e = edit.editedNode(n, { block: Number(b.block), from: String(b.from ?? ''), to: String(b.to ?? ''), run: b.run })
+            store.append(tid, [{ e: 'node', node: e }])
+            get(tid)
+            return json(res, { node: e.id, turn: currentGraph().turnAt(tid, e.id) })
+          }
+          if (p === '/api/run-code' && req.method === 'POST') {
+            const t = b.tree && store.hasTree(String(b.tree)) ? get(String(b.tree)).tree : undefined   // run where the session worked
+            const n = t?.nodes.get(String(b.node))
+            const cwd = (n?.meta?.cwd as string | undefined) ?? (t?.meta.cc as { cwd?: string } | undefined)?.cwd
+            const r = await edit.runCode(String(b.lang ?? ''), String(b.src ?? ''), cwd)
+            return json(res, { ...r, cwd })
+          }
+          if (p === '/api/external' && req.method === 'POST') return json(res, { id: externals.open(String(b.text ?? ''), String(b.kind ?? ''), b.lang) })
           if (p === '/api/drafts' && req.method === 'PUT') return json(res, drafts.put(b))
           if (p === '/api/drafts' && req.method === 'DELETE') { drafts.remove(String(b.key)); return json(res, { ok: true }) }
           json(res, { error: 'not found' }, 404)
@@ -126,6 +146,8 @@ export function serve(store: Store, port = 4777) {
         return
       }
       if (p === '/api/drafts') return json(res, drafts.list())
+      const xm = p.match(/^\/api\/external\/([\w-]+)$/)
+      if (xm) return json(res, externals.read(xm[1]))
       if (p === '/api/dirs') {                       // the folder picker: a folder's subfolders (names only)
         const q = url.searchParams.get('path') || homedir()
         const dir = resolve(isAbsolute(q) ? q : join(homedir(), q.replace(/^~\/?/, '')))

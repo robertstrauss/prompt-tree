@@ -2,12 +2,17 @@
 // small toolbar at their top-right on hover: `</>` swaps the rendering for its source in place, and
 // copy copies the source, with a menu of other formats where they make sense (a table as CSV or TSV,
 // an equation as MathML, an image as the picture). Over a hovered element, ⌘⌥U toggles and ⌘⇧C copies.
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 
 export interface Format { label: string; get: (el: HTMLElement) => string | Promise<Blob> }
 export type Kind = 'math' | 'inline-math' | 'table' | 'code' | 'widget' | 'image'
 
 const LABEL: Record<Kind, string> = { math: 'LaTeX', 'inline-math': 'LaTeX', table: 'Markdown', code: 'code', widget: 'HTML', image: 'image' }
+
+/** Where an element's source lives (a message's block), so it can be edited into a new branch. */
+export interface EditTarget { tree: string; node: string; block: number }
+export interface EditOpen extends EditTarget { kind: Kind; lang?: string; source: string }
+export const EditCtx = createContext<{ at: EditTarget; open: (e: EditOpen) => void } | null>(null)
 
 /** The element the pointer is over (for the keyboard shortcuts). */
 let hovered: { toggle: () => void; copy: () => void } | null = null
@@ -33,6 +38,7 @@ export function Src({ kind, source, lang, formats = [], children, inline }: {
   const [raw, setRaw] = useState(false)
   const [menu, setMenu] = useState(false)
   const [done, setDone] = useState<string | null>(null)
+  const edit = useContext(EditCtx)
   const el = useRef<HTMLElement>(null)
   const all: Format[] = source ? [{ label: LABEL[kind], get: () => source }, ...formats] : formats
   const copy = (f: Format) => {
@@ -58,6 +64,7 @@ export function Src({ kind, source, lang, formats = [], children, inline }: {
       <span className="src-bar" onClick={e => e.stopPropagation()}>
         {kind !== 'image' && <button className={raw ? 'on' : ''} title={`${raw ? 'Show it rendered' : 'Show the source'} (⌘⌥U)`} onClick={() => setRaw(r => !r)}>{'</>'}</button>}
         <button title={`Copy ${all[0].label} (⌘⇧C)`} onClick={() => copy(all[0])}>{done ? '✓' : COPY}</button>
+        {edit && kind !== 'image' && source && <button title="Edit in the editor: saving makes a new branch" onClick={() => edit.open({ ...edit.at, kind, lang, source })}>↗</button>}
         {all.length > 1 && <button className="more" title="Copy as…" onClick={() => setMenu(m => !m)}>▾</button>}
         {menu && <span className="src-menu">{all.map(f => <button key={f.label} onClick={() => copy(f)}>{f.label}</button>)}</span>}
         {done && <span className="src-done">{done === 'copy failed' ? done : `copied ${done}`}</span>}

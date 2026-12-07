@@ -173,6 +173,11 @@ tables, diagrams (Mermaid, TikZ), images, plots, widgets and formatted markdown 
   artifact), the producing code is captured from the tool call in the transcript. If it isn't
   available, the toolbar says so instead of hiding the button.
 - Keyboard: with the cursor on an element, ⌘⌥U toggles source and ⌘⇧C copies it.
+- *Built:* the toolbar on equations, tables, code, widgets and images (copy as LaTeX/MathML, Markdown/CSV/TSV,
+  PNG); the editor pane with a live preview, Run for python/js/shell under the session's `cwd`, and an
+  external editor through a watched temporary file. The edit is saved as a **sibling** of the message
+  (same parent, `meta.edit_of`), not a child: as a child of a message with no replies yet it would just
+  continue the same turn, and a replay from it would send both the original and the edit.
 
 ### 2.5 Rich and interactive output, the same for every model
 

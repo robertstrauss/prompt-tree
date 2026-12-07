@@ -112,6 +112,8 @@ export interface EditorOpts {
   onSubmit: () => void
   onFocus?: () => void
   onBlur?: () => void
+  /** Plain text (code, LaTeX, HTML): no markdown styling or typeset math. */
+  plain?: boolean
 }
 
 export function createEditor(parent: HTMLElement, o: EditorOpts): EditorView {
@@ -122,10 +124,9 @@ export function createEditor(parent: HTMLElement, o: EditorOpts): EditorView {
       { key: 'Escape', run: v => { v.contentDOM.blur(); return true } },
       ...defaultKeymap, ...historyKeymap, indentWithTab,
     ]),
-    markdown(),
-    syntaxHighlighting(style),
+    ...(o.plain ? [EditorView.theme({ '.cm-content': { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: '12.5px' } })]
+      : [markdown(), syntaxHighlighting(style), focused, preview]),
     EditorView.lineWrapping,
-    focused, preview,
     ph(o.placeholder ?? ''),
     EditorView.updateListener.of(u => { if (u.docChanged) o.onChange(u.state.doc.toString()) }),
     EditorView.domEventHandlers({
