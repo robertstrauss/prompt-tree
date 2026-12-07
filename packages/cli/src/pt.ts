@@ -8,6 +8,7 @@ import {
   type Tree, type Node,
 } from '../../core/src/mod.ts'
 import { serve } from './serve.ts'
+import { runServer } from './render-mcp.ts'
 
 const HELP = `pt — prompt-tree
 
@@ -22,6 +23,7 @@ const HELP = `pt — prompt-tree
   pt search <words…>                 full-text search
   pt reindex                         rebuild index.sqlite from the logs
   pt serve [--port 4777]             the canvas, at http://127.0.0.1:4777
+  pt render-mcp                      the pt-render MCP server on stdio (charts, diagrams, tables, math, widgets)
 
   Ids can be shortened to any unique prefix. Store: $PT_HOME or ~/.prompt-tree`
 
@@ -138,6 +140,10 @@ function main() {
     case 'reindex': {
       const ix = Index.rebuild(store)
       console.log(`indexed ${ix.trees().length} trees`)
+      return
+    }
+    case 'render-mcp': {                 // the pt-render MCP server on stdio (started by claude)
+      void runServer()
       return
     }
     case 'serve': {

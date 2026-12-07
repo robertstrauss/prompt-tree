@@ -1003,12 +1003,40 @@ function TurnBubble({ b, index, current, focus, live, leaving, fold, onFold, onB
 
 type Item = { type: 'msg'; node: PathNode } | { type: 'steps'; nodes: PathNode[] }
 
+/** pt-render's tools (SPEC §2.5), under any MCP prefix: their input is drawn, not listed. */
+const RENDER = /(?:^|__)(show_chart|show_table|show_math|show_diagram|run_and_show)$/
+const renderTool = (name: string) => name.match(RENDER)?.[1]
+/** The ids of run_and_show calls seen, so their results (the output) show beside them. */
+const runCalls = new Set<string>()
+const fence = (lang: string, src: string) => { const f = '`'.repeat(Math.max(3, ...[...src.matchAll(/`{3,}/g)].map(m => m[0].length + 1))); return `${f}${lang}\n${src}\n${f}` }
+const cell = (v: unknown) => (v == null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v)).replace(/\|/g, '\\|').replace(/\n/g, ' ')
+/** A pt-render call as markdown, so the renderers (and the `</>` toolbars) of fenced blocks draw it. */
+function renderMd(tool: string, a: any): string | null {
+  if (!a || typeof a !== 'object') return null
+  const title = typeof a.title === 'string' && a.title ? `**${a.title}**\n\n` : ''
+  switch (tool) {
+    case 'show_chart': return a.vega_lite_spec ? title + fence('vega-lite', JSON.stringify(a.vega_lite_spec, null, 2)) : null
+    case 'show_diagram': return typeof a.mermaid === 'string' ? title + fence('mermaid', a.mermaid) : null
+    case 'show_math': return typeof a.latex === 'string' ? `$$\n${a.latex.trim()}\n$$` : null
+    case 'show_table': {
+      if (!Array.isArray(a.columns) || !Array.isArray(a.rows)) return null
+      return title + [`| ${a.columns.map(cell).join(' | ')} |`, `|${a.columns.map(() => ' --- |').join('')}`,
+        ...a.rows.map((r: unknown) => `| ${(Array.isArray(r) ? r : a.columns.map((c: string) => (r as any)?.[c])).map(cell).join(' | ')} |`)].join('\n')
+    }
+    case 'run_and_show': return typeof a.code === 'string' ? fence(a.runtime === 'sh' ? 'sh' : String(a.runtime ?? 'python'), a.code) : null
+  }
+  return null
+}
+
 /** Runs of tool calls, tool results, thinking-only and meta nodes fold into one "steps" item,
  *  except nodes with rich output (images, widgets), which show. */
 function group(nodes: PathNode[]): Item[] {
   const out: Item[] = []
-  const rich = (n: PathNode) => n.content.some(b => b.t === 'image' || (b.t === 'tool_use' && /show_widget$/.test(b.name))
-    || (b.t === 'tool_result' && b.content.some(c => c.t === 'image')))
+  const drawn = new Set<string>()                  // show_* calls: their results only say "shown"
+  for (const n of nodes) for (const b of n.content) if (b.t === 'tool_use') { const t = renderTool(b.name); if (t === 'run_and_show') runCalls.add(b.id); else if (t) drawn.add(b.id) }
+  nodes = nodes.filter(n => !(n.content.length && n.content.every(b => b.t === 'tool_result' && drawn.has(b.for) && !b.is_error)))
+  const rich = (n: PathNode) => n.content.some(b => b.t === 'image' || (b.t === 'tool_use' && (/show_widget$/.test(b.name) || !!renderTool(b.name)))
+    || (b.t === 'tool_result' && (runCalls.has(b.for) || b.content.some(c => c.t === 'image'))))
   const isStep = (n: PathNode) => !rich(n) && (n.kind === 'tool_call' || n.kind === 'tool_result' || !!n.meta?.is_meta
     || (n.content.length > 0 && n.content.every(b => b.t === 'thinking')))
   for (const n of nodes) {
@@ -1151,12 +1179,15 @@ function BlockBody({ b, i, node, live }: { b: Block; i: number; node: PathNode; 
       if (/show_widget$/.test(b.name) && input && typeof input.widget_code === 'string') {
         return <Src kind="widget" lang="html" source={input.widget_code as string}><div className="vbox"><VisualView v={{ k: 'widget', node: node.id, i, title: String(input.title ?? 'widget') }} tree={node.tree} live={live} /></div></Src>
       }
+      const tool = renderTool(b.name), md = tool ? renderMd(tool, input) : null
+      if (md) return <Md text={md} />
       const s = typeof b.input === 'string' ? b.input : JSON.stringify(b.input, null, 2)
       return <details className="tool"><summary>→ <b>{b.name}</b> {oneLine(s, 110)}</summary><pre>{s}</pre></details>
     }
     case 'tool_result': {
       const text = b.content.map(c => (c.t === 'text' ? c.md : '')).join('\n')
       const imgs = b.content.filter(c => c.t === 'image')
+      if (runCalls.has(b.for)) return <pre className={`code-out${b.is_error ? ' error' : ''}`}>{text}</pre>
       return (
         <>
           <details className={`tool result${b.is_error ? ' error' : ''}`}>

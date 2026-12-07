@@ -15,6 +15,7 @@ export interface Settings {
   gitSidebar: boolean
   automated: boolean         // task notifications, slash commands and their output: thin lines (off: hidden)
   dark: boolean              // dark mode
+  renderTools: boolean       // offer Claude Code the pt-render tools (charts, diagrams, widgets) when sending
   railVisuals: boolean       // minimap density: visuals at full width under each title (off: compact)
   /** What a new chat's prompt field sends to: 'editor', 'shell', or a model id. In a chat, its fields
    *  keep the chat's own (the model, the editor or the shell of the turn they follow). */
@@ -30,7 +31,7 @@ export interface Settings {
 
 export const DEFAULTS: Settings = {
   expandCompacted: false, subagents: true, guessedLinks: true, previews: true, cardMeta: false,
-  hoverPreview: true, axisSnap: true, dotGrid: true, timeline: false, gitSidebar: false, automated: false, dark: false, railVisuals: false, defaultNew: 'claude-opus-5-5',
+  hoverPreview: true, axisSnap: true, dotGrid: true, timeline: false, gitSidebar: false, automated: false, dark: false, renderTools: false, railVisuals: false, defaultNew: 'claude-opus-5-5',
   showImages: true, showEquations: true, showWidgets: true, showPdfs: true, showMarkdown: true, showFiles: true,
 }
 
@@ -60,6 +61,8 @@ export const LABELS: { key: Flag; label: string; hint?: string; advanced?: boole
   { key: 'automated', label: 'Show automated events', advanced: true, hint: 'Task notifications, slash commands and their output, as thin lines' },
   { key: 'cardMeta', label: 'Timestamps and tool counts on cards', advanced: true },
   { key: 'axisSnap', label: 'Snap scrolling to an axis', advanced: true, hint: 'A scroll close to horizontal or vertical moves along that axis only' },
+  { key: 'renderTools', label: 'Render tools for Claude Code', advanced: true,
+    hint: 'Offer the pt-render tools (show_chart, show_diagram, show_table, show_math, show_widget, run_and_show) to runs started here; they draw inline' },
   { key: 'guessedLinks', label: 'Link headless runs by timing', advanced: true,
     hint: 'Attach `claude -p` runs to the shell call running when they began, when the command does not name the prompt' },
 ]

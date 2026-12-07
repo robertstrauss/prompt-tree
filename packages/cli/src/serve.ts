@@ -138,7 +138,7 @@ export function serve(store: Store, port = 4777) {
               const tid = String(b.tree), cwd = cwdAt(tid, tree, n.id)
               const prompt = seedPrompt(transcript(path(tree, n.id)), String(b.text ?? ''))
               if (!String(b.text ?? '').trim()) throw new Error('empty prompt')
-              const run = agent.startSeededRun({ prompt, cwd, model: String(b.model ?? '') }, sync, file => {
+              const run = agent.startSeededRun({ prompt, cwd, model: String(b.model ?? ''), render: !!b.render }, sync, file => {
                 claudeCode.importClaudeCode(store, file)
                 const id = claudeCode.treeIdFor(file)
                 if (!get(id).tree.meta.seeded_from) { store.append(id, [{ e: 'meta', id, ts: new Date().toISOString(), set: { seeded_from: { tree: tid, node: n.id } } }]); get(id) }
@@ -147,7 +147,7 @@ export function serve(store: Store, port = 4777) {
             }
             if (!n?.source?.uri || !n.source.anchor || !existsSync(n.source.uri)) throw new Error('that turn has no Claude Code session file to resume')
             const run = agent.startRun({ file: n.source.uri, anchor: n.source.anchor, cwd: n.meta?.cwd as string | undefined,
-              text: String(b.text ?? ''), model: String(b.model ?? ''), branch: !!b.branch }, sync)
+              text: String(b.text ?? ''), model: String(b.model ?? ''), branch: !!b.branch, render: !!b.render }, sync)
             return json(res, { run: run.id })
           }
           if (p === '/api/new' && req.method === 'POST') {      // a new chat in a folder: an agent, a model, a note or a command
@@ -159,7 +159,7 @@ export function serve(store: Store, port = 4777) {
             if (!text.trim() && !content) throw new Error('empty prompt')
             const turnOf = (t: string, id: string) => { get(t); return currentGraph().turnAt(t, id) }
             if (!modes.isMode(model) && !anthropic.isAnthropic(model) && !local.isLocal(model)) {   // Claude Code: a new session there
-              const run = agent.startSeededRun({ prompt: text, cwd, model }, sync, file => { claudeCode.importClaudeCode(store, file) })
+              const run = agent.startSeededRun({ prompt: text, cwd, model, render: !!b.render }, sync, file => { claudeCode.importClaudeCode(store, file) })
               return json(res, { run: run.id })
             }
             const ts = new Date().toISOString(), tid = `pt_${ulid(ts)}`

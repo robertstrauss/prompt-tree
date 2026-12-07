@@ -1,3 +1,4 @@
+import { readSettings } from './settings.ts'
 import type { GraphTurn as Turn, GraphTree } from '../../core/src/forest.ts'
 import type { Block, Node } from '../../core/src/types.ts'
 
@@ -124,10 +125,10 @@ async function write(method: string, url: string, body: unknown): Promise<any> {
 /** Send `text` after the node (a turn's last node) of `tree`; returns the run id. */
 /** A new chat in a folder; returns the run (its pt_done carries the new turn). */
 export async function newChat(req: { cwd: string; text: string; model: string; doc?: boolean; content?: Block[]; from?: { tree: string; node: string } }): Promise<string> {
-  return (await write('POST', '/api/new', req)).run
+  return (await write('POST', '/api/new', { ...req, render: readSettings().renderTools })).run
 }
 export async function sendPrompt(req: { tree: string; node: string; text: string; model: string; branch: boolean }): Promise<string> {
-  return (await write('POST', '/api/send', req)).run
+  return (await write('POST', '/api/send', { ...req, render: readSettings().renderTools })).run
 }
 
 /** A run's events, as they come: claude's stream-json, then { type: 'pt_done', turn?, error? }. */

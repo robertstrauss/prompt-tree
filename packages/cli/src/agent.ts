@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, delimiter, dirname, join } from 'node:path'
+import * as render from './render-mcp.ts'
 
 export const CLAUDE_MODELS = [
   { id: 'claude-fable-5-2', label: 'Fable 5.2' },
@@ -81,7 +82,14 @@ export function isLeaf(file: string, anchor: string): boolean {
   return lines.some(l => parse(l)?.uuid === anchor)
 }
 
-export interface SendReq { file: string; anchor: string; cwd?: string; text: string; model: string; branch: boolean }
+export interface SendReq { file: string; anchor: string; cwd?: string; text: string; model: string; branch: boolean; render?: boolean }
+
+/** The flags that offer the pt-render tools (SPEC §2.5) to a run. */
+function renderFlags(on?: boolean): string[] {
+  if (!on) return []
+  const { config, allowed } = render.claudeConfig()
+  return ['--mcp-config', config, '--allowedTools', allowed.join(','), '--append-system-prompt', render.INSTRUCTIONS]
+}
 
 /** Start `claude -p` on the session; `sync` re-imports the file (while it runs and when it ends) and
  *  returns the turn id the session now ends at. */
@@ -94,7 +102,7 @@ export function startRun(r: SendReq, sync: (file: string) => string | undefined)
   emit(JSON.stringify({ type: 'pt_start', branch, file: s.file }))
 
   const cwd = r.cwd && existsSync(r.cwd) ? r.cwd : homedir()
-  const child = spawn(bin(), ['-p', '--resume', s.sessionId, '--model', r.model, '--output-format', 'stream-json', '--verbose'],
+  const child = spawn(bin(), ['-p', '--resume', s.sessionId, '--model', r.model, '--output-format', 'stream-json', '--verbose', ...renderFlags(r.render)],
     { cwd, stdio: ['pipe', 'pipe', 'pipe'], env: process.env })
   child.stdin.end(r.text)
   let buf = '', err = ''
@@ -134,7 +142,7 @@ export function sessionFile(id: string, cwd: string): string | undefined {
   return undefined
 }
 
-export interface SeedReq { prompt: string; cwd?: string; model: string }
+export interface SeedReq { prompt: string; cwd?: string; model: string; render?: boolean }
 
 /** A new `claude -p` session (a known id) whose first prompt is `prompt` (the transcript, then the
  *  user's prompt). `found(file)` is called once its session file exists, before each sync. */
@@ -144,7 +152,7 @@ export function startSeededRun(r: SeedReq, sync: (file: string) => string | unde
   const cwd = r.cwd && existsSync(r.cwd) ? r.cwd : homedir()
   const run = newRun(''), emit = run.emit
   emit(JSON.stringify({ type: 'pt_start', branch: true, seeded: true }))
-  const child = spawn(bin(), ['-p', '--session-id', sessionId, '--model', r.model, '--output-format', 'stream-json', '--verbose'],
+  const child = spawn(bin(), ['-p', '--session-id', sessionId, '--model', r.model, '--output-format', 'stream-json', '--verbose', ...renderFlags(r.render)],
     { cwd, stdio: ['pipe', 'pipe', 'pipe'], env: process.env })
   child.stdin.end(r.prompt)
   let buf = '', err = '', file: string | undefined
