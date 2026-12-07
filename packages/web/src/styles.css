@@ -392,7 +392,15 @@ span.src-el > .src-bar { top: -24px; right: auto; left: 0; }
 /* sticky notes (§3.1) */
 .chat-wires.under { z-index: 0; }
 .chat-wires .wire.tether { stroke: #c4a43a; stroke-width: 2.2; fill: none; }
-.ask-btn { position: absolute; z-index: 6; transform: translateX(-50%); border: 0; background: var(--ink); color: #fff; font: 600 12px inherit; padding: 4px 10px; border-radius: 8px; cursor: pointer; box-shadow: 0 4px 12px rgba(0,0,0,.18); }
+.ask-btn { position: absolute; z-index: 6; transform: translateX(-50%); display: flex; align-items: stretch; background: var(--ink); border-radius: 8px; box-shadow: 0 4px 12px rgba(0,0,0,.18); overflow: hidden; }
+.ask-btn button { border: 0; border-radius: 0; background: none; color: #fff; font: 600 12px inherit; padding: 4px 10px; cursor: pointer; }
+.ask-btn button:hover { background: #3d4a66; color: #fff; }
+.ask-btn i { width: 1px; background: rgba(255,255,255,.35); margin: 5px 0; }
+::highlight(pt-ask) { background-color: rgba(255, 214, 64, .38); }
+::highlight(pt-note) { background-color: rgba(80, 200, 120, .3); }
+.sticky.note { background: #effaf1; border-color: #a9dcb6; }
+.sticky.note .sticky-head blockquote { border-left-color: #6cc287; }
+.sel-chip { display: inline-block; margin-top: 8px; font-size: 11.5px; color: #6b5a12; background: #fff2b8; border: 1px solid #ecd47a; border-radius: 10px; padding: 1px 8px; }
 .sticky { position: absolute; z-index: 5; width: 300px; background: #fffbea; border: 1px solid #ecdd9a; border-radius: 12px; box-shadow: 0 6px 20px rgba(0,0,0,.1);
           padding: 8px 10px 10px; font-size: 13.5px; transition: top .2s ease; animation: rise .25s ease-out; }
 .sticky-head { display: flex; gap: 6px; align-items: flex-start; }

@@ -25,7 +25,7 @@ export interface Turn {
   spawn?: 'agent' | 'cli' | 'cli?' | 'seed'
   /** A side question asked about a passage of the turn above (SPEC §3.1); dismissed: no longer shown
    *  beside the chat, but still a branch. */
-  sticky?: { quote: string; dismissed?: boolean }
+  sticky?: { quote: string; dismissed?: boolean; kind?: 'ask' | 'note' }
   /** Started by the harness, not typed by a person: a task notification, a slash command or its
    *  output, an interruption marker (hidden unless "show automated events" is on). */
   auto?: boolean

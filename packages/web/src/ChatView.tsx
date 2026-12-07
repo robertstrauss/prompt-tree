@@ -13,7 +13,7 @@ import { oneLine, splitSeed } from '../../core/src/turns.ts'
 import { Md } from './md.tsx'
 import { EditCtx, Src, imageFormat, type EditOpen } from './Source.tsx'
 import { EditorPane } from './EditorPane.tsx'
-import { StickyNote, anchorY, stickyQuotes } from './Sticky.tsx'
+import { StickyNote, anchorY, highlight, stickyQuotes, type NoteKind } from './Sticky.tsx'
 import { CARD_W, Preview, SPAWN_TITLE, VisualView, type OpenOpts } from './Canvas.tsx'
 import { visualKind, type Settings } from './settings.ts'
 
@@ -245,7 +245,8 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !(e.target as HTMLElement)?.closest?.('input, textarea, .cm-editor, select')) exitRef.current()
-      if (e.metaKey && e.shiftKey && e.code === 'KeyK' && askRef.current()) e.preventDefault()      // ask about the selection
+      if (e.metaKey && e.shiftKey && e.code === 'KeyK' && askRef.current('ask')) e.preventDefault()      // ask about the selection
+      if (e.metaKey && e.shiftKey && e.code === 'KeyL' && askRef.current('note')) e.preventDefault()     // annotate it
     }
     addEventListener('keydown', onKey)
     // pinch out (ctrl-wheel) leaves; the browser must never zoom the page
@@ -281,11 +282,11 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
   const [colRight, setColRight] = useState(0)
   // ---- sticky notes (§3.1): a passage selected, a side question beside it ---------------------------
   // open: asked here, maybe not sent yet (kept as drafts); kept: branches made from a sticky note
-  const [notes, setNotes] = useState<{ key: string; index: number; quote: string; y?: number }[]>(() => {
+  const [notes, setNotes] = useState<{ key: string; index: number; quote: string; y?: number; kind?: NoteKind }[]>(() => {
     const qs = stickyQuotes.all()
     return Object.entries(qs).flatMap(([key, q]) => {
       const i = bubbles.findIndex(b => (b.turn?.id ?? b.key) === q.turn)
-      return i >= 0 ? [{ key, index: i, quote: q.quote }] : []
+      return i >= 0 ? [{ key, index: i, quote: q.quote, kind: q.kind }] : []
     })
   })
   useEffect(() => {                                    // (the path arrives after the first render)
@@ -294,13 +295,27 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
       const have = new Set(prev.map(n => n.key))
       const more = Object.entries(qs).flatMap(([key, q]) => {
         const i = bubbles.findIndex(b => (b.turn?.id ?? b.key) === q.turn)
-        return i >= 0 && !have.has(key) ? [{ key, index: i, quote: q.quote }] : []
+        return i >= 0 && !have.has(key) ? [{ key, index: i, quote: q.quote, kind: q.kind }] : []
       })
       return more.length ? [...prev, ...more] : prev
     })
   }, [bubbles])
   const kept = useMemo(() => shown.flatMap((b, k) => (b.turn ? kids.get(b.turn.id) ?? [] : [])
     .filter(t => t.sticky && !t.sticky.dismissed).map(t => ({ t, index: first + k }))), [shown, kids, first])
+  // the passages asked or noted about stay highlighted (yellow: asked; green: a note)
+  useEffect(() => {
+    const c = content.current
+    if (!c) return
+    const t = setTimeout(() => {
+      const el = (i: number) => c.querySelector(`.bubble[data-index="${i}"]`) as HTMLElement | null
+      highlight([...notes.map(n => ({ i: n.index, quote: n.quote, kind: n.kind ?? 'ask' as NoteKind })),
+                 ...kept.map(k => ({ i: k.index, quote: k.t.sticky!.quote, kind: k.t.sticky!.kind ?? 'ask' as NoteKind }))]
+        .flatMap(p => { const e = el(p.i); return e ? [{ el: e, quote: p.quote, kind: p.kind }] : [] }))
+    }, 80)
+    return () => clearTimeout(t)
+  }, [notes, kept, shown, live])                    // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => highlight([]), [])
+
   const [editing, setEditing] = useState<EditOpen | null>(null)
   const editPrompt = (index: number, text: string) => {
     if (index < 1 || pending) return
@@ -311,11 +326,11 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
     setTimeout(() => content.current?.querySelector(`.composer-slot.mid[data-after="${index - 1}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 60)
   }
   const [ask, setAsk] = useState<{ index: number; quote: string; x: number; y: number } | null>(null)
-  const openNote = (index: number, quote: string, y?: number) => {
+  const openNote = (index: number, quote: string, y?: number, kind: NoteKind = 'ask') => {
     const b = bubbles[index], turnKey = b.turn?.id ?? b.key
-    const key = `sticky:${turnKey}:${hash(quote)}`
-    stickyQuotes.set(key, { turn: turnKey, quote })
-    setNotes(n => (n.some(x => x.key === key) ? n : [...n, { key, index, quote, y }]))
+    const key = `sticky:${turnKey}:${kind}:${hash(quote)}`
+    stickyQuotes.set(key, { turn: turnKey, quote, kind })
+    setNotes(n => (n.some(x => x.key === key) ? n : [...n, { key, index, quote, y, kind }]))
     setAsk(null)
     getSelection()?.removeAllRanges()
   }
@@ -329,11 +344,11 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
     if (!bubble || !content.current?.contains(bubble) || a?.closest('.composer, .sticky')) return null
     return { index: Number(bubble.dataset.index), quote: q.slice(0, 2000), rect: r.getBoundingClientRect() }
   }
-  const askRef = useRef<() => boolean>(() => false)
-  askRef.current = () => {
+  const askRef = useRef<(kind: NoteKind) => boolean>(() => false)
+  askRef.current = kind => {
     const s = selected(), c = content.current
     if (!s || !c) return false
-    openNote(s.index, s.quote, s.rect.top - c.getBoundingClientRect().top)
+    openNote(s.index, s.quote, s.rect.top - c.getBoundingClientRect().top, kind)
     return true
   }
   const onMouseUp = () => requestAnimationFrame(() => {
@@ -481,17 +496,20 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
           </PromptEditor.Provider></EditOpener.Provider>
           <svg className="chat-wires" width={1} height={1}>{wires}</svg>
           {labels}
-          {ask && <button className="ask-btn" style={{ left: Math.min(ask.x, colRight - 40), top: ask.y - 34 }} title="Ask about this passage (⌘⇧K)"
-            onMouseDown={e => e.preventDefault()} onClick={() => openNote(ask.index, ask.quote, ask.y)}>ask</button>}
+          {ask && <span className="ask-btn" style={{ left: Math.min(ask.x, colRight - 60), top: ask.y - 34 }} onMouseDown={e => e.preventDefault()}>
+            <button title="Ask an agent about this passage (⌘⇧K)" onClick={() => openNote(ask.index, ask.quote, ask.y, 'ask')}>ask</button>
+            <i />
+            <button title="Annotate this passage: a markdown note beside it (⌘⇧L)" onClick={() => openNote(ask.index, ask.quote, ask.y, 'note')}>note</button>
+          </span>}
           {notes.filter(n => n.index >= first && n.index < first + shown.length).map(n => {
             const b = bubbles[n.index], node = b.nodes.at(-1)!
-            return <StickyNote key={n.key} id={n.key} index={n.index} quote={n.quote} style={place(n.key, n.y)} defaultModel={modelOf(b)}
+            return <StickyNote key={n.key} id={n.key} index={n.index} quote={n.quote} kind={n.kind} style={place(n.key, n.y)} defaultModel={modelOf(b)}
               send={{ tree: node.tree, node: node.id }}
               onClose={() => { stickyQuotes.remove(n.key); setNotes(ns => ns.filter(x => x.key !== n.key)) }}
-              onMade={async t => { await setSticky(t, { quote: n.quote }); await onRefresh(); stickyQuotes.remove(n.key); drafts.remove(n.key); setNotes(ns => ns.filter(x => x.key !== n.key)) }} />
+              onMade={async t => { await setSticky(t, { quote: n.quote, kind: n.kind ?? 'ask' }); await onRefresh(); stickyQuotes.remove(n.key); drafts.remove(n.key); setNotes(ns => ns.filter(x => x.key !== n.key)) }} />
           })}
           {kept.map(({ t, index }) => (
-            <StickyNote key={t.id} id={t.id} index={index} quote={t.sticky!.quote} style={place(t.id)} made={t}
+            <StickyNote key={t.id} id={t.id} index={index} quote={t.sticky!.quote} kind={t.sticky!.kind} style={place(t.id)} made={t}
               onExpand={() => onOpen(t, { mode, focus: t.first })}
               onClose={async () => { await setSticky(t.id, { dismissed: true }); await onRefresh() }} />
           ))}

@@ -156,7 +156,7 @@ export async function getDirs(path?: string): Promise<Dirs> {
 }
 
 /** Mark the turn a sticky note's question made (with its quote), or dismiss it from beside the chat. */
-export const setSticky = (turn: string, s: { quote?: string; dismissed?: boolean }) => write('POST', '/api/sticky', { turn, ...s })
+export const setSticky = (turn: string, s: { quote?: string; dismissed?: boolean; kind?: 'ask' | 'note' }) => write('POST', '/api/sticky', { turn, ...s })
 
 // ---- editing a rendered element's source (§2.4) ------------------------------------------------
 

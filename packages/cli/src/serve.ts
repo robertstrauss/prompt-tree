@@ -164,7 +164,7 @@ export function serve(store: Store, port = 4777) {
             const tree = [t.tree, t.group].find(id => get(id).tree.nodes.has(t.first))
             if (!tree) throw new Error('the turn is not in its tree')
             store.append(tree, [{ e: 'meta', id: t.first, ts: new Date().toISOString(),
-              set: { sticky: { quote, ...(b.dismissed ?? was?.dismissed ? { dismissed: true } : {}) } } }])
+              set: { sticky: { quote, ...(b.kind === 'note' || (!b.kind && was?.kind === 'note') ? { kind: 'note' } : {}), ...(b.dismissed ?? was?.dismissed ? { dismissed: true } : {}) } } }])
             return json(res, { ok: true })
           }
           if (p === '/api/edit' && req.method === 'POST') {    // an element's source edited: a sibling node (§2.4)

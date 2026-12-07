@@ -1,43 +1,80 @@
-// Sticky notes (SPEC §3.1): a quick side question about a passage, asked beside the chat. Sending makes
-// a branch from that turn whose prompt quotes the passage; the first question and answer show in the
-// note. × takes it from beside the chat for good (the branch stays in the tree); ⤢ opens the branch.
+// Sticky notes (SPEC §3.1): a passage selected, then "ask" (a side question to an agent, which gets
+// the passage: "N lines selected") or "note" (an annotation, in the markdown editor, sent to no one).
+// Either makes a branch from that turn whose prompt quotes the passage; the question and answer, or
+// the note, show beside it, and the passage stays highlighted (yellow: asked; green: noted). × takes
+// it from beside the chat for good (the branch stays in the tree); ⤢ opens the branch.
 import { useEffect, useState } from 'react'
-import { Composer } from './Composer.tsx'
+import { Composer, EDITOR } from './Composer.tsx'
 import { getTurn, runEvents, sendPrompt, type Turn } from './api.ts'
 import { stickyPrompt, stickyQuestion } from '../../core/src/turns.ts'
 import { Md } from './md.tsx'
 
+export type NoteKind = 'ask' | 'note'
+
 /** Notes asked but not yet sent: their quote and turn, kept with the draft of the question. */
 const KEY = 'pt.stickies'
 export const stickyQuotes = {
-  all: (): Record<string, { turn: string; quote: string }> => { try { return JSON.parse(localStorage.getItem(KEY) ?? '{}') } catch { return {} } },
-  set(key: string, v: { turn: string; quote: string }) { localStorage.setItem(KEY, JSON.stringify({ ...this.all(), [key]: v })) },
+  all: (): Record<string, { turn: string; quote: string; kind?: NoteKind }> => { try { return JSON.parse(localStorage.getItem(KEY) ?? '{}') } catch { return {} } },
+  set(key: string, v: { turn: string; quote: string; kind?: NoteKind }) { localStorage.setItem(KEY, JSON.stringify({ ...this.all(), [key]: v })) },
   remove(key: string) { const a = this.all(); delete a[key]; localStorage.setItem(KEY, JSON.stringify(a)) },
+}
+
+/** The DOM range of a passage in an element, matched with whitespace collapsed (a selection's text and
+ *  the DOM's differ in spacing); if the whole passage isn't found (math, say), its first 40 characters. */
+export function rangeOf(root: HTMLElement, quote: string): Range | null {
+  const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+    acceptNode: n => ((n.parentElement?.closest('.katex-mathml, .src-bar, .msg-edit, button') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT)),
+  })
+  let all = ''
+  const at: { n: Text; o: number }[] = []          // for each character of `all`: where it is
+  let space = true
+  for (let n = w.nextNode() as Text | null; n; n = w.nextNode() as Text | null) {
+    for (let i = 0; i < n.data.length; i++) {
+      const c = n.data[i]
+      if (/\s/.test(c)) { if (space) continue; all += ' '; space = true } else { all += c; space = false }
+      at.push({ n, o: i })
+    }
+  }
+  const q = quote.replace(/\s+/g, ' ').trim()
+  for (const want of [q, q.slice(0, 40)]) {
+    if (!want) continue
+    const i = all.indexOf(want)
+    if (i < 0) continue
+    const a = at[i], z = at[i + want.length - 1]
+    const r = document.createRange()
+    r.setStart(a.n, a.o); r.setEnd(z.n, z.o + 1)
+    return r
+  }
+  return null
 }
 
 /** Where a passage is in a bubble (the top of its first line, in page coordinates); the bubble's top if
  *  it can't be found (the text was reflowed by markdown, say). */
 export function anchorY(bubble: HTMLElement, quote: string): number {
-  const want = quote.replace(/\s+/g, ' ').trim().slice(0, 40)
-  if (want) {
-    const w = document.createTreeWalker(bubble, NodeFilter.SHOW_TEXT)
-    const parts: { n: Text; at: number }[] = []
-    let all = ''
-    for (let n = w.nextNode() as Text | null; n; n = w.nextNode() as Text | null) { parts.push({ n, at: all.length }); all += n.data.replace(/\s+/g, ' ') }
-    const i = all.indexOf(want)
-    if (i >= 0) {
-      const p = parts.findLast(x => x.at <= i)!
-      const r = document.createRange()
-      r.setStart(p.n, Math.min(p.n.length, i - p.at)); r.setEnd(p.n, Math.min(p.n.length, i - p.at + 1))
-      const rect = r.getBoundingClientRect()
-      if (rect.height) return rect.top
-    }
-  }
-  return bubble.getBoundingClientRect().top
+  const r = rangeOf(bubble, quote)
+  const rect = r?.getClientRects()[0]
+  return rect?.height ? rect.top : bubble.getBoundingClientRect().top
+}
+
+/** Highlight passages for good (CSS custom highlights: no change to the DOM), by kind. */
+export function highlight(parts: { el: HTMLElement; quote: string; kind: NoteKind }[]) {
+  const H = (globalThis as any).Highlight, reg = (CSS as any).highlights
+  if (!H || !reg) return
+  const by: Record<NoteKind, Range[]> = { ask: [], note: [] }
+  for (const p of parts) { const r = rangeOf(p.el, p.quote); if (r) by[p.kind].push(r) }
+  reg.set('pt-ask', new H(...by.ask))
+  reg.set('pt-note', new H(...by.note))
+}
+
+/** "N lines selected": what an agent asked about a passage will receive with the question. */
+export function SelectionChip({ quote }: { quote: string }) {
+  const n = quote.split('\n').filter(l => l.trim()).length
+  return <span className="sel-chip" title={quote.slice(0, 1200)}>{n} line{n === 1 ? '' : 's'} selected</span>
 }
 
 interface Props {
   id: string; index: number; quote: string; style: React.CSSProperties
+  kind?: NoteKind
   defaultModel?: string
   send?: { tree: string; node: string }   // a new note: where its branch starts
   made?: Turn                             // a note already sent: its branch's first turn
@@ -46,7 +83,7 @@ interface Props {
   onExpand?: () => void
 }
 
-export function StickyNote({ id, index, quote, style, defaultModel, send, made, onClose, onMade, onExpand }: Props) {
+export function StickyNote({ id, index, quote, style, kind = 'ask', defaultModel, send, made, onClose, onMade, onExpand }: Props) {
   const [run, setRun] = useState<{ q: string; out: string; error?: string; done?: boolean } | null>(null)
   const [qa, setQa] = useState<{ q: string; a: string } | null>(null)
   useEffect(() => {                                  // a kept note: its first question and answer
@@ -79,9 +116,9 @@ export function StickyNote({ id, index, quote, style, defaultModel, send, made, 
 
   const q = qa?.q ?? run?.q, a = qa?.a ?? run?.out
   return (
-    <div className={`sticky${made ? ' made' : ''}`} data-id={id} data-index={index} data-quote={quote} style={style}>
+    <div className={`sticky ${kind}${made ? ' made' : ''}`} data-id={id} data-index={index} data-quote={quote} style={style}>
       <div className="sticky-head">
-        <span className="sticky-glyph">🗒</span>
+        <span className="sticky-glyph">{kind === 'note' ? '✎' : '🗒'}</span>
         <blockquote title={quote}>{quote}</blockquote>
         {onExpand && <button title="Open this branch as a chat" onClick={onExpand}>⤢</button>}
         <button title={made ? 'Remove from beside the chat (the branch stays in the tree)' : 'Discard'} onClick={onClose}>×</button>
@@ -90,11 +127,14 @@ export function StickyNote({ id, index, quote, style, defaultModel, send, made, 
         ? <div className="sticky-body">
             <div className="sticky-q"><Md text={q} /></div>
             {a ? <div className="sticky-a"><Md text={a} /></div>
-              : run?.error ? null : <div className="typing"><span /><span /><span /></div>}
+              : run?.error || kind === 'note' ? null : <div className="typing"><span /><span /><span /></div>}
             {run?.error && <div className="err">{run.error}</div>}
           </div>
-        : <Composer draftKey={id} defaultModel={defaultModel} atEnd={false} dismissable autoFocus
-            single onSend={(t, m) => ask(t, m[0])} onDismiss={onClose} />}
+        : <>
+            {kind === 'ask' && <SelectionChip quote={quote} />}
+            <Composer draftKey={id} defaultModel={kind === 'note' ? EDITOR : defaultModel} atEnd={false} dismissable autoFocus
+              single onSend={(t, m) => ask(t, m[0])} onDismiss={onClose} />
+          </>}
     </div>
   )
 }
