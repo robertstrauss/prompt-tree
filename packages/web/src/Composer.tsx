@@ -69,6 +69,19 @@ export function Composer({ draftKey, defaultModel, atEnd, dismissable, autoFocus
   const onSendRef = useRef(onSend); onSendRef.current = onSend
   const branchRef = useRef(branch); branchRef.current = branch
   const dismissRef = useRef({ dismissable, onDismiss }); dismissRef.current = { dismissable, onDismiss }
+  // left empty, it goes on a click outside it (outside its sticky note, if in one); not when it only loses
+  // the focus, so its own menus (the agent and model) can be used while it is empty
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!dismissable) return
+    const down = (e: PointerEvent) => {
+      const own = box.current?.closest('.sticky') ?? box.current
+      if (!own || own.contains(e.target as Node) || S.current.text.trim()) return
+      dismissRef.current.onDismiss?.()
+    }
+    addEventListener('pointerdown', down, true)
+    return () => removeEventListener('pointerdown', down, true)
+  }, [dismissable])
 
   useEffect(() => {
     const v = createEditor(host.current!, {
@@ -79,12 +92,7 @@ export function Composer({ draftKey, defaultModel, atEnd, dismissable, autoFocus
       onChange: t => { setText(t); save(t, S.current.model) },
       onSubmit: send,
       onFocus: () => setFocused(true),
-      onBlur: () => {
-        setFocused(false)
-        const d = dismissRef.current
-        // (after the click that blurred it has landed: a click on send must still send)
-        setTimeout(() => { if (d.dismissable && !S.current.text.trim() && !host.current?.contains(document.activeElement)) d.onDismiss?.() }, 150)
-      },
+      onBlur: () => setFocused(false),
     })
     view.current = v
     if (autoFocus) requestAnimationFrame(() => v.contentDOM.focus({ preventScroll: true }))   // (focus alone would scroll to it, maybe before it is placed)
@@ -123,7 +131,7 @@ export function Composer({ draftKey, defaultModel, atEnd, dismissable, autoFocus
   const unavailable = !!list && !!chosen && !chosen.available
 
   return (
-    <div className={`composer${shell ? ' shell' : model === EDITOR ? ' editor' : ''}${focused ? ' focused' : ''}${text.trim() ? ' has-text' : ''}${branch ? ' branching' : ''}`}
+    <div ref={box} className={`composer${shell ? ' shell' : model === EDITOR ? ' editor' : ''}${focused ? ' focused' : ''}${text.trim() ? ' has-text' : ''}${branch ? ' branching' : ''}`}
       onClick={e => { e.stopPropagation(); if (!(e.target as HTMLElement).closest('select, button')) view.current?.focus() }}>
       {shell && <span className="sh-prompt" aria-hidden>$</span>}
       <div ref={host} className="composer-field" />

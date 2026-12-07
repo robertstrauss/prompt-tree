@@ -846,7 +846,7 @@ function Rail({ bubbles, cur, first, onJump, dim, zen, over, settings }: { bubbl
     if (!a) return
     const c = a.offsetTop + a.offsetHeight / 2 + (n ? (n.offsetTop - a.offsetTop) * cur.f : 0)
     const H = b.clientHeight, LH = l.scrollHeight
-    setShift(LH <= H ? 0 : Math.max(H - LH - 12, Math.min(0, H / 2 - c)))
+    setShift(LH <= H ? 0 : Math.round(Math.max(H - LH - 12, Math.min(0, H / 2 - c))))   // whole pixels: thin lines stay crisp
   }, [cur, bubbles])
   const acc = useRef(0)
   const onWheel = (e: React.WheelEvent) => {

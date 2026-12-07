@@ -290,12 +290,12 @@ export function App() {
               }} />
             {hits && <span className="count" title={semanticNote(hits.semantic)}>{chatHits ? (chatHits.length ? `${chatHits.length} ${unit}` : 'no matches') : hits.list.length ? `${hitAt >= 0 ? `${hitAt + 1} / ` : ''}${hits.list.length} ${unit}` : 'no matches'}
               <span className={`sem${hits.semantic && !hits.semantic.error ? ' on' : ''}`}>{hits.semantic ? (hits.semantic.error ? '≈ !' : hits.semantic.done < hits.semantic.total ? `≈ ${Math.floor(100 * hits.semantic.done / hits.semantic.total)} %` : '≈') : ''}</span></span>}
+            {!hits && !inChat && <span className="count" title="What the canvas shows">{reading ? `reading ${reading.name} (${reading.done + 1} / ${reading.total}) · ` : ''}{conversations} {docs ? (conversations === 1 ? 'document' : 'documents') : (conversations === 1 ? 'conversation' : 'conversations')} · {items.filter(t => (t.kind as string) !== 'draft').length} {unit}</span>}
             {q && <button className="clear" title="Clear (Esc)" onClick={() => setQ('')}>×</button>}
           </div>
           {!inChat && <select className="viewpick" value={view} onChange={e => setView(e.target.value as 'chats' | 'documents')} title="Chats, or documents (the PDFs under the workspace)">
             <option value="chats">Chats</option><option value="documents">Documents</option>
           </select>}
-          {!inChat && <span className="stats">{reading ? `reading ${reading.name} (${reading.done + 1} / ${reading.total}) · ` : ''}{conversations} {docs ? 'documents' : 'conversations'} · {items.filter(t => (t.kind as string) !== 'draft').length} {unit}</span>}
         </div>
         <div className="corner">
           {inChat && <button className={`round${zen ? ' on' : ''}`} title="zen mode" onClick={() => setZen(z => !z)}>
