@@ -229,3 +229,14 @@ test('replay: a call with no recorded result gets an explicit error result', () 
   assert.deepEqual(a.messages[2].content[0], { type: 'tool_result', tool_use_id: 'A', content: [{ type: 'text', text: '[no result recorded]' }], is_error: true })
   assert.ok(a.transform.changes!.includes('missing tool results filled in'))
 })
+
+test('claude code: a compaction an older import left without a parent is re-linked', () => {
+  const { store, r } = ccSetup()
+  const c1 = byAnchor(store.load(r.tree), 'c1')
+  store.append(r.tree, [{ e: 'meta', id: c1.id, ts: new Date().toISOString(), set: { parents: [] } }])   // as the old import stored it
+  assert.deepEqual(byAnchor(store.load(r.tree), 'c1').parents, [])
+  assert.equal(claudeCode.repairCompactions(store).length, 1)
+  const t = store.load(r.tree)
+  assert.deepEqual(byAnchor(t, 'c1').parents, [byAnchor(t, 'm6').id])
+  assert.equal(claudeCode.repairCompactions(store).length, 0)
+})

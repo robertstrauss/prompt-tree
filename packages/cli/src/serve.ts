@@ -316,7 +316,14 @@ export function serve(store: Store, port = 4777) {
       json(res, { error: String((e as Error).message ?? e) }, 500)
     }
   })
-  server.listen(port, '127.0.0.1', () => console.log(`prompt-tree: http://127.0.0.1:${port}`))
+  server.listen(port, '127.0.0.1', () => {
+    console.log(`prompt-tree: http://127.0.0.1:${port}`)
+    // compactions an older import left cut off from the conversation before them: re-link them
+    setTimeout(() => {
+      try { const f = claudeCode.repairCompactions(store); if (f.length) console.log(`prompt-tree: re-linked compactions in ${f.length} sessions`) }
+      catch (e) { console.error('prompt-tree: compaction repair failed:', (e as Error).message) }
+    }, 0)
+  })
   return server
 }
 

@@ -148,6 +148,22 @@ export function importClaudeCode(store: Store, file: string): ImportResult {
   return { tree: treeId, added, lines: lines.length - have }
 }
 
+/** Compactions left without a parent (imported by an older importer, which could not find a logical
+ *  parent that was never written): such a compaction starts a separate tree on the canvas, cut off
+ *  from the conversation before it. Importing the session again re-links them (the importer's fix-up
+ *  path). Returns the files that were re-imported. */
+export function repairCompactions(store: Store): string[] {
+  const out: string[] = []
+  for (const id of store.treeIds()) {
+    if (!id.startsWith('cc_')) continue
+    const t = store.load(id)
+    const bad = [...t.nodes.values()].some(n => n.kind === 'note' && n.role === 'system' && !n.parents.length && n.source?.adapter === ADAPTER)
+    const file = t.info.uri
+    if (bad && file && existsSync(file)) { importClaudeCode(store, file); out.push(file) }
+  }
+  return out
+}
+
 /**
  * Parallel tool calls. Claude Code writes one API message as a chain of lines (tool_use 1 → tool_use 2)
  * but hangs each tool_result off the line of its own call, and continues from the last result. Plain
