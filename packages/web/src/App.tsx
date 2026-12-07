@@ -285,7 +285,7 @@ export function App() {
             <div className="shint keys">scroll to pan · pinch or ⌘-scroll to zoom · zoom into a card to enter it · pinch out, Esc or click the background to leave · f to fit · 1 for 100 %</div>
           </div>
         )}
-        <Canvas items={items} extraStamps={gitStamps} commitsByTurn={commitsByTurn} onCommit={openDiff} trees={g.trees} settings={settings} selected={open?.turn.id} entered={entered} api={canvas}
+        <Canvas scope={root} items={items} extraStamps={gitStamps} commitsByTurn={commitsByTurn} onCommit={openDiff} trees={g.trees} settings={settings} selected={open?.turn.id} entered={entered} api={canvas}
           onOpen={onOpen} onFold={onFold} dirs={dirs} onDir={pickRoot} />
         {!open || open.mode !== 'full' ? <RootPicker root={root} home={home} cwds={[...cwdOf.values()]} onPick={pickRoot} onNew={setNewIn} /> : null}
         {newIn !== null && (!open || open.mode !== 'full') && <NewChat key={newIn} dir={newIn} home={home} onClose={() => setNewIn(null)}

@@ -62,6 +62,8 @@ export interface CanvasProps {
   /** The folders the chats worked in, drawn above their headers; `rank` orders the columns by folder. */
   dirs?: { tree: DirNode; rank: Map<string, number>; height: number }
   onDir?: (path: string) => void
+  /** The workspace: when it changes, the view goes to its chats (top left) instead of tweening. */
+  scope?: string
 }
 
 // folder tree above the headers, in header units (scaled by --hs with them, from the headers' bottom)
@@ -73,7 +75,7 @@ const parentDir = (p: string) => (p === '/' || !p ? null : p.replace(/\/[^/]+\/?
 const dirRows = (D: { tree: DirNode; height: number }) => D.height + (parentDir(D.tree.path) ? 1 : 0)
 const hsOf = (z: number) => Math.min(5, Math.max(1, 0.85 / z))
 
-export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, settings, selected, entered, api, onOpen, onFold, dirs, onDir }: CanvasProps) {
+export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, settings, selected, entered, api, onOpen, onFold, dirs, onDir, scope }: CanvasProps) {
   const byId = useMemo(() => new Map(items.map(t => [t.id, t])), [items])
   const treeTitle = useMemo(() => new Map(trees.map(t => [t.id, t.title])), [trees])
   const colRank = dirs ? (root: string) => dirs.rank.get(byId.get(root)?.group ?? '') ?? 1e9 : undefined
@@ -260,12 +262,16 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
   const tweenRef = useRef<{ from: Frozen; to: Layout; t: number } | null>(null)
   const tweening = useRef(false)
   const prevL = useRef<Layout | null>(null)
+  const prevScope = useRef(scope)
   useLayoutEffect(() => {
     const prev = prevL.current
     prevL.current = L
     lastKey.current = ''
-    if (!prev) { view.current = { ...view.current, y: boundsOf(view.current).ylo + 40 / view.current.z } }   // start with the folders in view
-    if (!prev || prev === L) { apply(); return }
+    const moved = prevScope.current !== scope
+    prevScope.current = scope
+    // start (or, in another workspace, start again) with the folders and the first chats in view
+    if (!prev || moved) { view.current = { ...view.current, x: -40 }; view.current = { ...view.current, y: boundsOf(view.current).ylo + 40 / view.current.z } }
+    if (!prev || prev === L || moved) { tweenRef.current = null; setTween(null); apply(); return }
     const cur = tweenRef.current
     const from: Frozen = cur ? freeze(cur.from, cur.to, cur.t) : freeze(prev, prev, 1)
     // keep the card at the middle still, or (if it went: a search, a setting) the nearest one that stayed
@@ -287,7 +293,7 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
     }
     step()
     return () => { cancelAnimationFrame(raf); tweening.current = false }
-  }, [L])                                            // eslint-disable-line react-hooks/exhaustive-deps
+  }, [L, scope])                                            // eslint-disable-line react-hooks/exhaustive-deps
   const P = (id: string) => (tween ? at(tween.from, L, id, tween.t) : L.placed.get(id))
   const colX = (c: Layout['columns'][number]) => {
     const f = tween?.from.cols.get(c.root)
