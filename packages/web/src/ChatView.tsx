@@ -15,7 +15,11 @@ import { EditCtx, Src, imageFormat, type EditOpen } from './Source.tsx'
 import { EditorPane } from './EditorPane.tsx'
 import { StickyNote, anchorY, stickyQuotes } from './Sticky.tsx'
 import { CARD_W, SPAWN_TITLE, VisualView, type OpenOpts } from './Canvas.tsx'
-import type { Settings } from './settings.ts'
+import { visualKind, type Settings } from './settings.ts'
+import { visualH } from './prepare.ts'
+
+/** The width a minimap visual gets (the rail, less its line and padding). */
+const RAIL_VIS_W = 244
 
 interface Props {
   turn: Turn
@@ -464,14 +468,14 @@ export function ChatView({ turn, focus, from, mode, title, turnsById, kids, sett
       </div>
       {editing && <EditorPane e={editing} onClose={() => setEditing(null)}
         onSaved={turn => { setEditing(null); if (turn) onSent(turn); else onRefresh() }} />}
-      {mode === 'full' && bubbles.length > 0 && <Rail dim={notes.length + kept.length > 0} bubbles={bubbles} cur={cur} first={first} onJump={jumpTo} />}
+      {mode === 'full' && bubbles.length > 0 && <Rail dim={notes.length + kept.length > 0} settings={settings} bubbles={bubbles} cur={cur} first={first} onJump={jumpTo} />}
     </div>
   )
 }
 
 /** The prompt rail: every turn of this chat (compacted ones too) as a small card, centred on the turn
  *  on screen. A wheel over it steps turn by turn, faster as you scroll faster; a click jumps there. */
-function Rail({ bubbles, cur, first, onJump, dim }: { bubbles: Bubble[]; cur: { i: number; f: number }; first: number; onJump: (i: number) => void; dim?: boolean }) {
+function Rail({ bubbles, cur, first, onJump, dim, settings }: { bubbles: Bubble[]; cur: { i: number; f: number }; first: number; onJump: (i: number) => void; dim?: boolean; settings: Settings }) {
   const box = useRef<HTMLDivElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const [shift, setShift] = useState(0)
@@ -506,12 +510,16 @@ function Rail({ bubbles, cur, first, onJump, dim }: { bubbles: Bubble[]; cur: { 
           const t = b.turn
           const hue = modelBadge(b.nodes.find(n => n.actor?.model && n.actor.model !== '<synthetic>')?.actor?.model)?.hue ?? 'other'
           const vis = t?.visuals ?? []
+          // automated events (task notifications, slash commands): hidden, or a thin line whose title shows on hover
+          const auto = t?.auto ? (settings.automated ? ' auto' : ' gone') : ''
+          const big = settings.railVisuals && !auto && vis.find(v => settings.previews && settings[visualKind(v)])
           return (
-            <div key={b.key} className={`ritem${i === cur.i ? ' cur' : ''}${t?.kind === 'compact' ? ' compact' : ''}${i < first ? ' folded' : ''}`}
+            <div key={b.key} className={`ritem${i === cur.i ? ' cur' : ''}${t?.kind === 'compact' ? ' compact' : ''}${i < first ? ' folded' : ''}${auto}${big ? ' big' : ''}`}
               onClick={() => { aim.current = { i, t: performance.now() }; onJump(i) }} title={t?.title}>
               <span className={`rdot ${hue}`} />
               <span className="rtitle">{t?.kind === 'compact' ? 'context compacted' : t?.title || oneLine(b.nodes[0].content.map(x => (x.t === 'text' ? x.md : '')).join(' '), 120) || '…'}</span>
-              {vis.length > 0 && <span className="rthumbs">{vis.slice(0, 2).map((v, k) => v.k === 'image'
+              {big ? <div className="rvis" style={{ height: visualH(big, RAIL_VIS_W) - 12 }}><VisualView v={big} tree={t!.tree} /></div>
+                : !auto && vis.length > 0 && <span className="rthumbs">{vis.slice(0, 2).map((v, k) => v.k === 'image'
                 ? <img key={k} src={blobUrl(v.blob, v.mime)} alt="" loading="lazy" />
                 : <span key={k} className="rtile">{v.k === 'md' ? '📄' : v.k === 'widget' ? '◳' : v.k === 'eq' ? '∑' : '📎'}</span>)}</span>}
             </div>

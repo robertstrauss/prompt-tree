@@ -9,6 +9,7 @@ import { blobUrl, getTurn, modelBadge, prefetchPath, when, type PathNode, type T
 import { CARD, visualH, type Item } from './prepare.ts'
 import type { Settings } from './settings.ts'
 import { Md } from './md.tsx'
+import katex from 'katex'
 import type { DirNode } from './dirtree.ts'
 
 export const LANE_W = 560, CARD_W = CARD.w, DOT_X = 12, CARD_X = 28, GAP = 14, INDENT = 34
@@ -701,8 +702,28 @@ export function VisualView({ v, tree, live = true }: { v: Visual; tree: string; 
       ? <iframe className="vwidget" sandbox="allow-scripts" loading="lazy" title={v.title} src={`/api/widget/${encodeURIComponent(tree)}/${v.node}/${v.i}`} />
       : <div className="vwidget stub">◳ {v.title.replace(/_/g, ' ')}</div>
     case 'file': return <div className="vfile">📎 {v.name}</div>
-    case 'eq': return <div className="veq"><Md text={`$$\n${v.tex}\n$$`} plain /></div>
+    case 'eq': return <EqView tex={v.tex} />
   }
+}
+
+/** An equation in a preview box: rendered so it can break at relations and operators, which stacks a
+ *  long, flat one into rows (as many as the box takes), then scaled down if it still doesn't fit. */
+export function EqView({ tex }: { tex: string }) {
+  const box = useRef<HTMLDivElement>(null)
+  const inner = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const b = box.current, el = inner.current
+    if (!b || !el) return
+    try { katex.render(`\\displaystyle ${tex}`, el, { displayMode: false, throwOnError: false, strict: false }) } catch { el.textContent = tex }
+    el.style.transform = ''
+    const fit = () => {
+      const s = Math.min(1, (b.clientWidth - 8) / el.scrollWidth, (b.clientHeight - 4) / el.scrollHeight)
+      el.style.transform = s < 1 ? `scale(${s})` : ''
+    }
+    fit()
+    document.fonts?.ready.then(fit)
+  }, [tex])
+  return <div className="veq" ref={box}><div className="veq-in" ref={inner} /></div>
 }
 
 const turnCache = new Map<string, Promise<PathNode[]>>()

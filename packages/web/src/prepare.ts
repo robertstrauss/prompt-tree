@@ -3,7 +3,7 @@
 import type { GraphTree, GraphTurn } from '../../core/src/forest.ts'
 import { visualKind, type Settings } from './settings.ts'
 
-export type State = 'normal' | 'hit' | 'path' | 'deadhead' | 'dead'
+export type State = 'normal' | 'hit' | 'path' | 'deadhead' | 'dead' | 'auto'
 
 export interface Item extends GraphTurn {
   h: number
@@ -17,18 +17,27 @@ export interface Item extends GraphTurn {
 
 export const CARD = { w: 524, line: 34, meta: 18, visual: 236, thin: 6, thinGap: 4 }
 
-/** Room a card gives its first visual (box plus its 12px margins): images and widgets get the full
- *  height; an equation, a short markdown file or a file chip only what they need. */
-export function visualH(v: GraphTurn['visuals'][number]): number {
-  const full = CARD.visual
+/** Rough rendered width of TeX at the previews' 15px (a command is one glyph; braces, scripts' marks none). */
+const texW = (tex: string) => tex.replace(/\\(left|right|big|Big|bigg|Bigg|displaystyle|mathrm|mathbf|mathit|operatorname|text|quad|,|;|!)/g, '')
+  .replace(/\\[a-zA-Z]+/g, 'x').replace(/[{}^_&\s]/g, '').length * 8.5
+
+/** An equation's rows when stacked at `avail` px: its own lines, each broken at relations and
+ *  operators wherever it is wider than the box (EqView renders it so). */
+export function eqRows(tex: string, avail: number): number {
+  return tex.split(/\\\\/).reduce((n, l) => n + Math.max(1, Math.ceil(texW(l) / avail)), 0)
+}
+
+/** Room a box `width` wide gives a visual (box plus its 12px margins): images and widgets get the
+ *  full height (236 on a card); an equation, a short markdown file or a file chip only what they need. */
+export function visualH(v: GraphTurn['visuals'][number], width: number = CARD.w): number {
+  const full = Math.round(Math.min(CARD.visual, width * 0.58))
   switch (v.k) {
     case 'eq': {
-      const rows = 1 + (v.tex.match(/\\\\/g)?.length ?? 0)
       const tall = /\\(frac|dfrac|sum|int|prod|oint|binom|begin\{[pbvBV]?matrix|overbrace|underbrace)/.test(v.tex) ? 16 : 0
-      return Math.min(full, 12 + 4 + rows * 26 + tall)
+      return Math.min(full, 12 + 4 + eqRows(v.tex, width - 48) * (26 + tall))
     }
     case 'md': {
-      const lines = v.text.split('\n').reduce((n, l) => n + Math.max(1, Math.ceil(l.length / 78)), 0)
+      const lines = v.text.split('\n').reduce((n, l) => n + Math.max(1, Math.ceil(l.length / (width / 6.7))), 0)
       return Math.min(full, 12 + 30 + lines * 18)
     }
     case 'file': return 12 + 34
@@ -42,6 +51,14 @@ export function prepare(turns: GraphTurn[], trees: GraphTree[], s: Settings, exp
   const agent = new Set(trees.filter(t => t.agent).map(t => t.id))
   let ts: GraphTurn[] = turns.filter(t => s.subagents || !agent.has(t.group))
     .map(t => (!s.guessedLinks && t.spawn === 'cli?' ? { ...t, parent: null, spawn: undefined } : t))
+
+  // ---- automated events (task notifications, slash commands): hidden, their children moved up to
+  // the nearest shown turn; or (setting on) kept as thin lines
+  if (!s.automated && ts.some(t => t.auto)) {
+    const byId = new Map(ts.map(t => [t.id, t]))
+    const up = (id: string | null): string | null => { let p = id; while (p && byId.get(p)?.auto) p = byId.get(p)!.parent; return p }
+    ts = ts.filter(t => !t.auto).map(t => (t.parent && byId.get(t.parent)?.auto ? { ...t, parent: up(t.parent) } : t))
+  }
 
   // ---- compaction: a compaction's ancestors fold away and it becomes the root -------------------
   const fold = new Map<string, Item['fold']>()
@@ -96,7 +113,7 @@ export function prepare(turns: GraphTurn[], trees: GraphTree[], s: Settings, exp
   // search: everything that doesn't match is a thin grey line (hover still previews it), so the
   // matches get the room; rich previews only of the kinds chosen in the settings
   return ts.map(t => {
-    const st = state.get(t.id) ?? 'normal'
+    const st = state.get(t.id) ?? (t.auto ? 'auto' : 'normal')
     const vis = s.previews ? t.visuals.filter(v => s[visualKind(v)]) : []
     if (st !== 'normal' && st !== 'hit') return { ...t, vis: [], h: CARD.thin, gap: CARD.thinGap, state: st }
     const h = CARD.line + (s.cardMeta ? CARD.meta : 0) + (vis.length ? visualH(vis[0]) : 0)

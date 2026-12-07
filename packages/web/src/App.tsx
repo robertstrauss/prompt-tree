@@ -249,6 +249,10 @@ export function App() {
                 {KINDS.map(k => <label key={k.key}><input type="checkbox" checked={settings[k.key]} onChange={e => set(k.key, e.target.checked)} />{k.label}</label>)}
               </div>}
             </Fragment>)}
+            <div className="seg-row"><span className="slabel">Minimap density</span>
+              <span className="seg">{([[false, 'Compact'], [true, 'Big visuals']] as const).map(([v, l]) =>
+                <button key={l} className={settings.railVisuals === v ? 'on' : ''} onClick={() => set('railVisuals', v)}>{l}</button>)}</span>
+            </div>
             <details className="advanced">
               <summary>Advanced</summary>
               {LABELS.filter(l => l.advanced).map(l => <Switch key={l.key} label={l.label} hint={l.hint} on={settings[l.key]} set={v => set(l.key, v)} />)}

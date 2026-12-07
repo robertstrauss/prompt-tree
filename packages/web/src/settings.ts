@@ -13,6 +13,8 @@ export interface Settings {
   dotGrid: boolean
   timeline: boolean
   gitSidebar: boolean
+  automated: boolean         // task notifications, slash commands and their output: thin lines (off: hidden)
+  railVisuals: boolean       // minimap density: visuals at full width under each title (off: compact)
   // which kinds of rich output the previews show (kept while previews are off)
   showImages: boolean
   showEquations: boolean
@@ -24,7 +26,7 @@ export interface Settings {
 
 export const DEFAULTS: Settings = {
   expandCompacted: false, subagents: true, guessedLinks: true, previews: true, cardMeta: false,
-  hoverPreview: true, axisSnap: true, dotGrid: true, timeline: false, gitSidebar: false,
+  hoverPreview: true, axisSnap: true, dotGrid: true, timeline: false, gitSidebar: false, automated: false, railVisuals: false,
   showImages: true, showEquations: true, showWidgets: true, showPdfs: true, showMarkdown: true, showFiles: true,
 }
 
@@ -45,6 +47,7 @@ export const visualKind = (v: Visual): keyof Settings =>
 export const LABELS: { key: keyof Settings; label: string; hint?: string; advanced?: boolean }[] = [
   { key: 'expandCompacted', label: 'Expand all compacted context' },
   { key: 'subagents', label: 'Show subagent branches' },
+  { key: 'automated', label: 'Show automated events', hint: 'Task notifications, slash commands and their output, as thin lines' },
   { key: 'previews', label: 'Rich previews on cards' },
   { key: 'cardMeta', label: 'Timestamps and tool counts on cards' },
   { key: 'hoverPreview', label: 'Hover preview' },
