@@ -19,6 +19,8 @@ export type Block =
   | { t: 'tool_use'; name: string; input: unknown; id: string }
   | { t: 'tool_result'; for: string; content: Block[]; is_error?: boolean }
   | { t: 'file'; blob: BlobRef; name: string; mime: string }
+  /** A page of a PDF on disk (a document's node; its text is a text block beside it). */
+  | { t: 'page'; path: string; page: number; of: number }
 
 /** Where the exact provider-native payload lives: a blob, and optionally a line or key inside it. */
 export interface RawRef { format: string; ref: BlobRef; line?: number; key?: string }

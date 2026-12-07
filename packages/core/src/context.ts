@@ -49,6 +49,7 @@ function blocksText(bs: Block[]): string {
       case 'tool_result': return `← ${b.is_error ? 'error: ' : ''}${blocksText(b.content)}`
       case 'image': return `[image ${b.blob.slice(0, 12)}]`
       case 'file': return `[file ${b.name}]`
+      case 'page': return `[page ${b.page} of ${b.of}, ${b.path}]`
     }
   }).join('\n')
 }
@@ -77,6 +78,7 @@ export function toAnthropic(store: Store, nodes: Node[], target = 'anthropic'): 
           changes.add(`dropped ${b.provider} thinking`); break
         case 'image': content.push({ type: 'image', source: { type: 'base64', media_type: b.mime ?? 'image/png', data: store.getBlob(b.blob).toString('base64') } }); break
         case 'file': content.push({ type: 'text', text: `[file ${b.name} (${b.mime})]` }); changes.add('files sent as names'); break
+        case 'page': content.push({ type: 'text', text: `[page ${b.page} of ${b.of}, ${b.path}]` }); break
         case 'tool_use':
           if (n.actor?.provider === 'anthropic') content.push({ type: 'tool_use', id: b.id, name: b.name, input: b.input })
           else { content.push({ type: 'text', text: `→ ${b.name}(${JSON.stringify(b.input)})` }); foreignTools.add(b.id) ; changes.add(`${n.actor?.provider} tool calls as text`) }

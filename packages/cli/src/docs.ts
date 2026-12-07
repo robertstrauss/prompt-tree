@@ -1,0 +1,63 @@
+// Documents (the canvas's "documents" view): the PDFs under a folder, each a tree whose nodes are its
+// pages, one after another. A page node holds the page (path and number, drawn by the browser) and its
+// text (for search and for an agent asked about it). Notes and questions branch off a page like any
+// turn. The browser reads the PDF (pdf.js) and sends the pages' text; the server stores them.
+import { createHash } from 'node:crypto'
+import { readdirSync, statSync } from 'node:fs'
+import { basename, dirname, join } from 'node:path'
+import { ulid, type Event, type Node, type Store } from '../../core/src/mod.ts'
+
+export interface DocFile { path: string; name: string; size: number; mtime: string; tree: string; pages?: number }
+
+const SKIP = new Set(['node_modules', 'Library', 'Applications', '.git', 'dist', 'build', '.venv', 'venv', '__pycache__'])
+export const docTreeId = (path: string) => `doc_${createHash('sha256').update(path).digest('hex').slice(0, 16)}`
+
+/** PDFs under `root` (at most `max`, `depth` folders down; hidden and build folders skipped), newest first. */
+export function listDocs(store: Store, root: string, max = 400, depth = 5): DocFile[] {
+  const out: DocFile[] = []
+  const walk = (d: string, left: number) => {
+    let es
+    try { es = readdirSync(d, { withFileTypes: true }) } catch { return }
+    for (const e of es) {
+      if (out.length >= max * 4) return
+      if (e.name.startsWith('.')) continue
+      const p = join(d, e.name)
+      if (e.isDirectory()) { if (left > 0 && !SKIP.has(e.name)) walk(p, left - 1) }
+      else if (e.isFile() && /\.pdf$/i.test(e.name)) {
+        try {
+          const st = statSync(p), tree = docTreeId(p)
+          const pages = store.hasTree(tree) ? (store.load(tree).meta.doc as { pages?: number } | undefined)?.pages : undefined
+          out.push({ path: p, name: e.name, size: st.size, mtime: st.mtime.toISOString(), tree, ...(pages ? { pages } : {}) })
+        } catch { /* gone */ }
+      }
+    }
+  }
+  walk(root, depth)
+  return out.sort((a, b) => (a.mtime < b.mtime ? 1 : -1)).slice(0, max)
+}
+
+/** Store a PDF's pages (their text, in order) as a tree; a no-op when it is already there with as many pages. */
+export function importDoc(store: Store, path: string, texts: string[], title?: string): { tree: string; added: number } {
+  const tree = docTreeId(path)
+  const st = statSync(path)
+  const had = store.hasTree(tree) ? store.load(tree) : null
+  const have = had ? [...had.nodes.values()].filter(n => n.content.some(b => b.t === 'page')).length : 0
+  if (had && have >= texts.length) return { tree, added: 0 }
+  const t0 = Date.parse(st.mtime.toISOString())
+  const events: Event[] = []
+  if (!had) events.push({ e: 'tree', tree: { id: tree, adapter: 'pdf', uri: path, created: st.mtime.toISOString() } })
+  events.push({ e: 'meta', id: tree, ts: new Date().toISOString(), set: { title: title || basename(path).replace(/\.pdf$/i, ''), cwd: dirname(path), doc: { path, pages: texts.length } } })
+  const ids = texts.map((_, i) => ulid(new Date(t0 + i).toISOString(), `${path}#${i + 1}`))
+  texts.forEach((text, i) => {
+    if (i < have) return
+    const ts = new Date(t0 + i).toISOString()
+    const node: Node = {
+      id: ids[i], parents: i ? [ids[i - 1]] : [], ts, kind: 'message', role: 'user', actor: { provider: 'user', agent: 'editor' },
+      content: [{ t: 'page', path, page: i + 1, of: texts.length }, { t: 'text', md: text.trim() }],
+      source: { adapter: 'pdf', uri: path, anchor: `page=${i + 1}` },
+    }
+    events.push({ e: 'node', node })
+  })
+  store.append(tree, events)
+  return { tree, added: texts.length - have }
+}

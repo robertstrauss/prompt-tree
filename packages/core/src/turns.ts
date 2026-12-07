@@ -55,6 +55,7 @@ export type Visual =
   | { k: 'widget'; node: NodeId; i: number; title: string }
   | { k: 'file'; node: NodeId; name: string; blob: BlobRef }
   | { k: 'eq'; node: NodeId; tex: string }
+  | { k: 'page'; node: NodeId; path: string; page: number }
 
 /** Tools whose images are the agent looking (screenshots), not output worth previewing. */
 const LOOKING = /screenshot|computer|browser|preview_|zoom|simulator|read_page|navigate/i
@@ -127,6 +128,7 @@ function build(tree: Tree, ns: Node[]): Turn {
       } else if (b.t === 'tool_result') walkImages(n, b.content, toolName.get(b.for) ?? '?')
       else if (b.t === 'code' && b.outputs) walkImages(n, b.outputs)
       else if (b.t === 'file') visuals.push({ k: 'file', node: n.id, name: b.name, blob: b.blob })
+      else if (b.t === 'page') visuals.push({ k: 'page', node: n.id, path: b.path, page: b.page })
     }
   }
   for (const n of ns) {
@@ -153,12 +155,13 @@ function build(tree: Tree, ns: Node[]): Turn {
     }
   }
   const sticky = first.meta?.sticky as Turn['sticky'] | undefined
+  const page = first.content.find(b => b.t === 'page') as { page: number; of: number } | undefined
   const kind: Turn['kind'] = first.kind === 'note' ? 'compact' : first.meta?.compact_summary ? 'compact'
     : isPrompt(first) ? 'prompt' : first.parents.length ? 'reply' : 'root'
   return {
     id: turnKey(tree.info.id, first.id), tree: tree.info.id, parent: null, ts: first.ts, last_ts: last.ts,
     first: first.id, last: last.id, nodes: ns.length,
-    title: kind === 'compact' ? 'context compacted' : oneLine((sticky ? stickyQuestion(textOf(first)) : textOf(first)) || commandOf(first) || answer, 140),
+    title: kind === 'compact' ? 'context compacted' : page ? oneLine(`p. ${page.page} · ${textOf(first) || 'no text'}`, 140) : oneLine((sticky ? stickyQuestion(textOf(first)) : textOf(first)) || commandOf(first) || answer, 140),
     preview: clip(answer, 600),
     role: first.role ?? first.kind, models: [...models], images: images.slice(0, 4), visuals: dedupe(visuals).slice(0, 12), tools, kind,
     ...(sticky ? { sticky } : {}),
@@ -188,5 +191,5 @@ const clip = (s: string, max: number) => (s.length > max ? s.slice(0, max - 1) +
 
 const dedupe = (vs: Visual[]) => {
   const seen = new Set<string>()
-  return vs.filter(v => { const k = v.k === 'image' || v.k === 'file' ? v.blob : `${v.node}:${v.k}:${v.k === 'widget' ? v.i : v.k === 'eq' ? v.tex : v.name}`; return !seen.has(k) && !!seen.add(k) })
+  return vs.filter(v => { const k = v.k === 'image' || v.k === 'file' ? v.blob : `${v.node}:${v.k}:${v.k === 'widget' ? v.i : v.k === 'eq' ? v.tex : v.k === 'page' ? v.page : v.name}`; return !seen.has(k) && !!seen.add(k) })
 }

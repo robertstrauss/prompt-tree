@@ -102,7 +102,7 @@ export function RootPicker({ root, cwds, home, onPick, onNew }: {
     <div className="rootpick" ref={pane} onPointerDown={e => e.stopPropagation()}>
       <div className="rp-head">
         <button className="rootpath" title="The workspace: only chats that worked in this folder show (⌘O)" onClick={() => (open ? setOpen(false) : start())}>
-          {root ? tilde(root, home) : 'all chats'}
+          <bdi>{root ? tilde(root, home) : 'all chats'}</bdi>
         </button>
         <button className="rp-plus" title="New chat in this folder (⌘⇧O)" onClick={() => { setOpen(false); onNew(root || home) }}>{PLUS}</button>
       </div>

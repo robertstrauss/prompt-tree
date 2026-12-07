@@ -25,17 +25,18 @@ export function rangeOf(root: HTMLElement, quote: string): Range | null {
   const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
     acceptNode: n => ((n.parentElement?.closest('.katex-mathml, .src-bar, .msg-edit, button') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT)),
   })
+  // whitespace is left out on both sides: a selection's line breaks need not be in the text (a PDF's
+  // text layer puts each line in its own span, markdown reflows)
   let all = ''
   const at: { n: Text; o: number }[] = []          // for each character of `all`: where it is
-  let space = true
   for (let n = w.nextNode() as Text | null; n; n = w.nextNode() as Text | null) {
     for (let i = 0; i < n.data.length; i++) {
-      const c = n.data[i]
-      if (/\s/.test(c)) { if (space) continue; all += ' '; space = true } else { all += c; space = false }
+      if (/\s/.test(n.data[i])) continue
+      all += n.data[i]
       at.push({ n, o: i })
     }
   }
-  const q = quote.replace(/\s+/g, ' ').trim()
+  const q = quote.replace(/\s+/g, '')
   for (const want of [q, q.slice(0, 40)]) {
     if (!want) continue
     const i = all.indexOf(want)

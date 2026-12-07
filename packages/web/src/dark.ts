@@ -76,8 +76,8 @@ function rulesOf(list: CSSRuleList, out: string[]) {
         const p = r.style[i], v = r.style.getPropertyValue(p)
         const lit = COLOR.test(v); COLOR.lastIndex = 0
         // colours, and (so the dark copies keep the light rules' order of precedence among
-        // themselves) every colour property that refers to a variable
-        if (!lit && !(PAINT.test(p) && v.includes('var('))) continue
+        // themselves) every paint property, whatever its value (none, a variable, inherit)
+        if (!lit && !PAINT.test(p)) continue
         decl.push(`${p}: ${v.replace(COLOR, darken)}${r.style.getPropertyPriority(p) ? ' !important' : ''}`)
       }
       // a shorthand holding a variable leaves its longhands empty: copy the shorthand
@@ -96,7 +96,8 @@ function rulesOf(list: CSSRuleList, out: string[]) {
 
 const HAND = `
 html.dark { --bg: #121214; color-scheme: dark; }
-html.dark .pdfpage img, html.dark img.pdfthumb { filter: invert(.92) hue-rotate(180deg); }
+html.dark .pdfpage canvas, html.dark img.pdfthumb { filter: invert(.92) hue-rotate(180deg); }
+html.dark img.pdfthumb { background: transparent; }
 `
 
 let el: HTMLStyleElement | null = null

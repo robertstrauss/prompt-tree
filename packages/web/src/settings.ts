@@ -48,7 +48,7 @@ export const KINDS: { key: Flag; label: string }[] = [
 
 export const visualKind = (v: Visual): Flag =>
   v.k === 'image' ? 'showImages' : v.k === 'eq' ? 'showEquations' : v.k === 'widget' ? 'showWidgets' : v.k === 'md' ? 'showMarkdown'
-  : /\.pdf$/i.test(v.name) ? 'showPdfs' : 'showFiles'
+  : v.k === 'page' || /\.pdf$/i.test(v.name) ? 'showPdfs' : 'showFiles'
 
 /** Shown in the settings pane; `advanced` ones sit in a section that must be opened, with a hint. */
 export const LABELS: { key: Flag; label: string; hint?: string; advanced?: boolean }[] = [

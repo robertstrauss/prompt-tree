@@ -10,6 +10,7 @@ import { CARD, previewOf, type Item } from './prepare.ts'
 import type { Settings } from './settings.ts'
 import { Md } from './md.tsx'
 import katex from 'katex'
+import { PdfThumb } from './pdf.tsx'
 import type { DirNode } from './dirtree.ts'
 
 export const LANE_W = 560, CARD_W = CARD.w, DOT_X = 12, CARD_X = 28, GAP = 14, INDENT = 34
@@ -752,6 +753,7 @@ export function VisualView({ v, tree, live = true }: { v: Visual; tree: string; 
       : <div className="vwidget stub">◳ {v.title.replace(/_/g, ' ')}</div>
     case 'file': return <div className="vfile">📎 {v.name}</div>
     case 'eq': return <EqView tex={v.tex} />
+    case 'page': return <PdfThumb path={v.path} page={v.page} />
   }
 }
 

@@ -21,6 +21,7 @@ export interface GraphTree {
   id: string; title: string | null; adapter?: string; merged: string[]; spawned_by?: string
   agent?: boolean      // started by another agent (a subagent or a headless run), linked or not
   cwd?: string         // the working directory the session had workspace access to
+  doc?: boolean        // a document (a PDF's pages, or a note written in documents mode), not a chat
 }
 
 export interface Graph {
@@ -81,6 +82,7 @@ export function graph(trees: Tree[]): Graph {
     const pf = facts(primary)
     gtrees.push({ id: primary.info.id, title, adapter: primary.info.adapter, merged: members.slice(1).map(m => m.info.id),
                   ...(pf?.cwd ?? primary.meta.cwd ? { cwd: (pf?.cwd ?? primary.meta.cwd) as string } : {}),
+                  ...(primary.info.adapter === 'pdf' || primary.meta.doc ? { doc: true } : {}),
                   ...(pf && (pf.subagent || pf.entrypoint?.startsWith('sdk')) ? { agent: true } : {}) })
   }
 

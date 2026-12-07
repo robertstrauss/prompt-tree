@@ -6,19 +6,21 @@ import { Composer } from './Composer.tsx'
 import { drafts } from './drafts.ts'
 import { makeDir, newChat, runEvents } from './api.ts'
 import { tilde } from './RootPicker.tsx'
+import { EDITOR } from './Composer.tsx'
 
-const KEY = 'new-chat'
-
-export function NewChat({ dir, home, model, onClose, onStarted }: {
-  dir: string; home: string; model?: string; onClose: () => void; onStarted: (turn: string) => void
+/** `doc`: a new document (documents view): a note in the markdown editor by default. */
+export function NewChat({ dir, home, model, doc, onClose, onStarted }: {
+  dir: string; home: string; model?: string; doc?: boolean; onClose: () => void; onStarted: (turn: string) => void
 }) {
+  const KEY = doc ? 'new-doc' : 'new-chat'
+  model ??= doc ? EDITOR : undefined
   const [folder, setFolder] = useState(tilde(dir, home))
   const [busy, setBusy] = useState<{ out?: string; error?: string } | null>(null)
   const send = async (text: string, models: string[]) => {
     setBusy({})
     try {
       const { path } = await makeDir(folder.trim() || dir)
-      const run = await newChat({ cwd: path, text, model: models[0] })
+      const run = await newChat({ cwd: path, text, model: models[0], ...(doc ? { doc: true } : {}) })
       drafts.remove(KEY)
       runEvents(run, e => {
         if (e.type === 'pt_text') setBusy({ out: e.text })
@@ -35,7 +37,7 @@ export function NewChat({ dir, home, model, onClose, onStarted }: {
   return (
     <div className="newchat" onPointerDown={e => e.stopPropagation()} onKeyDown={e => { if (e.key === 'Escape' && !busy) onClose() }}>
       <div className="nc-head">
-        <span>New chat in</span>
+        <span>{doc ? 'New note in' : 'New chat in'}</span>
         <input value={folder} spellCheck={false} onChange={e => setFolder(e.target.value)} title="The folder it works in (made if it doesn't exist)" />
         <button className="nc-x" title="Close (esc)" onClick={onClose}>×</button>
       </div>

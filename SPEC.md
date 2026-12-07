@@ -305,6 +305,11 @@ tools. So chats made elsewhere render the same way:
 - **◧:** half-screen. The chat opens as a column on the left half, and the canvas stays live on the right.
   Zooming or clicking another node there replaces the right half with that chat (two-chat compare).
 
+- **Built (2026-12-07): dark mode** (a setting). Every colour in the stylesheets is mapped once into an
+  `html.dark` copy of its rule. Greys flip lightness, pale tints become dark tints, and saturated inks
+  keep their hue but get lighter. Shadows are kept, and the shell stays black. PDF pages are inverted
+  with their hues kept; images and widgets are left as they are.
+
 ### 4.3 Search and pruning
 
 The search bar sits top-left. Matching is **semantic plus exact**: BM25 (FTS5) and kNN over node
@@ -591,6 +596,15 @@ resources such as a Zotero library.
   - An agent chat is given the paper and the selection as context, plus tools to open referenced papers.
   - **TODO:** decide between two buttons with their own shortcuts, or a "plain editor" entry in the model
     selector.
+- **Built (2026-12-07), first step:** a Chats | Documents switch beside the search box. Documents are the
+  PDFs under the workspace folder (five folders down; hidden and build folders skipped). The browser
+  reads each PDF with pdf.js and sends its pages' text. The server stores the PDF as a tree, one node
+  per page in a chain, each holding the page (its path and number) and its text, which search and an
+  agent's context use. Cards show page thumbnails (when rich previews are on). In the chat view a page
+  is drawn at the column's width with a pdf.js text layer over it, so ask | note, the persistent
+  highlights and the composers work as in chats. Fields there default to the editor (the page nodes
+  are the editor's). ⊕ in this view writes a markdown note, which is a document too. Not yet:
+  citations as wires, sections as nodes, Zotero.
 
 ### 14.2 Summaries by an agent
 

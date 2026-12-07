@@ -121,7 +121,7 @@ async function write(method: string, url: string, body: unknown): Promise<any> {
 
 /** Send `text` after the node (a turn's last node) of `tree`; returns the run id. */
 /** A new chat in a folder; returns the run (its pt_done carries the new turn). */
-export async function newChat(req: { cwd: string; text: string; model: string }): Promise<string> {
+export async function newChat(req: { cwd: string; text: string; model: string; doc?: boolean }): Promise<string> {
   return (await write('POST', '/api/new', req)).run
 }
 export async function sendPrompt(req: { tree: string; node: string; text: string; model: string; branch: boolean }): Promise<string> {
@@ -171,3 +171,14 @@ export async function readExternal(id: string): Promise<{ text: string; mtime: n
   if (!r.ok) throw await failure(r, 'external file')
   return r.json()
 }
+
+// ---- documents (PDFs under the workspace) --------------------------------------------------------
+export interface DocFile { path: string; name: string; size: number; mtime: string; tree: string; pages?: number }
+export async function listDocs(root: string): Promise<DocFile[]> {
+  const r = await fetch(`/api/docs?root=${encodeURIComponent(root)}`)
+  if (!r.ok) throw new Error(`docs: ${r.status}`)
+  return (await r.json()).docs
+}
+export const pdfUrl = (path: string) => `/api/pdf?path=${encodeURIComponent(path)}`
+export const importDoc = (path: string, pages: string[], title?: string): Promise<{ tree: string; added: number }> =>
+  write('POST', '/api/doc', { path, pages, title })

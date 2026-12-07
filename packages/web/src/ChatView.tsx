@@ -16,6 +16,7 @@ import { EditorPane } from './EditorPane.tsx'
 import { StickyNote, anchorY, highlight, stickyQuotes, type NoteKind } from './Sticky.tsx'
 import { CARD_W, Preview, SPAWN_TITLE, VisualView, type OpenOpts } from './Canvas.tsx'
 import { visualKind, type Settings } from './settings.ts'
+import { PdfPage } from './pdf.tsx'
 
 /** The width a minimap visual gets (the rail, less its line and padding). */
 const RAIL_VIS_W = 244
@@ -651,6 +652,8 @@ function Message({ node, live, index }: { node: PathNode; live: boolean; index: 
   if (node.meta?.compact_summary) {
     return <details className="summary" data-node={node.id}><summary>summary of the earlier conversation</summary><Blocks blocks={node.content} node={node} live={live} /></details>
   }
+  const page = node.content.find(b => b.t === 'page')
+  if (page) return <div className="msg page" data-node={node.id}><PdfPage path={page.path} page={page.page} /><div className="pageno">page {page.page} of {page.of}</div></div>
   return <div className={`msg ${node.role}${node.actor?.agent === 'shell' ? ' shell' : node.actor?.agent === 'editor' ? ' note' : ''}`} data-node={node.id}><Blocks blocks={node.content} node={node} live={live} /><EditMsg node={node} index={index} /></div>
 }
 

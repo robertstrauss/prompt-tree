@@ -2,7 +2,8 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { Canvas, type CanvasApi, type OpenOpts } from './Canvas.tsx'
 import { ChatView } from './ChatView.tsx'
 import { DiffView, GitSidebar } from './GitSidebar.tsx'
-import { getDirs, getGraph, getLog, getRepos, getShow, search as searchApi, getAgents, type Agent, type SearchHit, type Semantic, type Commit, type Graph, type Repo, type Turn } from './api.ts'
+import { getDirs, getGraph, getLog, getRepos, getShow, search as searchApi, getAgents, type Agent, type SearchHit, type Semantic, type Commit, type Graph, type Repo, type Turn, listDocs, importDoc } from './api.ts'
+import { pageTexts } from './pdf.tsx'
 import { CARD, prepare, type Item, type Search } from './prepare.ts'
 import { KINDS, LABELS, useSettings } from './settings.ts'
 import { setDark } from './dark.ts'
@@ -100,6 +101,28 @@ export function App() {
   const root = rootSet ?? (home || commonDir([...cwdOf.values()]))   // default: the home folder (temp folders' sessions aside)
   const pickRoot = useCallback((r: string) => { localStorage.setItem(ROOT_KEY, r); setRootSet(r) }, [])
   const inRoot = useCallback((group: string) => !root || within(cwdOf.get(group), root), [root, cwdOf])
+  // chats or documents (PDFs under the workspace, and notes written in this view)
+  const [view, setViewState] = useState<'chats' | 'documents'>(() => (localStorage.getItem('prompt-tree.view') === 'documents' ? 'documents' : 'chats'))
+  const setView = (v: 'chats' | 'documents') => { localStorage.setItem('prompt-tree.view', v); setViewState(v) }
+  const docs = view === 'documents'
+  const isDoc = useMemo(() => new Set((g?.trees ?? []).filter(t => t.doc).map(t => t.id)), [g])
+  // in the documents view, PDFs not read yet are read (their pages' text) and stored, newest first
+  const [reading, setReading] = useState<{ done: number; total: number; name?: string } | null>(null)
+  useEffect(() => {
+    if (!docs || !root) return
+    let live = true
+    ;(async () => {
+      const todo = (await listDocs(root).catch(() => [])).filter(d => !d.pages).slice(0, 80)
+      for (let i = 0; i < todo.length && live; i++) {
+        setReading({ done: i, total: todo.length, name: todo[i].name })
+        try { const { title, pages } = await pageTexts(todo[i].path); if (pages.length) await importDoc(todo[i].path, pages, title) }
+        catch { /* unreadable (encrypted, damaged): skipped */ }
+        if (live && (i % 4 === 3 || i === todo.length - 1)) await getGraph().then(setG, () => {})
+      }
+      if (live) setReading(null)
+    })()
+    return () => { live = false; setReading(null) }
+  }, [docs, root])
 
   useEffect(() => { getGraph().then(setG, e => setErr((e as Error).message ?? String(e))) }, [])
   useEffect(() => {
@@ -138,7 +161,7 @@ export function App() {
 
   const allDrafts = useDrafts()
   const items = useMemo(() => {
-    const base = g ? prepare(root ? g.turns.filter(t => inRoot(t.group)) : g.turns, g.trees, settings, expanded, search) : []
+    const base = g ? prepare(g.turns.filter(t => isDoc.has(t.group) === docs && (!root || inRoot(t.group))), g.trees, settings, expanded, search) : []
     // drafts: a ghost card under the turn each was begun after
     const byId = new Map(base.map(t => [t.id, t]))
     const ghosts = Object.values(allDrafts).flatMap(d => {
@@ -148,7 +171,7 @@ export function App() {
                 preview: '', models: [d.model], visuals: [], vis: [], images: [], tools: 0, spawn: undefined, fold: undefined, h: CARD.line, gap: undefined, state: 'normal' as const }]
     })
     return ghosts.length ? [...base, ...ghosts] : base
-  }, [g, settings, expanded, search, allDrafts, root, inRoot])
+  }, [g, settings, expanded, search, allDrafts, root, inRoot, isDoc, docs])
   const dirs = useMemo(() => {
     if (!root || !g) return undefined
     const last = new Map<string, string>()
@@ -243,7 +266,7 @@ export function App() {
         <div className="hud">
           <div className="searchbox">
             <span className="glass">⌕</span>
-            <input value={q} placeholder="Search all chats" spellCheck={false}
+            <input value={q} placeholder={docs ? "Search documents" : "Search all chats"} spellCheck={false}
               onChange={e => setQ(e.target.value)}
               onKeyDown={e => {
                 if (e.key === 'Escape') { setQ(''); (e.target as HTMLInputElement).blur() }
@@ -253,7 +276,10 @@ export function App() {
               <span className={`sem${hits.semantic && !hits.semantic.error ? ' on' : ''}`}>{hits.semantic ? (hits.semantic.error ? '≈ !' : hits.semantic.done < hits.semantic.total ? `≈ ${Math.floor(100 * hits.semantic.done / hits.semantic.total)} %` : '≈') : ''}</span></span>}
             {q && <button className="clear" title="Clear (Esc)" onClick={() => setQ('')}>×</button>}
           </div>
-          <span className="stats">{conversations} conversations · {items.filter(t => (t.kind as string) !== 'draft').length} turns</span>
+          <select className="viewpick" value={view} onChange={e => setView(e.target.value as 'chats' | 'documents')} title="Chats, or documents (the PDFs under the workspace)">
+            <option value="chats">Chats</option><option value="documents">Documents</option>
+          </select>
+          <span className="stats">{reading ? `reading ${reading.name} (${reading.done + 1} / ${reading.total}) · ` : ''}{conversations} {docs ? 'documents' : 'conversations'} · {items.filter(t => (t.kind as string) !== 'draft').length} turns</span>
         </div>
         <div className="corner">
           <button className={`round${settings.gitSidebar ? ' on' : ''}`} title="Git history" onClick={() => set('gitSidebar', !settings.gitSidebar)}>
@@ -287,10 +313,10 @@ export function App() {
             <div className="shint keys">scroll to pan · pinch or ⌘-scroll to zoom · zoom into a card to enter it · pinch out, Esc or click the background to leave · f to fit · 1 for 100 %</div>
           </div>
         )}
-        <Canvas scope={root} items={items} extraStamps={gitStamps} commitsByTurn={commitsByTurn} onCommit={openDiff} trees={g.trees} settings={settings} selected={open?.turn.id} entered={entered} api={canvas}
+        <Canvas scope={`${view}:${root}`} items={items} extraStamps={gitStamps} commitsByTurn={commitsByTurn} onCommit={openDiff} trees={g.trees} settings={settings} selected={open?.turn.id} entered={entered} api={canvas}
           onOpen={onOpen} onFold={onFold} dirs={dirs} onDir={pickRoot} />
         {!open || open.mode !== 'full' ? <RootPicker root={root} home={home} cwds={[...cwdOf.values()]} onPick={pickRoot} onNew={setNewIn} /> : null}
-        {newIn !== null && (!open || open.mode !== 'full') && <NewChat key={newIn} dir={newIn} home={home} onClose={() => setNewIn(null)}
+        {newIn !== null && (!open || open.mode !== 'full') && <NewChat key={newIn + view} dir={newIn} home={home} doc={docs} onClose={() => setNewIn(null)}
           onStarted={turn => getGraph().then(ng => {
             setG(ng); setNewIn(null)
             const t = ng.turns.find(x => x.id === turn)

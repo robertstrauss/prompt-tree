@@ -10,12 +10,13 @@ import * as local from './local.ts'
 import * as anthropic from './anthropic.ts'
 import * as edit from './edit.ts'
 import * as modes from './modes.ts'
+import * as docs from './docs.ts'
 import { Embeddings, embedModel, fuse } from './embed.ts'
 import { Index, Store, ancestry, ulid, claudeCode, graph, path, seedPrompt, transcript, type Graph, type Tree } from '../../core/src/mod.ts'
 
 const WEB = fileURLToPath(new URL('../../web/dist/', import.meta.url))
 const MIME: Record<string, string> = {
-  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml',
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml',
   '.png': 'image/png', '.woff2': 'font/woff2', '.json': 'application/json',
 }
 
@@ -141,11 +142,19 @@ export function serve(store: Store, port = 4777) {
               return json(res, { run: run.id })
             }
             const ts = new Date().toISOString(), tid = `pt_${ulid(ts)}`
-            store.append(tid, [{ e: 'tree', tree: { id: tid, adapter: 'prompt-tree', created: ts } }, { e: 'meta', id: tid, ts, set: { cwd } }])
+            store.append(tid, [{ e: 'tree', tree: { id: tid, adapter: 'prompt-tree', created: ts } }, { e: 'meta', id: tid, ts, set: { cwd, ...(b.doc ? { doc: true } : {}) } }])
             const r = { store, tree: tid, text, cwd, turnOf }
             const run = modes.isMode(model) ? (model === modes.SHELL ? modes.startShell(r) : modes.startNote(r))
               : (anthropic.isAnthropic(model) ? anthropic.startAnthropicRun : local.startLocalRun)({ ...r, conv: get(tid).tree, model })
             return json(res, { run: run.id })
+          }
+          if (p === '/api/doc' && req.method === 'POST') {      // a PDF's pages (their text, read by the browser) become a document tree
+            const file = resolve(String(b.path ?? ''))
+            if (!/\.pdf$/i.test(file) || !existsSync(file)) throw new Error(`no PDF at ${file}`)
+            const texts = Array.isArray(b.pages) ? b.pages.map((x: unknown) => String(x ?? '')) : []
+            if (!texts.length || texts.length > 5000) throw new Error('give the pages\' text')
+            const r = docs.importDoc(store, file, texts, b.title ? String(b.title) : undefined)
+            return json(res, r)
           }
           if (p === '/api/mkdir' && req.method === 'POST') {    // a new folder (and its parents) for a new chat
             const q = String(b.path ?? '').trim()
@@ -198,6 +207,16 @@ export function serve(store: Store, port = 4777) {
       if (p === '/api/drafts') return json(res, drafts.list())
       const xm = p.match(/^\/api\/external\/([\w-]+)$/)
       if (xm) return json(res, externals.read(xm[1]))
+      if (p === '/api/docs') {                       // the PDFs under a folder (the documents view)
+        const q = url.searchParams.get('root') || homedir()
+        return json(res, { docs: docs.listDocs(store, resolve(q)) })
+      }
+      if (p === '/api/pdf') {                        // a PDF's bytes, for the browser to draw (PDFs only)
+        const file = resolve(url.searchParams.get('path') ?? '')
+        if (!/\.pdf$/i.test(file) || !existsSync(file) || !statSync(file).isFile()) return json(res, { error: 'not a PDF' }, 404)
+        res.writeHead(200, { 'content-type': 'application/pdf', 'cache-control': 'private, max-age=60' })
+        return void res.end(readFileSync(file))
+      }
       if (p === '/api/dirs') {                       // the folder picker: a folder's subfolders (names only)
         const q = url.searchParams.get('path') || homedir()
         const dir = resolve(isAbsolute(q) ? q : join(homedir(), q.replace(/^~\/?/, '')))
