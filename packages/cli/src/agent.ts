@@ -25,9 +25,27 @@ export interface Run {
   lines: string[]          // stream-json events, then a final { type: 'pt_done' }
   done: boolean
   listeners: Set<(line: string) => void>
+  emit: (line: string) => void
+  /** The last event, { type: 'pt_done', ...end }; the run is kept a while for late listeners. */
+  finish: (end: { code: number | null; turn?: string; error?: string }) => void
 }
 const runs = new Map<string, Run>()
 export const getRun = (id: string) => runs.get(id)
+
+export function newRun(file: string): Run {
+  const run: Run = {
+    id: randomUUID(), file, lines: [], done: false, listeners: new Set(),
+    emit: line => { run.lines.push(line); for (const f of run.listeners) f(line) },
+    finish: end => {
+      if (run.done) return
+      run.done = true
+      run.emit(JSON.stringify({ type: 'pt_done', ...end }))
+      setTimeout(() => runs.delete(run.id), 10 * 60_000).unref()
+    },
+  }
+  runs.set(run.id, run)
+  return run
+}
 
 const parse = (l: string) => { try { return JSON.parse(l) } catch { return null } }
 
@@ -71,9 +89,7 @@ export function startRun(r: SendReq, sync: (file: string) => string | undefined)
   if (!CLAUDE_MODELS.some(m => m.id === r.model) && !/^claude-[\w.-]+$/.test(r.model)) throw new Error('unknown model')
   const branch = r.branch || !isLeaf(r.file, r.anchor)
   const s = branch ? branchSession(r.file, r.anchor) : { file: r.file, sessionId: basename(r.file, '.jsonl') }
-  const run: Run = { id: randomUUID(), file: s.file, lines: [], done: false, listeners: new Set() }
-  runs.set(run.id, run)
-  const emit = (line: string) => { run.lines.push(line); for (const f of run.listeners) f(line) }
+  const run = newRun(s.file), emit = run.emit
   emit(JSON.stringify({ type: 'pt_start', branch, file: s.file }))
 
   const cwd = r.cwd && existsSync(r.cwd) ? r.cwd : homedir()
@@ -96,9 +112,7 @@ export function startRun(r: SendReq, sync: (file: string) => string | undefined)
     if (buf.trim()) emit(buf.trim())
     let turn: string | undefined
     try { turn = sync(s.file) } catch { /* reported below */ }
-    run.done = true
-    emit(JSON.stringify({ type: 'pt_done', code, turn, error: e ? e.message : code ? err.trim().split('\n').slice(-6).join('\n') || `exit ${code}` : undefined }))
-    setTimeout(() => runs.delete(run.id), 10 * 60_000)
+    run.finish({ code, turn, error: e ? e.message : code ? err.trim().split('\n').slice(-6).join('\n') || `exit ${code}` : undefined })
   }
   child.on('error', e => finish(null, e))
   child.on('close', code => finish(code))

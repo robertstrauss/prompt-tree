@@ -6,6 +6,7 @@ import { dirname, extname, isAbsolute, join, normalize, resolve } from 'node:pat
 import { fileURLToPath } from 'node:url'
 import * as gitx from './git.ts'
 import * as agent from './agent.ts'
+import * as local from './local.ts'
 import { Index, Store, ancestry, claudeCode, graph, type Graph, type Tree } from '../../core/src/mod.ts'
 
 const WEB = fileURLToPath(new URL('../../web/dist/', import.meta.url))
@@ -87,6 +88,13 @@ export function serve(store: Store, port = 4777) {
           if (p === '/api/send' && req.method === 'POST') {
             const tree = conv(String(b.tree))
             const n = tree.nodes.get(String(b.node))
+            if (local.isLocal(String(b.model))) {            // a local model: replay the path, write the reply here
+              if (!n) throw new Error('that turn is not in the store')
+              const run = local.startLocalRun({ store, tree: String(b.tree), conv: tree, anchor: n.id, text: String(b.text ?? ''), model: String(b.model),
+                turnOf: (t, id) => { get(t); return currentGraph().turnAt(t, id) } })
+              return json(res, { run: run.id })
+            }
+            if (n?.source?.adapter === 'prompt-tree') throw new Error('Claude Code can only continue its own sessions: this turn was made by a local model')
             if (!n?.source?.uri || !n.source.anchor || !existsSync(n.source.uri)) throw new Error('that turn has no Claude Code session file to resume')
             const run = agent.startRun({ file: n.source.uri, anchor: n.source.anchor, cwd: n.meta?.cwd as string | undefined,
               text: String(b.text ?? ''), model: String(b.model ?? ''), branch: !!b.branch }, sync)
@@ -100,7 +108,10 @@ export function serve(store: Store, port = 4777) {
       return
     }
     try {
-      if (p === '/api/agents') return json(res, { agents: [{ id: 'claude-code', name: 'Claude Code', available: agent.claudeAvailable(), models: agent.CLAUDE_MODELS }] })
+      if (p === '/api/agents') {
+        local.discover().then(ls => json(res, { agents: [{ id: 'claude-code', name: 'Claude Code', available: agent.claudeAvailable(), models: agent.CLAUDE_MODELS }, ...ls] }))
+        return
+      }
       if (p === '/api/drafts') return json(res, drafts.list())
       if (p === '/api/dirs') {                       // the folder picker: a folder's subfolders (names only)
         const q = url.searchParams.get('path') || homedir()

@@ -93,7 +93,9 @@ export function ChatView({ turn, focus, from, mode, title, turnsById, kids, sett
       if (i < lastIdx) setTimeout(() => setCut(i), 380)            // after the leaving animation
       requestAnimationFrame(() => { const s = scroller.current; if (s) s.scrollTo({ top: s.scrollHeight, behavior: 'smooth' }) })
       stopRun.current = runEvents(run, e => {
-        if (e.type === 'assistant') {
+        if (e.type === 'pt_text') {                  // a local model: the reply so far
+          setPending(p => p && { ...p, out: [e.text] })
+        } else if (e.type === 'assistant') {
           const c = e.message?.content ?? []
           const txt = c.filter((x: any) => x.type === 'text').map((x: any) => x.text).join('\n\n')
           const tools = c.filter((x: any) => x.type === 'tool_use').map((x: any) => x.name)

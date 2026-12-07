@@ -72,9 +72,13 @@ export function Composer({ draftKey, defaultModel, atEnd, dismissable, autoFocus
   }, [draftKey])                                   // eslint-disable-line react-hooks/exhaustive-deps
 
   const models = list?.flatMap(a => a.models.map(m => ({ ...m, agent: a.name }))) ?? []
-  if (defaultModel && !models.some(m => m.id === defaultModel)) models.unshift({ id: defaultModel, label: defaultModel.replace(/^claude-/, ''), agent: 'Claude Code' })
-  if (!models.some(m => m.id === model)) models.push({ id: model, label: model.replace(/^claude-/, ''), agent: 'Claude Code' })
-  const unavailable = list && !list.some(a => a.available)
+  // a model not offered now (this chat's, or a saved draft's): under its agent, by its id's prefix
+  const agentOf = (id: string) => list?.find(a => a.id !== 'claude-code' && id.startsWith(a.id + '/'))?.name ?? 'Claude Code'
+  const extra = (id: string) => ({ id, label: id.replace(/^claude-/, '').replace(/^[\w-]+\//, ''), agent: agentOf(id) })
+  if (defaultModel && !models.some(m => m.id === defaultModel)) models.unshift(extra(defaultModel))
+  if (!models.some(m => m.id === model)) models.push(extra(model))
+  const chosen = list?.find(a => a.name === agentOf(model))
+  const unavailable = !!list && !!chosen && !chosen.available
 
   return (
     <div className={`composer${focused ? ' focused' : ''}${text.trim() ? ' has-text' : ''}${branch ? ' branching' : ''}`}
@@ -83,15 +87,15 @@ export function Composer({ draftKey, defaultModel, atEnd, dismissable, autoFocus
       <div className="composer-bar">
         <select value={model} title="Agent and model to send to"
           onChange={e => { setModel(e.target.value); save(S.current.text, e.target.value) }}>
-          {list?.map(a => (
-            <optgroup key={a.id} label={a.available ? a.name : `${a.name} (not found on PATH)`}>
+          {list?.filter(a => a.available || a.name === agentOf(model) || a.id === 'claude-code').map(a => (
+            <optgroup key={a.id} label={a.available ? a.name : `${a.name} (${a.id === "claude-code" ? "not found on PATH" : "not running"})`}>
               {models.filter(m => m.agent === a.name).map(m => <option key={m.id} value={m.id}>{m.label}{m.id === defaultModel ? ' · this chat' : ''}</option>)}
             </optgroup>
           ))}
           {!list && <option value={model}>{model.replace(/^claude-/, '')}</option>}
         </select>
         {error && <span className="composer-err">{error}</span>}
-        {unavailable && <span className="composer-err">claude not found</span>}
+        {unavailable && <span className="composer-err">{chosen!.id === 'claude-code' ? 'claude not found' : `${chosen!.name} isn't running`}</span>}
         <span className="composer-hint">{branch ? (atEnd ? 'another model: sends as a branch' : 'sends as a new branch from here') : ''}</span>
         <button className="send" disabled={!text.trim() || busy || !!unavailable} onClick={send}
           title={branch ? 'Branch: send with only the context above (⌘↵)' : 'Send (⌘↵)'}>{branch ? BRANCH : ARROW}</button>
