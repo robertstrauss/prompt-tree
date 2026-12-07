@@ -21,6 +21,8 @@ test('semantic search: local embeddings found by meaning, cached by text, merged
   })
   await new Promise<void>(ok => srv.listen(0, '127.0.0.1', ok))
   process.env.PT_OPENAI_BASE = `http://127.0.0.1:${(srv.address() as AddressInfo).port}/v1`
+  process.env.PT_EMBED_MODEL = 'custom/nomic-embed-text'      // not a real Ollama's, if one is running
+  try {
   const { Embeddings, embedModel, fuse } = await import('../src/embed.ts')
   const m = (await embedModel())!
   assert.equal(m.id, 'custom/nomic-embed-text')
@@ -34,6 +36,6 @@ test('semantic search: local embeddings found by meaning, cached by text, merged
   e.update(m, turns)                                     // nothing changed: nothing embedded again
   assert.equal(calls, before)
   assert.equal(e.progress.done, 3)
-  srv.close()
-  assert.deepEqual(fuse(['x', 'y'], ['y', 'z']), ['y', 'x', 'z'])
+    assert.deepEqual(fuse(['x', 'y'], ['y', 'z']), ['y', 'x', 'z'])
+  } finally { srv.close() }
 })

@@ -6,7 +6,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject }
 import { layout, type Layout } from '../../core/src/layout.ts'
 import type { Visual } from '../../core/src/turns.ts'
 import { blobUrl, getTurn, modelBadge, prefetchPath, when, type PathNode, type TreeMeta, type Turn } from './api.ts'
-import { CARD, visualH, type Item } from './prepare.ts'
+import { CARD, previewOf, type Item } from './prepare.ts'
 import type { Settings } from './settings.ts'
 import { Md } from './md.tsx'
 import katex from 'katex'
@@ -684,11 +684,26 @@ function Card({ t, x, y, twig, band, settings, parent, sel, hovered, commits, on
           {badge && <span className={`badge ${badge.hue}`}>{badge.label}</span>}
           {t.tools > 0 && <span title="tool calls">⚒ {t.tools}</span>}
         </div>}
-        {rich && <div className="cvis" style={{ height: visualH(t.vis[0]) - 12 }} onClick={e => open(e, t.vis[0].node)}>
-          <VisualView v={t.vis[0]} tree={t.tree} live={band === 'near'} />
-          {t.vis.length > 1 && <span className="vcount">1 / {t.vis.length}</span>}
-        </div>}
+        {rich && <Preview vis={t.vis} tree={t.tree} live={band === 'near'} onOpen={node => (e: React.MouseEvent) => open(e, node)} />}
       </>}
+    </div>
+  )
+}
+
+/** A card's (or the minimap's) preview box: its first visual, or several equations stacked, each
+ *  opening the chat at its own message; a count when there are more than it shows. */
+export function Preview({ vis, tree, live = true, width, className = 'cvis', onOpen }: {
+  vis: Visual[]; tree: string; live?: boolean; width?: number; className?: string
+  onOpen?: (node: string) => (e: React.MouseEvent) => void
+}) {
+  const p = previewOf(vis, width)
+  if (!p.shown.length) return null
+  return (
+    <div className={`${className}${p.shown.length > 1 ? ' stack' : ''}`} style={{ height: p.h - 12 }} onClick={onOpen?.(p.shown[0].node)}>
+      {p.shown.length === 1 ? <VisualView v={p.shown[0]} tree={tree} live={live} />
+        : p.shown.map((v, i) => <div key={i} className="vstack-item" style={{ height: p.hs[i] }}
+            onClick={e => { e.stopPropagation(); onOpen?.(v.node)(e) }}><VisualView v={v} tree={tree} live={live} /></div>)}
+      {vis.length > p.shown.length && <span className="vcount">{p.shown.length > 1 ? `${p.shown.length} of ${vis.length}` : `1 / ${vis.length}`}</span>}
     </div>
   )
 }

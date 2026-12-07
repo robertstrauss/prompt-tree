@@ -214,6 +214,9 @@ export function serve(store: Store, port = 4777) {
           if (q.trim().split(/\s+/).length > 1 || q.endsWith(' ')) near = (await emb!.query(m, q).catch(e => { emb!.error = (e as Error).message; return [] })).map(h => h.id)
         }
         const title = new Map(g.turns.map(t => [t.id, t.title]))
+        // by meaning only: one of each text (a boilerplate turn repeated across chats would flood the list)
+        const seen = new Set<string>()
+        near = near.filter(id => exact.has(id) || (!seen.has(title.get(id) ?? '') && !!seen.add(title.get(id) ?? '')))
         const ids = fuse([...exact.keys()], near).filter(id => title.has(id))
         return json(res, {
           q, turns: ids.map(id => ({ id, snip: exact.get(id) ?? `≈ ${title.get(id)}`, ...(exact.has(id) ? {} : { near: true }) })),

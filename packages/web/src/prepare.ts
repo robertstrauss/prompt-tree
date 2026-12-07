@@ -45,6 +45,25 @@ export function visualH(v: GraphTurn['visuals'][number], width: number = CARD.w)
   }
 }
 
+/** What a preview box `width` wide shows, and its height (with margins): its first visual, or, when
+ *  that is an equation, as many of the turn's equations as fit the usual visual height, one under
+ *  another (each is short, so several fit where one image would go). */
+export function previewOf(vis: GraphTurn['visuals'], width: number = CARD.w): { shown: GraphTurn['visuals']; h: number; hs: number[] } {
+  if (!vis.length) return { shown: [], h: 0, hs: [] }
+  if (vis[0].k !== 'eq') return { shown: [vis[0]], h: visualH(vis[0], width), hs: [visualH(vis[0], width) - 12] }
+  const full = Math.round(Math.min(CARD.visual, width * 0.58)), gap = 6
+  const shown: GraphTurn['visuals'] = [], hs: number[] = []
+  let h = 12
+  for (const v of vis) {
+    if (v.k !== 'eq') continue
+    const eh = visualH(v, width) - 12
+    if (shown.length && h + gap + eh > full) break
+    h += (shown.length ? gap : 0) + eh
+    shown.push(v); hs.push(eh)
+  }
+  return { shown, h, hs }
+}
+
 export interface Search { hits: Map<string, string> }    // turn id → snippet
 
 export function prepare(turns: GraphTurn[], trees: GraphTree[], s: Settings, expanded: Set<string>, search: Search | null): Item[] {
@@ -116,7 +135,7 @@ export function prepare(turns: GraphTurn[], trees: GraphTree[], s: Settings, exp
     const st = state.get(t.id) ?? (t.auto ? 'auto' : 'normal')
     const vis = s.previews ? t.visuals.filter(v => s[visualKind(v)]) : []
     if (st !== 'normal' && st !== 'hit') return { ...t, vis: [], h: CARD.thin, gap: CARD.thinGap, state: st }
-    const h = CARD.line + (s.cardMeta ? CARD.meta : 0) + (vis.length ? visualH(vis[0]) : 0)
+    const h = CARD.line + (s.cardMeta ? CARD.meta : 0) + previewOf(vis).h
     return { ...t, vis, h, state: st, ...(fold.has(t.id) ? { fold: fold.get(t.id) } : {}) }
   })
 }

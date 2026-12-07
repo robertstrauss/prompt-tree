@@ -14,9 +14,8 @@ import { Md } from './md.tsx'
 import { EditCtx, Src, imageFormat, type EditOpen } from './Source.tsx'
 import { EditorPane } from './EditorPane.tsx'
 import { StickyNote, anchorY, stickyQuotes } from './Sticky.tsx'
-import { CARD_W, SPAWN_TITLE, VisualView, type OpenOpts } from './Canvas.tsx'
+import { CARD_W, Preview, SPAWN_TITLE, VisualView, type OpenOpts } from './Canvas.tsx'
 import { visualKind, type Settings } from './settings.ts'
-import { visualH } from './prepare.ts'
 
 /** The width a minimap visual gets (the rail, less its line and padding). */
 const RAIL_VIS_W = 244
@@ -530,7 +529,7 @@ function Rail({ bubbles, cur, first, onJump, dim, settings }: { bubbles: Bubble[
               onClick={() => { aim.current = { i, t: performance.now() }; onJump(i) }} title={t?.title}>
               <span className={`rdot ${hue}`} />
               <span className="rtitle">{t?.kind === 'compact' ? 'context compacted' : t?.title || oneLine(b.nodes[0].content.map(x => (x.t === 'text' ? x.md : '')).join(' '), 120) || '…'}</span>
-              {big ? <div className="rvis" style={{ height: visualH(big, RAIL_VIS_W) - 12 }}><VisualView v={big} tree={t!.tree} /></div>
+              {big ? <Preview className="rvis" vis={vis.filter(v => settings.previews && settings[visualKind(v)])} tree={t!.tree} width={RAIL_VIS_W} />
                 : !auto && vis.length > 0 && <span className="rthumbs">{vis.slice(0, 2).map((v, k) => v.k === 'image'
                 ? <img key={k} src={blobUrl(v.blob, v.mime)} alt="" loading="lazy" />
                 : <span key={k} className="rtile">{v.k === 'md' ? '📄' : v.k === 'widget' ? '◳' : v.k === 'eq' ? '∑' : '📎'}</span>)}</span>}
