@@ -11,6 +11,7 @@ import * as anthropic from './anthropic.ts'
 import * as edit from './edit.ts'
 import * as modes from './modes.ts'
 import * as docs from './docs.ts'
+import * as conns from './connections.ts'
 import { Embeddings, embedModel, fuse } from './embed.ts'
 import { Index, Store, ancestry, ulid, claudeCode, markdown, graph, path, seedPrompt, transcript, type Event, type Graph, type Node, type Tree } from '../../core/src/mod.ts'
 
@@ -208,6 +209,7 @@ export function serve(store: Store, port = 4777) {
           // what the user wrote (a note, a command, something pasted) is theirs to rewrite or delete in place;
           // an agent's turn is only ever copied (/api/edit)
           const mine = (n: Node) => n.actor?.agent === 'editor' || n.actor?.agent === 'shell' || !!n.meta?.ref
+          if (p === '/api/connections/test' && req.method === 'POST') return json(res, await conns.test(String(b.id)))
           if (p === '/api/rewrite' && req.method === 'POST') {   // a note or a command rewritten (a command runs again)
             const tid = String(b.tree), n = get(tid).tree.nodes.get(String(b.node))
             if (!n) throw new Error('that node is not in the store')
@@ -293,6 +295,7 @@ export function serve(store: Store, port = 4777) {
       return
     }
     try {
+      if (p === '/api/connections') { conns.connections().then(list => json(res, { connections: list }), e => json(res, { error: String(e) }, 500)); return }
       if (p === '/api/agents') {
         local.discover().then(ls => json(res, { agents: [{ id: 'claude-code', name: 'Claude Code', available: agent.claudeAvailable(), models: agent.CLAUDE_MODELS }, anthropic.agentInfo(), ...ls] }))
         return

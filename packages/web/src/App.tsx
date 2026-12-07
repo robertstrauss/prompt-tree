@@ -11,6 +11,7 @@ import { useDrafts } from './drafts.ts'
 import { oneLine } from '../../core/src/turns.ts'
 import { commonDir, dirTree, within } from './dirtree.ts'
 import { RootPicker, tilde } from './RootPicker.tsx'
+import { Connections } from './Connections.tsx'
 import { NewChat } from './NewChat.tsx'
 
 // the root folder ('' = every chat, coding or not); unset: the folder holding every session's
@@ -77,6 +78,7 @@ export function App() {
   }
   useEffect(() => setDark(settings.dark), [settings.dark])
   const [showSettings, setShowSettings] = useState(false)
+  const [connOpen, setConnOpen] = useState(false)
   const [newIn, setNewIn] = useState<string | null>(null)      // a new chat's prompt is open, in this folder
   const settingsPane = useRef<HTMLDivElement>(null)
   const settingsButton = useRef<HTMLButtonElement>(null)
@@ -340,6 +342,10 @@ export function App() {
             {settings.previews && <div className="kinds">
               {KINDS.map(k => <label key={k.key}><input type="checkbox" checked={settings[k.key]} onChange={e => set(k.key, e.target.checked)} />{k.label}</label>)}
             </div>}
+            <details className="advanced" onToggle={e => setConnOpen((e.currentTarget as HTMLDetailsElement).open)}>
+              <summary>Connections</summary>
+              {connOpen && <Connections />}
+            </details>
             <details className="advanced">
               <summary>Advanced</summary>
               {LABELS.filter(l => l.advanced).map(l => <Switch key={l.key} label={l.label} hint={l.hint} on={settings[l.key]} set={v => set(l.key, v)} />)}

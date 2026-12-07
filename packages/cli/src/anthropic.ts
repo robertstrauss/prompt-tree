@@ -30,6 +30,14 @@ export function agentInfo(): LocalAgent {
            models: CLAUDE_MODELS.map(m => ({ id: PREFIX + m.id, label: m.label })) }
 }
 
+/** A round trip that costs nothing: list one model. */
+export async function testConnection(): Promise<string> {
+  const c = client()
+  if (!c) throw new Error('no API key')
+  const page = await c.models.list({ limit: 1 })
+  return `reachable; e.g. ${page.data[0]?.id ?? 'no models listed'}`
+}
+
 // a refusal re-runs on another model inside the same call (not offered for Haiku)
 const FALLBACK = /^claude-(fable|mythos|opus|sonnet)-/
 
