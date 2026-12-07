@@ -104,7 +104,7 @@ Cache `context(n)` keyed by node id. Because the store is append-only, a node's 
 | Source | Shape | Notes |
 |---|---|---|
 | Claude Code sessions | `~/.claude/projects/*/*.jsonl` (+ `<session>/subagents/*.jsonl`) with uuid / parentUuid links | Nearly a DAG, but not context = ancestry as written: see §11. Live-tail works (only complete lines; re-import appends) |
-| Codex CLI sessions | `~/.codex/sessions/…/rollout-*.jsonl` | **(verify path and format)** |
+| Codex CLI sessions | `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` (`$CODEX_HOME`) | *Built:* `pt import codex`. Response items chain in order; developer messages and injected context are `system`; reasoning kept when it has a summary; function and custom tool calls with their outputs; compactions as notes. Re-import adds only new lines |
 | ChatGPT export | `conversations.json`, each conversation a `mapping` of nodes with parent/children and `create_time` | Already a tree, including edit branches |
 | Claude.ai export | data export JSON | Linear per conversation; branch info may be missing **(verify)** |
 | API / local-model chats made in prompt-tree | native | Exact raw payloads kept |
@@ -114,6 +114,7 @@ Cache `context(n)` keyed by node id. Because the store is append-only, a node's 
 
 **Finding timestamps on import:** explicit fields first; then file mtime and git blame for markdown;
 then neighbouring nodes. Inferred timestamps are marked `meta.ts_inferred = true` and drawn dimmer.
+*Built:* inferred cards are dimmer, and their time reads "≈".
 
 ---
 
@@ -155,8 +156,11 @@ connecting the rest:
   keyed `chat/completions`). Keys: an environment variable (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
   `OPENROUTER_API_KEY`), an `ant auth login` profile for Anthropic, or prompt-tree's own keychain item,
   `security add-generic-password -s prompt-tree -a <anthropic|openai|openrouter> -w`. Only those items
-  are read. The connections screen itself is not built: the model dropdown shows each provider, with
-  "no API key" when there is none.
+  are read.
+- *Built (2026-12-07):* the connections screen, a section of the settings pane: agents (Claude Code;
+  Codex and Gemini CLI detected, not yet driven), local model servers, APIs and the embedding model, each
+  with a status dot, a free round-trip test (`--version`, or a model list) and setup commands that copy on
+  click. Not yet ACP: agents other than Claude Code are not sent to.
 
 ### 2.3 Editing turns
 
@@ -225,8 +229,16 @@ backend:
     their event streams or ACP.
   - **APIs and local models:** pass the tools as ordinary function definitions. prompt-tree executes the
     calls itself.
+- *Built (2026-12-07):* `pt render-mcp` (stdio, `packages/cli/src/render-mcp.ts`) with the six tools.
+  With the Advanced setting "Render tools for Claude Code" on, runs get `--mcp-config` (the server),
+  `--allowedTools` (the show_* tools only; `run_and_show` stays under the user's own claude permissions)
+  and `--append-system-prompt` (when to use them). Calls under any MCP prefix draw inline through the
+  fenced-block renderers; `run_and_show` shows its code and output. Not built: MCP Apps (`ui://`), Codex and
+  Gemini hookup, offering the tools to API and local-model runs.
 - **Plain fenced blocks still render with no tool call:** ` ```mermaid `, ` ```vega-lite `,
-  ` ```html-widget `, `$$…$$`. This covers models with weak tool use.
+  ` ```html-widget `, `$$…$$`. This covers models with weak tool use. *Built:* mermaid (strict security),
+  Vega and Vega-Lite (vega-embed, SVG), and html-widget in a sandboxed frame whose CSP blocks the network,
+  sized to its content; each inside the `</>` toolbar.
 - **Hosted interpreters:** ChatGPT's and Gemini's built-in code execution return files or images, not
   live widgets. Keep their code and outputs, and offer "re-run locally as interactive" through
   `run_and_show`.
@@ -292,6 +304,7 @@ tools. So chats made elsewhere render the same way:
 - Lane assignment keeps sibling branches next to each other and reuses freed lanes, so the tree packs
   densely.
 - Columns sit side by side and ordered by most recent activity, with an option to pin a column.
+  *Built:* a pin above each column keeps it first, in pin order (saved locally).
 
 ### 4.2 Node rendering
 
@@ -361,6 +374,8 @@ The **timeline** checkbox, top-left under search, changes the layout:
 - **Time scrubber:** a text box under the checkbox (shown only in timeline mode) displays the date/time
   under the mouse. Scrolling while over the box scrubs fast through time. The canvas snaps row by row, with
   a **haptic tick** at each timestamp passed (needs the native shell, §8).
+  *Built:* the box shows the row's time under the mouse; the wheel over it steps row by row. No haptics
+  (browser).
 
 ---
 
@@ -414,7 +429,10 @@ Any adapter that yields timestamped nodes appears as columns. The first two:
 
 - **Markdown notebooks:** timestamped headings become a column, and entering a node opens the markdown
   editor at that heading. Edits made there save to the `.md` file, the source of truth, and the node
-  refreshes.
+  refreshes. *Built:* `pt import markdown`, and `.md` files under the workspace are picked up (re-read
+  when their mtime changes). Editing, deleting (and undo) write the file first; a note sent after the last
+  section is appended as a new timestamped section. Opening the external editor at the heading is not
+  built.
 - **Git:** see §6.
 
 Later sources: Jupyter or marimo runs, Zotero annotations, Lean proof attempts.
