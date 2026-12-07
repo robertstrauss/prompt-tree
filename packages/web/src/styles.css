@@ -112,6 +112,12 @@ button:hover { background: #f0eee9; }
               display: flex; flex-direction: column; }
 .coltitle { font-weight: 600; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .coldate { color: var(--muted); font-size: 11px; }
+.coltop { display: flex; align-items: center; min-width: 0; }
+.coltop .pin { flex: none; margin-left: 6px; padding: 1px 3px; border: 0; background: none; color: var(--muted); cursor: pointer; vertical-align: -1px;
+                 opacity: 0; transition: opacity .15s; }
+  .colhead:hover .pin, .coltop .pin.on { opacity: 1; }
+.coltop .pin.on { color: var(--ink); }
+.coltop .pin.on svg { fill: currentColor; }
 
 /* hover preview: grows from the card, scales with the zoom when close, scrolls with fades and no scrollbar */
 .pop { position: fixed; z-index: 30; transform-origin: 0 0; background: var(--card); border: 1px solid var(--line); border-radius: 12px;

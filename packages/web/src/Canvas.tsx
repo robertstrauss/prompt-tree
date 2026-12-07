@@ -68,6 +68,8 @@ export interface CanvasProps {
 }
 
 // folder tree above the headers, in header units (scaled by --hs with them, from the headers' bottom)
+const PIN_KEY = 'pt.pinned'
+const PIN = <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round"><path d="M6 2h4l-.6 4 2.6 2.4H4L6.6 6zM8 8.4V14" /></svg>
 const HEAD_H = 34, DIR_ROW = 40, DIR_LABEL = 18
 const dirTop = (height: number) => HEAD_H + 22 + height * DIR_ROW + DIR_LABEL     // above the headers' bottom
 /** The root's parent folder (drawn above the root, to go up), if it has one. */
@@ -80,8 +82,15 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
   const byId = useMemo(() => new Map(items.map(t => [t.id, t])), [items])
   const treeTitle = useMemo(() => new Map(trees.map(t => [t.id, t.title])), [trees])
   const colRank = dirs ? (root: string) => dirs.rank.get(byId.get(root)?.group ?? '') ?? 1e9 : undefined
-  const opts = { laneW: LANE_W, rowH: CARD.line + GAP, gap: GAP, twigs: true, indent: INDENT, colRank }
-  const L0: Layout = useMemo(() => layout(items, opts), [items, dirs])   // eslint-disable-line react-hooks/exhaustive-deps
+  // pinned columns stay leftmost (SPEC §4.1); kept per browser, by their first turn
+  const [pinned, setPinned] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem(PIN_KEY) ?? '[]') } catch { return [] } })
+  const togglePin = (id: string) => setPinned(p => {
+    const next = p.includes(id) ? p.filter(x => x !== id) : [...p, id]
+    localStorage.setItem(PIN_KEY, JSON.stringify(next))
+    return next
+  })
+  const opts = { laneW: LANE_W, rowH: CARD.line + GAP, gap: GAP, twigs: true, indent: INDENT, colRank, pinned }
+  const L0: Layout = useMemo(() => layout(items, opts), [items, dirs, pinned])   // eslint-disable-line react-hooks/exhaustive-deps
 
   // timeline: rows are the distinct timestamps of the cards near the screen horizontally (so gaps
   // don't scale with time, and only what is on screen or about to be makes room)
@@ -531,7 +540,9 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
     return (
       <div key={c.root} className="colhead" style={{ left: colX(c), top: -84, ['--cw' as string]: `${c.lanes * LANE_W - 20}px` }}>
         <div className="colhead-in">
-          <span className="coltitle">{treeTitle.get(root.group) ?? root.title}</span>
+          <div className="coltop"><span className="coltitle">{treeTitle.get(root.group) ?? root.title}</span>
+            <button className={`pin${pinned.includes(c.root) ? ' on' : ''}`} title={pinned.includes(c.root) ? 'Unpin this column' : 'Pin this column to the left'}
+              onClick={e => { e.stopPropagation(); togglePin(c.root) }} onPointerDown={e => e.stopPropagation()}>{PIN}</button></div>
           <span className="coldate">{when(c.last_ts)}</span>
         </div>
       </div>
