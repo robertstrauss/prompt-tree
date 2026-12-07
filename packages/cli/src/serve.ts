@@ -1,7 +1,8 @@
 // pt serve: JSON API over the store, and the built web UI. Local only (127.0.0.1).
 import { createServer, type ServerResponse } from 'node:http'
-import { existsSync, readFileSync, statSync } from 'node:fs'
-import { extname, join, normalize } from 'node:path'
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { dirname, extname, isAbsolute, join, normalize, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import * as gitx from './git.ts'
 import * as agent from './agent.ts'
@@ -101,6 +102,14 @@ export function serve(store: Store, port = 4777) {
     try {
       if (p === '/api/agents') return json(res, { agents: [{ id: 'claude-code', name: 'Claude Code', available: agent.claudeAvailable(), models: agent.CLAUDE_MODELS }] })
       if (p === '/api/drafts') return json(res, drafts.list())
+      if (p === '/api/dirs') {                       // the folder picker: a folder's subfolders (names only)
+        const q = url.searchParams.get('path') || homedir()
+        const dir = resolve(isAbsolute(q) ? q : join(homedir(), q.replace(/^~\/?/, '')))
+        let dirs: string[] = []
+        try { dirs = readdirSync(dir, { withFileTypes: true }).filter(d => d.isDirectory() && !d.name.startsWith('.')).map(d => d.name).sort((a, b) => a.localeCompare(b)) }
+        catch (e) { return json(res, { error: `cannot read ${dir}: ${(e as NodeJS.ErrnoException).code ?? e}` }, 400) }
+        return json(res, { path: dir, parent: dirname(dir) === dir ? null : dirname(dir), home: homedir(), dirs })
+      }
       const rm = p.match(/^\/api\/run\/([\w-]+)$/)
       if (rm) {                                       // a run's events (server-sent), from the start
         const run = agent.getRun(rm[1])

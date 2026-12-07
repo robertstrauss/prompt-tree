@@ -7,6 +7,7 @@ import { useEffect, useMemo, useReducer, useRef, useState, type RefObject } from
 import { layout } from '../../core/src/layout.ts'
 import { GIT_ROW, type CanvasApi } from './Canvas.tsx'
 import type { Commit, Repo, Turn } from './api.ts'
+import { tilde } from './RootPicker.tsx'
 
 const LANE = 14, PAD = 10, GRAPH_MAX = 110, CARD_H = 40   // graph squeezed to at most GRAPH_MAX px; card rows outside the timeline
 
@@ -14,6 +15,7 @@ interface Props {
   api: RefObject<CanvasApi | null>
   timeline: boolean
   repos: Repo[]
+  home: string
   repo: string | null
   pinned: boolean
   commits: Commit[] | null
@@ -27,7 +29,7 @@ interface Props {
   onClose: () => void
 }
 
-export function GitSidebar({ api, timeline, repos, repo, pinned, commits, error, turnsById, groupTitle, selected, onRepo, onCommit, onTurn, onClose }: Props) {
+export function GitSidebar({ api, timeline, repos, home, repo, pinned, commits, error, turnsById, groupTitle, selected, onRepo, onCommit, onTurn, onClose }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const [, redraw] = useReducer((n: number) => n + 1, 0)
   const [offset, setOffset] = useState(0)        // own scroll, outside the timeline
@@ -152,8 +154,8 @@ export function GitSidebar({ api, timeline, repos, repo, pinned, commits, error,
       {rows}
       <div className="ghead">
         <select value={pinned ? repo ?? '' : ''} onChange={e => onRepo(e.target.value || null, !!e.target.value)}>
-          <option value="">{repo ? `${repos.find(r => r.root === repo)?.name ?? repo} (follows the chat in view)` : 'follows the chat in view'}</option>
-          {repos.map(r => <option key={r.root} value={r.root}>{r.name} · {r.groups.length} chats</option>)}
+          <option value="">{repo && !pinned ? `Automatic · ${repos.find(r => r.root === repo)?.name ?? tilde(repo, home)}` : 'Automatic (the chat in view)'}</option>
+          {repos.map(r => <option key={r.root} value={r.root}>{tilde(r.root, home)} · {r.groups.length} chats</option>)}
         </select>
         <button onClick={onClose} title="Hide git history">×</button>
         <div className="gstat">

@@ -9,6 +9,7 @@ import { blobUrl, getTurn, modelBadge, prefetchPath, when, type PathNode, type T
 import { CARD, visualH, type Item } from './prepare.ts'
 import type { Settings } from './settings.ts'
 import { Md } from './md.tsx'
+import type { DirNode } from './dirtree.ts'
 
 export const LANE_W = 560, CARD_W = CARD.w, DOT_X = 12, CARD_X = 28, GAP = 14, INDENT = 34
 const Z_MIN = 0.04, Z_MAX = 2.2, TOP = -110   // TOP: world y above the column headers       // past Z_MAX, zooming in on a card enters it
@@ -56,13 +57,22 @@ export interface CanvasProps {
   api: RefObject<CanvasApi | null>
   onOpen: (t: Turn, o: OpenOpts) => void
   onFold: (id: string, expand: boolean) => void
+  /** The folders the chats worked in, drawn above their headers; `rank` orders the columns by folder. */
+  dirs?: { tree: DirNode; rank: Map<string, number>; height: number }
+  onDir?: (path: string) => void
 }
 
-export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, settings, selected, entered, api, onOpen, onFold }: CanvasProps) {
+// folder tree above the headers, in header units (scaled by --hs with them, from the headers' bottom)
+const HEAD_H = 34, DIR_ROW = 40, DIR_LABEL = 18
+const dirTop = (height: number) => HEAD_H + 22 + height * DIR_ROW + DIR_LABEL     // above the headers' bottom
+const hsOf = (z: number) => Math.min(5, Math.max(1, 0.85 / z))
+
+export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, settings, selected, entered, api, onOpen, onFold, dirs, onDir }: CanvasProps) {
   const byId = useMemo(() => new Map(items.map(t => [t.id, t])), [items])
   const treeTitle = useMemo(() => new Map(trees.map(t => [t.id, t.title])), [trees])
-  const opts = { laneW: LANE_W, rowH: CARD.line + GAP, gap: GAP, twigs: true, indent: INDENT }
-  const L0: Layout = useMemo(() => layout(items, opts), [items])   // eslint-disable-line react-hooks/exhaustive-deps
+  const colRank = dirs ? (root: string) => dirs.rank.get(byId.get(root)?.group ?? '') ?? 1e9 : undefined
+  const opts = { laneW: LANE_W, rowH: CARD.line + GAP, gap: GAP, twigs: true, indent: INDENT, colRank }
+  const L0: Layout = useMemo(() => layout(items, opts), [items, dirs])   // eslint-disable-line react-hooks/exhaustive-deps
 
   // timeline: rows are the distinct timestamps of the cards near the screen horizontally (so gaps
   // don't scale with time, and only what is on screen or about to be makes room)
@@ -110,6 +120,7 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
     setHover(rect ? { id, rect } : null)
   }
   const LR = useRef(L); LR.current = L
+  const dirsRef = useRef(dirs); dirsRef.current = dirs
 
   // ---- view ------------------------------------------------------------------------------
   const frame = useRef(0)
@@ -123,7 +134,8 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
     const W = h.clientWidth / v.z, H = h.clientHeight / v.z, m = 80 / v.z
     const mid = CARD_X + CARD_W / 2
     const xlo = Math.min(-m - 84, mid - W / 2), xhi = Math.max(L.width + m - W, L.width - LANE_W + mid - W / 2)
-    const ylo = TOP - 70 / v.z
+    const D = dirsRef.current
+    const ylo = (D ? Math.min(TOP, -HEAD_H - hsOf(v.z) * (dirTop(D.height) + 14)) : TOP) - 70 / v.z
     let bottom = -Infinity
     for (const c of L.columns) if (c.x < v.x + W && c.x + c.lanes * LANE_W > v.x) bottom = Math.max(bottom, c.y1)
     if (bottom === -Infinity) bottom = L.height
@@ -154,7 +166,7 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
     if (out && !settle.current) settle.current = requestAnimationFrame(() => { settle.current = 0; apply() })
     const v = view.current
     el.style.transform = `translate(${-v.x * v.z}px, ${-v.y * v.z}px) scale(${v.z})`
-    el.style.setProperty('--hs', String(Math.min(5, Math.max(1, 0.85 / v.z))))   // headers stay legible
+    el.style.setProperty('--hs', String(hsOf(v.z)))   // headers stay legible
     if (S.current.dotGrid) {
       let g = 24
       while (g * v.z < 14) g *= 4
@@ -163,9 +175,24 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
       h.style.backgroundPosition = `${-((v.x * v.z) % sz) - sz / 2}px ${-((v.y * v.z) % sz) - sz / 2}px`
     }
     if (!frame.current) frame.current = requestAnimationFrame(() => { frame.current = 0; cull() })
+    placeDirs()
     for (const f of listeners) f()
   }
   const listeners = useMemo(() => new Set<() => void>(), [])
+  // folder labels: over the middle of what they hold, or if that is off screen, as near it as the
+  // screen allows without leaving their span
+  const placeDirs = () => {
+    const el = layer.current, h = host.current
+    if (!el || !h || !dirsRef.current) return
+    const v = view.current, m = 90 / v.z, lo = v.x + m, hi = v.x + h.clientWidth / v.z - m
+    for (const d of el.querySelectorAll<HTMLElement | SVGPathElement>('[data-x0]')) {
+      const x0 = +d.dataset.x0!, x1 = +d.dataset.x1!
+      const x = Math.min(x1, Math.max(x0, Math.min(hi, Math.max(lo, (x0 + x1) / 2))))
+      if (d instanceof SVGPathElement) d.setAttribute('d', `M${x},${d.dataset.y}V${d.dataset.yb}`)
+      else d.style.left = `${x}px`
+    }
+  }
+  useLayoutEffect(placeDirs)
   const tlTimer = useRef(0)
   const cull = () => {
     const v = view.current, h = host.current, L = LR.current
@@ -212,20 +239,23 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
     const prev = prevL.current
     prevL.current = L
     lastKey.current = ''
+    if (!prev) { view.current = { ...view.current, y: boundsOf(view.current).ylo + 40 / view.current.z } }   // start with the folders in view
     if (!prev || prev === L) { apply(); return }
     const cur = tweenRef.current
     const from: Frozen = cur ? freeze(cur.from, cur.to, cur.t) : freeze(prev, prev, 1)
     // keep the card at the middle still, or (if it went: a search, a setting) the nearest one that stayed
     const a = anchor.current && L.placed.has(anchor.current.id) ? anchor.current : nearMid.current.find(m => L.placed.has(m.id)) ?? null
     const t0 = performance.now()
-    let raf = 0
+    let raf = 0, was = a ? at(from, L, a.id, 0) : null
     tweening.current = true
     const step = () => {
       const t = Math.min(1, (performance.now() - t0) / TWEEN_MS)
       tweenRef.current = { from, to: L, t }
       setTween({ from, t })
+      // follow the card's movement (not its old screen spot), so a pan made meanwhile is kept
       const p = a && at(from, L, a.id, t)
-      if (a && p) view.current = { ...view.current, x: p.x - a.sx / view.current.z, y: p.y - a.sy / view.current.z }
+      if (p && was) view.current = { ...view.current, x: view.current.x + p.x - was.x, y: view.current.y + p.y - was.y }
+      if (p) was = p
       apply()
       if (t < 1) raf = requestAnimationFrame(step)
       else { tweening.current = false; tweenRef.current = null; setTween(null) }
@@ -476,6 +506,55 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
     )
   })
 
+  // the folder tree: each folder over the middle of what it holds, wires down to its subfolders and to
+  // the headers of its chats
+  const dirTree = (() => {
+    if (!dirs) return null
+    const colOf = new Map<string, number>()
+    for (const c of L.columns) { const gr = byId.get(c.root)?.group; if (gr && !colOf.has(gr)) colOf.set(gr, colX(c) + DOT_X) }
+    const H = dirs.height
+    const cy = (d: number) => -(HEAD_H + 22 + (H - d) * DIR_ROW)
+    const paths: React.ReactNode[] = [], labels: React.ReactNode[] = []
+    // a bus under each label spanning what it holds, a drop to each chat's header and to each subfolder's
+    // label. Labels slide along their span to stay on screen (placeDirs), and so do the stems and
+    // drops that meet them.
+    const place = (n: DirNode): [number, number] | undefined => {
+      const y = cy(n.depth) + DIR_LABEL / 2, yb = y + 12
+      const spans: [number, number][] = []
+      for (const d of n.dirs) {
+        const sp = place(d)
+        if (!sp) continue
+        spans.push(sp)
+        const ky = cy(d.depth) - DIR_LABEL / 2
+        paths.push(<path key={`${n.path}>${d.path}`} className="dirwire" data-x0={sp[0]} data-x1={sp[1]} data-y={yb} data-yb={ky} d={`M${(sp[0] + sp[1]) / 2},${yb}V${ky}`} />)
+      }
+      for (const g of n.groups) {
+        const x = colOf.get(g)
+        if (x === undefined) continue
+        spans.push([x, x])
+        paths.push(<path key={`${n.path}>${g}`} className="dirwire" d={`M${x},${yb}V${-HEAD_H - 2}`} />)
+      }
+      if (!spans.length) return undefined
+      const x0 = Math.min(...spans.map(s => s[0])), x1 = Math.max(...spans.map(s => s[1])), x = (x0 + x1) / 2
+      if (x1 > x0) paths.push(<path key={`${n.path}=`} className="dirwire" d={`M${x0},${yb}H${x1}`} />)
+      paths.push(<path key={`${n.path}|`} className="dirwire" data-x0={x0} data-x1={x1} data-y={y} data-yb={yb} d={`M${x},${y}V${yb}`} />)
+      labels.push(
+        <div key={n.path} className={`dirlabel${n.depth === 0 ? ' top' : ''}`} data-x0={x0} data-x1={x1} style={{ left: x, top: `calc(var(--hs) * ${cy(n.depth)}px)` }}>
+          <button title={`${n.path}\nclick: show only the chats in this folder`} onClick={() => onDir?.(n.path)}>{n.name}</button>
+        </div>)
+      return [x0, x1]
+    }
+    place(dirs.tree)
+    return (
+      <div className="dirtree" style={{ top: -HEAD_H }}>
+        <svg width={1} height={1} style={{ overflow: 'visible', position: 'absolute', left: 0, top: 0 }}>
+          <g style={{ transform: 'scaleY(var(--hs))' }}>{paths}</g>
+        </svg>
+        {labels}
+      </div>
+    )
+  })()
+
   // timeline ruler: one continuous line per time row across the columns near the screen, its time
   // labelled only in the columns that have a card at that time
   const timeLines = useMemo(() => {
@@ -529,6 +608,7 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
             {timeLines?.lines}{wires}{dots}
           </svg>
           {timeLines?.labels}
+          {dirTree}
           {headers}
           {cards}
         </div>

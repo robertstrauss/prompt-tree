@@ -137,3 +137,12 @@ export async function getDrafts(): Promise<Record<string, Draft>> {
 }
 export const putDraft = (d: Draft) => write('PUT', '/api/drafts', d)
 export const deleteDraft = (key: string) => write('DELETE', '/api/drafts', { key })
+
+// ---- the root folder picker --------------------------------------------------------------------
+
+export interface Dirs { path: string; parent: string | null; home: string; dirs: string[] }
+export async function getDirs(path?: string): Promise<Dirs> {
+  const r = await get(`/api/dirs${path ? `?path=${encodeURIComponent(path)}` : ''}`)
+  if (!r.ok) throw await failure(r, 'folders')
+  return r.json()
+}

@@ -2,11 +2,17 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { Canvas, type CanvasApi, type OpenOpts } from './Canvas.tsx'
 import { ChatView } from './ChatView.tsx'
 import { DiffView, GitSidebar } from './GitSidebar.tsx'
-import { getGraph, getLog, getRepos, getShow, search as searchApi, type Commit, type Graph, type Repo, type Turn } from './api.ts'
+import { getDirs, getGraph, getLog, getRepos, getShow, search as searchApi, type Commit, type Graph, type Repo, type Turn } from './api.ts'
 import { CARD, prepare, type Item, type Search } from './prepare.ts'
 import { KINDS, LABELS, useSettings } from './settings.ts'
 import { useDrafts } from './drafts.ts'
 import { oneLine } from '../../core/src/turns.ts'
+import { commonDir, dirTree, within } from './dirtree.ts'
+import { RootPicker, tilde } from './RootPicker.tsx'
+
+// the root folder ('' = every chat, coding or not); unset: the folder holding every session's
+const ROOT_KEY = 'pt.root'
+const savedRoot = () => localStorage.getItem(ROOT_KEY)
 
 /** An eight-toothed gear, outline. */
 const GEAR = (() => {
@@ -62,6 +68,13 @@ export function App() {
   const [gitErr, setGitErr] = useState<string | null>(null)
   const [diff, setDiff] = useState<{ sha: string; text: string | null } | null>(null)
   const openKey = useRef(0)
+  const [rootSet, setRootSet] = useState<string | null>(savedRoot)
+  const [home, setHome] = useState('')
+  useEffect(() => { getDirs().then(d => setHome(d.home), () => {}) }, [])
+  const cwdOf = useMemo(() => new Map((g?.trees ?? []).flatMap(t => (t.cwd ? [[t.id, t.cwd] as const] : []))), [g])
+  const root = rootSet ?? (home || commonDir([...cwdOf.values()]))   // default: the home folder (temp folders' sessions aside)
+  const pickRoot = useCallback((r: string) => { localStorage.setItem(ROOT_KEY, r); setRootSet(r) }, [])
+  const inRoot = useCallback((group: string) => !root || within(cwdOf.get(group), root), [root, cwdOf])
 
   useEffect(() => { getGraph().then(setG, e => setErr((e as Error).message ?? String(e))) }, [])
   useEffect(() => {
@@ -100,7 +113,7 @@ export function App() {
 
   const allDrafts = useDrafts()
   const items = useMemo(() => {
-    const base = g ? prepare(g.turns, g.trees, settings, expanded, search) : []
+    const base = g ? prepare(root ? g.turns.filter(t => inRoot(t.group)) : g.turns, g.trees, settings, expanded, search) : []
     // drafts: a ghost card under the turn each was begun after
     const byId = new Map(base.map(t => [t.id, t]))
     const ghosts = Object.values(allDrafts).flatMap(d => {
@@ -110,7 +123,14 @@ export function App() {
                 preview: '', models: [d.model], visuals: [], vis: [], images: [], tools: 0, spawn: undefined, fold: undefined, h: CARD.line, gap: undefined, state: 'normal' as const }]
     })
     return ghosts.length ? [...base, ...ghosts] : base
-  }, [g, settings, expanded, search, allDrafts])
+  }, [g, settings, expanded, search, allDrafts, root, inRoot])
+  const dirs = useMemo(() => {
+    if (!root || !g) return undefined
+    const last = new Map<string, string>()
+    for (const t of items) if (t.last_ts > (last.get(t.group) ?? '')) last.set(t.group, t.last_ts)
+    return dirTree([...last].map(([group, l]) => ({ group, cwd: cwdOf.get(group), last: l })), root)
+  }, [items, root, cwdOf, g])
+  const shownRepos = useMemo(() => repos.filter(r => r.groups.some(inRoot)), [repos, inRoot])
   const shownIds = useMemo(() => new Set(items.map(t => t.id)), [items])
   const turnsById = useMemo(() => new Map((g?.turns ?? []).map(t => [t.id, t])), [g])
   const kids = useMemo(() => {
@@ -233,12 +253,13 @@ export function App() {
           </div>
         )}
         <Canvas items={items} extraStamps={gitStamps} commitsByTurn={commitsByTurn} onCommit={openDiff} trees={g.trees} settings={settings} selected={open?.turn.id} entered={entered} api={canvas}
-          onOpen={onOpen} onFold={onFold} />
+          onOpen={onOpen} onFold={onFold} dirs={dirs} onDir={pickRoot} />
+        {!open || open.mode !== 'full' ? <RootPicker root={root} home={home} cwds={[...cwdOf.values()]} onPick={pickRoot} /> : null}
         {open?.mode === 'full' && chat}
         {diff && <DiffView sha={diff.sha} text={diff.text} onClose={() => setDiff(null)} />}
       </div>
       {gitOn && (
-        <GitSidebar api={canvas} timeline={settings.timeline} repos={repos} repo={repo.root} pinned={repo.pinned} commits={commits} error={gitErr}
+        <GitSidebar api={canvas} timeline={settings.timeline} repos={shownRepos} home={home} repo={repo.root} pinned={repo.pinned} commits={commits} error={gitErr}
           turnsById={turnsById} groupTitle={gid => g.trees.find(t => t.id === gid)?.title ?? gid} selected={diff?.sha ?? null}
           onRepo={onRepo} onCommit={openDiff} onTurn={id => focusShown(id)} onClose={() => set('gitSidebar', false)} />
       )}

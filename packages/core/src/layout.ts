@@ -28,6 +28,8 @@ export interface LayoutOptions {
   gap?: number           // vertical gap between rows
   colGap?: number
   pinned?: string[]
+  /** Columns sort by this first (lower left), then by most recent activity. */
+  colRank?: (rootId: string) => number
   /** Single-turn side branches sit indented under their parent, stacked, pushing the rest down. */
   twigs?: boolean
   indent?: number
@@ -110,9 +112,10 @@ export function layout(items: LayoutItem[], o: LayoutOptions = {}): Layout {
     return { root, branches, last }
   })
 
-  // columns: pinned first, then most recent activity
+  // columns: pinned first, then by rank (the directory tree), then most recent activity
   const pin = new Set(o.pinned ?? [])
-  cols.sort((a, b) => (+pin.has(b.root.id) - +pin.has(a.root.id)) || (a.last > b.last ? -1 : a.last < b.last ? 1 : a.root.id < b.root.id ? -1 : 1))
+  const rk = (id: string) => o.colRank?.(id) ?? 0
+  cols.sort((a, b) => (+pin.has(b.root.id) - +pin.has(a.root.id)) || rk(a.root.id) - rk(b.root.id) || (a.last > b.last ? -1 : a.last < b.last ? 1 : a.root.id < b.root.id ? -1 : 1))
 
   // row heights: per column, or shared by all columns on a timeline
   const hOf = (t: LayoutItem) => t.h ?? rowH - gap

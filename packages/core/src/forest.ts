@@ -20,6 +20,7 @@ export interface GraphTurn extends Turn {
 export interface GraphTree {
   id: string; title: string | null; adapter?: string; merged: string[]; spawned_by?: string
   agent?: boolean      // started by another agent (a subagent or a headless run), linked or not
+  cwd?: string         // the working directory the session had workspace access to
 }
 
 export interface Graph {
@@ -79,6 +80,7 @@ export function graph(trees: Tree[]): Graph {
     const title = members.map(m => (m.meta.title as string | undefined) ?? m.info.title).find(Boolean) ?? null
     const pf = facts(primary)
     gtrees.push({ id: primary.info.id, title, adapter: primary.info.adapter, merged: members.slice(1).map(m => m.info.id),
+                  ...(pf?.cwd ? { cwd: pf.cwd } : {}),
                   ...(pf && (pf.subagent || pf.entrypoint?.startsWith('sdk')) ? { agent: true } : {}) })
   }
 

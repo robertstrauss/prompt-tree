@@ -179,8 +179,9 @@ button:hover { background: #f0eee9; }
 .bubble .foldin { font-size: 11px; padding: 0 8px; line-height: 18px; border-radius: 9px; color: var(--muted); }
 
 /* the prompt rail: the linear chat as small cards on a spine, centred on the turn on screen */
-.rail { position: absolute; right: 12px; top: 60px; bottom: 12px; width: 280px; overflow: hidden; transition: opacity .2s; }
-.rail-list { position: relative; padding: 4px 0 4px 22px; will-change: transform; }
+.rail { position: absolute; right: 12px; top: 60px; bottom: 12px; width: 280px; overflow: hidden; transition: opacity .2s;
+        pointer-events: none; }   /* only its cards catch the pointer: below them is the chat's background */
+.rail-list { pointer-events: auto; position: relative; padding: 4px 0 4px 22px; will-change: transform; }
 .rail-list::before { content: ''; position: absolute; left: 9px; top: 14px; bottom: 14px; width: 2px; background: var(--wire); }
 .ritem { position: relative; display: flex; align-items: center; gap: 6px; min-height: 26px; margin-bottom: 5px; padding: 3px 8px; background: #fff;
          border: 1px solid var(--line); border-radius: 8px; cursor: pointer; font-size: 11.5px; transition: font-size .12s, padding .12s; }
@@ -305,3 +306,32 @@ button:hover { background: #f0eee9; }
 /* drafts on the canvas: ghost cards */
 .card.draft { background: rgba(255,255,255,.55); border: 1.5px dashed #c3bfb5; color: #8d887d; box-shadow: none; }
 .card.draft .title { font-style: italic; }
+
+/* root folder: its path over the canvas, top center; a folder browser below it */
+.rootpick { position: absolute; z-index: 41; left: 50%; top: 12px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; }
+.rootpath { border: 0; background: none; color: var(--muted); font: inherit; font-size: 12.5px; padding: 2px 6px; cursor: pointer; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.rootpath:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+.rootpane { margin-top: 6px; width: 340px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 10px 30px rgba(0,0,0,.14);
+            display: flex; flex-direction: column; overflow: hidden; }
+.rootpane input { width: 100%; box-sizing: border-box; border: 0; border-bottom: 1px solid var(--line); padding: 8px 10px; font: 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; outline: none; }
+.rp-list { max-height: 320px; overflow: auto; padding: 4px; }
+.rp-dir { display: flex; justify-content: space-between; width: 100%; border: 0; background: none; text-align: left; padding: 4px 8px; border-radius: 6px; font: inherit; font-size: 13px; cursor: pointer; }
+.rp-dir:hover { background: #f1efe9; }
+.rp-dir.empty { color: var(--muted); }
+.rp-dir.up { color: var(--muted); font-size: 12px; }
+.rp-n { color: var(--muted); font-size: 11.5px; }
+.rp-none, .rp-err { color: var(--muted); font-size: 12px; padding: 6px 10px; }
+.rp-err { color: #b3261e; }
+.rp-bar { display: flex; gap: 6px; justify-content: space-between; padding: 6px; border-top: 1px solid var(--line); }
+.rp-bar button { border: 1px solid var(--line); background: #fff; border-radius: 6px; padding: 4px 8px; font: inherit; font-size: 12px; cursor: pointer; }
+.rp-bar .rp-use { background: var(--accent); color: #fff; border-color: var(--accent); }
+
+/* the folder tree above the column headers (scaled with them by --hs) */
+.dirtree { position: absolute; left: 0; width: 0; height: 0; }
+.dirwire { fill: none; stroke: var(--wire); stroke-width: 1.6; vector-effect: non-scaling-stroke; }
+.dirlabel { position: absolute; width: 0; height: 0; }
+.dirlabel button { position: absolute; left: 0; top: 0; transform-origin: 0 0; transform: scale(var(--hs, 1)) translate(-50%, -50%);
+                   border: 0; background: var(--bg); color: var(--muted); font: inherit; font-size: 12.5px; font-weight: 600; padding: 1px 6px; border-radius: 5px;
+                   max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.dirlabel.top button { color: var(--ink); }
+.dirlabel button:hover { background: #ebe8e1; color: var(--ink); }
