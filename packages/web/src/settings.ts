@@ -1,0 +1,68 @@
+// View settings, kept in localStorage.
+import { useCallback, useState } from 'react'
+import type { Visual } from '../../core/src/turns.ts'
+
+export interface Settings {
+  expandCompacted: boolean   // show the turns before each context compaction
+  subagents: boolean         // subagent branches, and sessions other agents started
+  guessedLinks: boolean      // link headless runs found only by timing (`cli?`); off: they stand alone
+  previews: boolean          // images, markdown files and widgets on cards
+  cardMeta: boolean          // timestamps, models and tool counts on cards
+  hoverPreview: boolean
+  axisSnap: boolean          // scrolling close to an axis snaps to it
+  dotGrid: boolean
+  timeline: boolean
+  gitSidebar: boolean
+  // which kinds of rich output the previews show (kept while previews are off)
+  showImages: boolean
+  showEquations: boolean
+  showWidgets: boolean
+  showPdfs: boolean
+  showMarkdown: boolean
+  showFiles: boolean
+}
+
+export const DEFAULTS: Settings = {
+  expandCompacted: false, subagents: true, guessedLinks: true, previews: true, cardMeta: false,
+  hoverPreview: true, axisSnap: true, dotGrid: true, timeline: false, gitSidebar: false,
+  showImages: true, showEquations: true, showWidgets: true, showPdfs: true, showMarkdown: true, showFiles: true,
+}
+
+export const KINDS: { key: keyof Settings; label: string }[] = [
+  { key: 'showImages', label: 'Images' },
+  { key: 'showEquations', label: 'Equations' },
+  { key: 'showWidgets', label: 'Interactive widgets' },
+  { key: 'showPdfs', label: 'PDFs' },
+  { key: 'showMarkdown', label: 'Markdown files' },
+  { key: 'showFiles', label: 'All other files' },
+]
+
+export const visualKind = (v: Visual): keyof Settings =>
+  v.k === 'image' ? 'showImages' : v.k === 'eq' ? 'showEquations' : v.k === 'widget' ? 'showWidgets' : v.k === 'md' ? 'showMarkdown'
+  : /\.pdf$/i.test(v.name) ? 'showPdfs' : 'showFiles'
+
+/** Shown in the settings pane; `advanced` ones sit in a section that must be opened, with a hint. */
+export const LABELS: { key: keyof Settings; label: string; hint?: string; advanced?: boolean }[] = [
+  { key: 'expandCompacted', label: 'Expand all compacted context' },
+  { key: 'subagents', label: 'Show subagent branches' },
+  { key: 'previews', label: 'Rich previews on cards' },
+  { key: 'cardMeta', label: 'Timestamps and tool counts on cards' },
+  { key: 'hoverPreview', label: 'Hover preview' },
+  { key: 'dotGrid', label: 'Dot grid' },
+  { key: 'axisSnap', label: 'Snap scrolling to an axis', advanced: true, hint: 'A scroll close to horizontal or vertical moves along that axis only' },
+  { key: 'guessedLinks', label: 'Link headless runs by timing', advanced: true,
+    hint: 'Attach `claude -p` runs to the shell call running when they began, when the command does not name the prompt' },
+]
+
+const KEY = 'prompt-tree.settings'
+export function useSettings(): [Settings, (k: keyof Settings, v: boolean) => void] {
+  const [s, setS] = useState<Settings>(() => {
+    try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) ?? '{}') } } catch { return DEFAULTS }
+  })
+  const set = useCallback((k: keyof Settings, v: boolean) => setS(prev => {
+    const next = { ...prev, [k]: v }
+    localStorage.setItem(KEY, JSON.stringify(next))
+    return next
+  }), [])
+  return [s, set]
+}

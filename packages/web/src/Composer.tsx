@@ -1,0 +1,101 @@
+// The prompt field, the same wherever it shows: at the end of a chat, or between turns to branch.
+// A rich markdown editor (headings, typeset LaTeX editable as source), the agent and model to send to,
+// and send (⌘↵). Sending somewhere other than the end of the chat, or to another model, starts a
+// branch: the send button shows a branch then. What is typed is a draft, saved as you type.
+import { useEffect, useRef, useState } from 'react'
+import type { EditorView } from '@codemirror/view'
+import { createEditor } from './editor.ts'
+import { drafts } from './drafts.ts'
+import { getAgents, type Agent } from './api.ts'
+
+let agentsP: Promise<Agent[]> | null = null
+const agents = () => (agentsP ??= getAgents().catch(e => { agentsP = null; throw e }))
+
+const ARROW = <svg viewBox="0 0 16 16" width="15" height="15"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
+const BRANCH = <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
+  <circle cx="4.5" cy="3.5" r="1.6" /><circle cx="4.5" cy="12.5" r="1.6" /><circle cx="11.5" cy="5.5" r="1.6" />
+  <path d="M4.5 5.1v5.8M11.5 7.1c0 2.6-2.2 3.2-4.6 3.6-1.1.2-2 .7-2.4 1.3" /></svg>
+
+export interface ComposerProps {
+  draftKey: string            // the turn it follows
+  defaultModel?: string       // the model of that turn
+  atEnd: boolean              // after the chat's last turn (else sending branches)
+  dismissable?: boolean       // goes away when left empty
+  autoFocus?: boolean
+  busy?: boolean
+  onSend: (text: string, model: string, branch: boolean) => void
+  onDismiss?: () => void
+}
+
+export function Composer({ draftKey, defaultModel, atEnd, dismissable, autoFocus, busy, onSend, onDismiss }: ComposerProps) {
+  const host = useRef<HTMLDivElement>(null)
+  const view = useRef<EditorView | null>(null)
+  const saved = drafts.get(draftKey)
+  const [text, setText] = useState(saved?.text ?? '')
+  const [list, setList] = useState<Agent[] | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [model, setModel] = useState(saved?.model || defaultModel || 'claude-opus-5-5')
+  const [focused, setFocused] = useState(false)
+  const S = useRef({ text, model }); S.current = { text, model }
+  const branch = !atEnd || (!!defaultModel && model !== defaultModel)
+
+  useEffect(() => { agents().then(setList, e => setError((e as Error).message)) }, [])
+
+  const save = (t: string, m: string) => { if (t.trim()) drafts.save(draftKey, draftKey, t, m); else drafts.remove(draftKey) }
+  const send = () => {
+    const { text: t, model: m } = S.current
+    if (!t.trim() || busyRef.current) return
+    onSendRef.current(t, m, branchRef.current)
+  }
+  const busyRef = useRef(busy); busyRef.current = busy
+  const onSendRef = useRef(onSend); onSendRef.current = onSend
+  const branchRef = useRef(branch); branchRef.current = branch
+  const dismissRef = useRef({ dismissable, onDismiss }); dismissRef.current = { dismissable, onDismiss }
+
+  useEffect(() => {
+    const v = createEditor(host.current!, {
+      doc: text,
+      placeholder: atEnd ? 'Message…  (markdown and LaTeX · ⌘↵ to send)' : 'Branch from here…  (⌘↵ to send)',
+      onChange: t => { setText(t); save(t, S.current.model) },
+      onSubmit: send,
+      onFocus: () => setFocused(true),
+      onBlur: () => {
+        setFocused(false)
+        const d = dismissRef.current
+        // (after the click that blurred it has landed: a click on send must still send)
+        setTimeout(() => { if (d.dismissable && !S.current.text.trim() && !host.current?.contains(document.activeElement)) d.onDismiss?.() }, 150)
+      },
+    })
+    view.current = v
+    if (autoFocus) requestAnimationFrame(() => v.focus())
+    return () => v.destroy()
+  }, [draftKey])                                   // eslint-disable-line react-hooks/exhaustive-deps
+
+  const models = list?.flatMap(a => a.models.map(m => ({ ...m, agent: a.name }))) ?? []
+  if (defaultModel && !models.some(m => m.id === defaultModel)) models.unshift({ id: defaultModel, label: defaultModel.replace(/^claude-/, ''), agent: 'Claude Code' })
+  if (!models.some(m => m.id === model)) models.push({ id: model, label: model.replace(/^claude-/, ''), agent: 'Claude Code' })
+  const unavailable = list && !list.some(a => a.available)
+
+  return (
+    <div className={`composer${focused ? ' focused' : ''}${text.trim() ? ' has-text' : ''}${branch ? ' branching' : ''}`}
+      onClick={e => { e.stopPropagation(); if (!(e.target as HTMLElement).closest('select, button')) view.current?.focus() }}>
+      <div ref={host} className="composer-field" />
+      <div className="composer-bar">
+        <select value={model} title="Agent and model to send to"
+          onChange={e => { setModel(e.target.value); save(S.current.text, e.target.value) }}>
+          {list?.map(a => (
+            <optgroup key={a.id} label={a.available ? a.name : `${a.name} (not found on PATH)`}>
+              {models.filter(m => m.agent === a.name).map(m => <option key={m.id} value={m.id}>{m.label}{m.id === defaultModel ? ' · this chat' : ''}</option>)}
+            </optgroup>
+          ))}
+          {!list && <option value={model}>{model.replace(/^claude-/, '')}</option>}
+        </select>
+        {error && <span className="composer-err">{error}</span>}
+        {unavailable && <span className="composer-err">claude not found</span>}
+        <span className="composer-hint">{branch ? (atEnd ? 'another model: sends as a branch' : 'sends as a new branch from here') : ''}</span>
+        <button className="send" disabled={!text.trim() || busy || !!unavailable} onClick={send}
+          title={branch ? 'Branch: send with only the context above (⌘↵)' : 'Send (⌘↵)'}>{branch ? BRANCH : ARROW}</button>
+      </div>
+    </div>
+  )
+}

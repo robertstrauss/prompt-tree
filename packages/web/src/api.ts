@@ -1,0 +1,139 @@
+import type { GraphTurn as Turn, GraphTree } from '../../core/src/forest.ts'
+import type { Node } from '../../core/src/types.ts'
+
+export type { Turn, Node }
+export type TreeMeta = GraphTree
+export interface Graph { trees: TreeMeta[]; turns: Turn[] }
+export type PathNode = Node & { children: string[]; tree: string }
+
+/** fetch, with a network failure (server stopped or restarting) turned into a message that says so. */
+async function get(url: string): Promise<Response> {
+  try { return await fetch(url) } catch {
+    throw new Error('Cannot reach the prompt-tree server. It may have stopped: start it again with `pnpm pt serve`, then retry.')
+  }
+}
+
+async function failure(r: Response, what: string): Promise<Error> {
+  const body = await r.json().catch(() => null) as { error?: string } | null
+  return new Error(`${what}: ${body?.error ?? r.status}`)
+}
+
+export async function getGraph(): Promise<Graph> {
+  const r = await get('/api/graph')
+  if (!r.ok) throw await failure(r, 'graph')
+  return r.json()
+}
+
+/** The chat through a node: its ancestry, then on down the main line to a leaf. Cached, so hovering a
+ *  card can start the fetch and opening it is instant. */
+const paths = new Map<string, Promise<PathNode[]>>()
+export function getPath(tree: string, node: string): Promise<PathNode[]> {
+  const k = `${tree}/${node}`
+  let p = paths.get(k)
+  if (!p) {
+    p = (async () => {
+      const r = await get(`/api/path/${encodeURIComponent(tree)}/${node}?down=1`)
+      if (!r.ok) throw await failure(r, 'path')
+      return r.json() as Promise<PathNode[]>
+    })()
+    p.catch(() => paths.delete(k))
+    paths.set(k, p)
+    if (paths.size > 16) paths.delete(paths.keys().next().value!)
+  } else { paths.delete(k); paths.set(k, p) }       // most recently used last
+  return p
+}
+export const prefetchPath = (t: { tree: string; last: string }) => { getPath(t.tree, t.last).catch(() => {}) }
+
+/** One turn's nodes, first to last. */
+export async function getTurn(tree: string, first: string, last: string): Promise<PathNode[]> {
+  const r = await get(`/api/turn/${encodeURIComponent(tree)}/${first}/${last}`)
+  if (!r.ok) throw await failure(r, 'turn')
+  return r.json()
+}
+
+export async function search(q: string): Promise<{ id: string; snip: string }[]> {
+  const r = await get(`/api/search?q=${encodeURIComponent(q)}`)
+  if (!r.ok) throw await failure(r, 'search')
+  return (await r.json()).turns
+}
+
+export interface Repo { root: string; name: string; groups: string[]; last_ts: string }
+export interface Commit { sha: string; parents: string[]; ts: string; author: string; subject: string; refs: string
+  add: number; del: number; files: number; created: string[]; createdN: number; turn?: string; how?: 'sha' | 'subject' }
+
+export async function getRepos(): Promise<Repo[]> {
+  const r = await get('/api/git')
+  if (!r.ok) throw await failure(r, 'git')
+  return (await r.json()).repos
+}
+export async function getLog(repo: string): Promise<Commit[]> {
+  const r = await get(`/api/git/log?repo=${encodeURIComponent(repo)}`)
+  if (!r.ok) throw await failure(r, 'git log')
+  return r.json()
+}
+export async function getShow(repo: string, sha: string): Promise<string> {
+  const r = await get(`/api/git/show?repo=${encodeURIComponent(repo)}&sha=${sha}`)
+  if (!r.ok) throw await failure(r, 'git show')
+  return r.text()
+}
+
+export const blobUrl = (sha: string, mime?: string) => `/api/blob/${sha}${mime ? `?type=${encodeURIComponent(mime)}` : ''}`
+
+/** Short model label and a colour family for badges and dots. */
+export function modelBadge(model?: string): { label: string; hue: string } | null {
+  if (!model) return null
+  const m = model.toLowerCase()
+  const fam = m.includes('opus') ? 'opus' : m.includes('sonnet') ? 'sonnet' : m.includes('haiku') ? 'haiku'
+    : m.includes('fable') ? 'fable' : m.startsWith('gpt') || m.startsWith('o1') || m.startsWith('o3') || m.startsWith('o4') ? 'gpt'
+    : m.includes('gemini') ? 'gemini' : 'other'
+  const label = model.replace(/^claude-/, '').replace(/-\d{8}$/, '').replace(/\[.*\]$/, '')
+  return { label, hue: fam }
+}
+
+export function when(ts: string): string {
+  const d = new Date(ts)
+  if (Number.isNaN(+d)) return ''
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
+}
+
+// ---- sending prompts, drafts ------------------------------------------------------------------
+
+export interface Agent { id: string; name: string; available: boolean; models: { id: string; label: string }[] }
+export async function getAgents(): Promise<Agent[]> {
+  const r = await get('/api/agents')
+  if (!r.ok) throw await failure(r, 'agents')
+  return (await r.json()).agents
+}
+
+async function write(method: string, url: string, body: unknown): Promise<any> {
+  let r: Response
+  try { r = await fetch(url, { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }) } catch {
+    throw new Error('Cannot reach the prompt-tree server. It may have stopped: start it again with `pnpm pt serve`, then retry.')
+  }
+  const j = await r.json().catch(() => ({}))
+  if (!r.ok) throw new Error(j.error ?? `${method} ${url}: ${r.status}`)
+  return j
+}
+
+/** Send `text` after the node (a turn's last node) of `tree`; returns the run id. */
+export async function sendPrompt(req: { tree: string; node: string; text: string; model: string; branch: boolean }): Promise<string> {
+  return (await write('POST', '/api/send', req)).run
+}
+
+/** A run's events, as they come: claude's stream-json, then { type: 'pt_done', turn?, error? }. */
+export function runEvents(id: string, on: (e: any) => void): () => void {
+  const es = new EventSource(`/api/run/${id}`)
+  es.onmessage = m => { try { const e = JSON.parse(m.data); on(e); if (e.type === 'pt_done') es.close() } catch { /* skip */ } }
+  es.onerror = () => { if (es.readyState === EventSource.CLOSED) on({ type: 'pt_done', error: 'lost the connection to the run' }) }
+  return () => es.close()
+}
+
+export interface Draft { key: string; parent: string; text: string; model: string; updated: string }
+export async function getDrafts(): Promise<Record<string, Draft>> {
+  const r = await get('/api/drafts')
+  if (!r.ok) throw await failure(r, 'drafts')
+  return r.json()
+}
+export const putDraft = (d: Draft) => write('PUT', '/api/drafts', d)
+export const deleteDraft = (key: string) => write('DELETE', '/api/drafts', { key })

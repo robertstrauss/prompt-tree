@@ -1,0 +1,698 @@
+// The tree canvas (SPEC §4): git-graph columns on a zoomable plane.
+// One CSS-transformed layer holds DOM cards (only those in view) and one SVG of wires. The view
+// transform is written straight to the DOM on every input event; React re-renders only when the set
+// of visible cards or the zoom band changes. Zooming in past the closest zoom on a card enters it (§5).
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { layout, type Layout } from '../../core/src/layout.ts'
+import type { Visual } from '../../core/src/turns.ts'
+import { blobUrl, getTurn, modelBadge, prefetchPath, when, type PathNode, type TreeMeta, type Turn } from './api.ts'
+import { CARD, visualH, type Item } from './prepare.ts'
+import type { Settings } from './settings.ts'
+import { Md } from './md.tsx'
+
+export const LANE_W = 560, CARD_W = CARD.w, DOT_X = 12, CARD_X = 28, GAP = 14, INDENT = 34
+const Z_MIN = 0.04, Z_MAX = 2.2, TOP = -110   // TOP: world y above the column headers       // past Z_MAX, zooming in on a card enters it
+const SPAWN_LABEL = { agent: '↳ subagent', cli: '↳ claude -p', 'cli?': '↳ claude -p?' } as const
+export const SPAWN_TITLE = {
+  agent: 'a subagent started by the Agent tool call in the turn above',
+  cli: 'a headless run started by a shell command (containing its prompt) in the turn above',
+  'cli?': 'a headless run, linked by time: started while a shell command in the turn above was running',
+} as const
+const FAR = 0.3                       // below this zoom, cards drop their text
+
+interface View { x: number; y: number; z: number }     // screen = (world - (x, y)) * z
+type Band = 'far' | 'mid' | 'near'
+const bandOf = (z: number): Band => (z < FAR ? 'far' : z < 1.4 ? 'mid' : 'near')
+
+export interface OpenOpts { mode: 'full' | 'half'; focus?: string; from?: DOMRect }
+export interface CanvasApi {
+  /** Center a card at zoom z (default: keep zoom); returns its screen rect. */
+  focus: (id: string, z?: number) => DOMRect | null
+  rectOf: (id: string) => DOMRect | null
+  /** Timeline: the row of a time, and that row's top (world y), shared with aligned sidebars. */
+  timeRank: (ts: string) => number | undefined
+  timeY: (ts: string) => number | undefined
+  /** The view (screen = (world − (x, y)) · z, from the canvas's top left) and the layout's version. */
+  view: () => View & { top: number; version: number }
+  listen: (f: () => void) => () => void
+  panBy: (dx: number, dy: number) => void
+  /** The card nearest the middle of the screen. */
+  middle: () => string | undefined
+  /** Glide the view to center a card at zoom z, calling `frame` with its screen rect as it goes. */
+  animate: (id: string, z: number, ms: number, frame?: (r: DOMRect, e: number) => void) => Promise<void>
+}
+export const GIT_ROW = 22
+
+export interface CanvasProps {
+  items: Item[]
+  /** Timeline: more times to give rows to (commits of the git sidebar). */
+  extraStamps?: string[]
+  commitsByTurn?: Map<string, string[]>
+  onCommit?: (sha: string) => void
+  trees: TreeMeta[]
+  settings: Settings
+  selected?: string | null
+  entered: boolean
+  api: RefObject<CanvasApi | null>
+  onOpen: (t: Turn, o: OpenOpts) => void
+  onFold: (id: string, expand: boolean) => void
+}
+
+export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, settings, selected, entered, api, onOpen, onFold }: CanvasProps) {
+  const byId = useMemo(() => new Map(items.map(t => [t.id, t])), [items])
+  const treeTitle = useMemo(() => new Map(trees.map(t => [t.id, t.title])), [trees])
+  const opts = { laneW: LANE_W, rowH: CARD.line + GAP, gap: GAP, twigs: true, indent: INDENT }
+  const L0: Layout = useMemo(() => layout(items, opts), [items])   // eslint-disable-line react-hooks/exhaustive-deps
+
+  // timeline: rows are the distinct timestamps of the cards near the screen horizontally (so gaps
+  // don't scale with time, and only what is on screen or about to be makes room)
+  const [inView, setInView] = useState('')        // ids of cards near the screen, for the timeline
+  const tl = useRef<{ rank: (ts: string) => number; extra: Set<string>; has: Set<string> } | null>(null)
+  const L: Layout = useMemo(() => {
+    if (!settings.timeline) { tl.current = null; return L0 }
+    const near = new Set(inView.split(',').filter(Boolean))
+    const own = [...new Set(items.filter(t => near.size === 0 || near.has(t.id)).map(t => t.ts))].sort()
+    // aligned times (commits) within the span of the chats in view, plus a margin
+    const lo = own.length ? new Date(Date.parse(own[0]) - 2 * 3600_000).toISOString() : ''
+    const hi = own.length ? new Date(Date.parse(own.at(-1)!) + 2 * 3600_000).toISOString() : ''
+    const extra = new Set((extraStamps ?? []).filter(ts => ts >= lo && ts <= hi))
+    const stamps = [...new Set([...own, ...extra])].sort()
+    const rank = (ts: string) => {                // lower bound: columns out of view squeeze in between
+      let lo = 0, hi = stamps.length
+      while (lo < hi) { const m = (lo + hi) >> 1; if (stamps[m] < ts) lo = m + 1; else hi = m }
+      return lo
+    }
+    tl.current = { rank, extra, has: new Set(stamps) }
+    const minRows = new Map([...extra].map(ts => [rank(ts), GIT_ROW]))
+    return layout(items, { ...opts, rowOf: id => rank(byId.get(id)!.ts), minRows, ...(near.size ? { sizes: (id: string) => near.has(id) } : {}) })
+  }, [L0, settings.timeline, inView, extraStamps])  // eslint-disable-line react-hooks/exhaustive-deps
+  const version = useMemo(() => ({ n: 0 }), [])
+  useMemo(() => { version.n++ }, [L])              // eslint-disable-line react-hooks/exhaustive-deps
+
+  const host = useRef<HTMLDivElement>(null)
+  const layer = useRef<HTMLDivElement>(null)
+  const view = useRef<View>({ x: -40, y: -110, z: 0.7 })
+  const [visible, setVisible] = useState<string[]>([])
+  const [band, setBand] = useState<Band>('mid')
+  const [hover, setHover] = useState<{ id: string; rect: DOMRect } | null>(null)
+  useEffect(() => {                                  // hovering a card starts loading its chat
+    const t = hover && byId.get(hover.id)
+    if (!t) return
+    const k = setTimeout(() => prefetchPath(t), 90)
+    return () => clearTimeout(k)
+  }, [hover, byId])
+  const S = useRef(settings); S.current = settings
+  // while the canvas moves (a pan, its momentum after the fingers lift) cards sliding under a still
+  // pointer don't open previews; one opens on the next real pointer move once it has settled
+  const lastPan = useRef(0)
+  const hoverCard = (id: string, rect: DOMRect | null) => {
+    if (rect && (performance.now() - lastPan.current < 250 || id.startsWith('draft:'))) return
+    setHover(rect ? { id, rect } : null)
+  }
+  const LR = useRef(L); LR.current = L
+
+  // ---- view ------------------------------------------------------------------------------
+  const frame = useRef(0)
+  const lastKey = useRef('')
+  const anchor = useRef<{ id: string; sx: number; sy: number } | null>(null)   // kept still across relayouts
+  const nearMid = useRef<{ id: string; sx: number; sy: number }[]>([])           // fallbacks, if the anchor goes
+  const applied = useRef<View | null>(null)
+  const settle = useRef(0)
+  const boundsOf = (v: View) => {
+    const h = host.current!, L = LR.current
+    const W = h.clientWidth / v.z, H = h.clientHeight / v.z, m = 80 / v.z
+    const mid = CARD_X + CARD_W / 2
+    const xlo = Math.min(-m - 84, mid - W / 2), xhi = Math.max(L.width + m - W, L.width - LANE_W + mid - W / 2)
+    const ylo = TOP - 70 / v.z
+    let bottom = -Infinity
+    for (const c of L.columns) if (c.x < v.x + W && c.x + c.lanes * LANE_W > v.x) bottom = Math.max(bottom, c.y1)
+    if (bottom === -Infinity) bottom = L.height
+    return { xlo: Math.min(xlo, xhi), xhi: Math.max(xlo, xhi), ylo, yhi: Math.max(ylo, bottom - H / 2) }
+  }
+  const apply = () => {
+    const el = layer.current, h = host.current
+    if (!el || !h) return
+    // bounds: not above the roots' headers, not past either end of the row of trees, not below the
+    // bottom of the trees on screen (any card can still be centered). A move that leaves them is
+    // stopped there; when the bounds themselves move (a horizontal pan past a long tree's end, a
+    // search, a setting) the view eases back in instead of jumping.
+    const b = boundsOf(view.current)
+    const prev = applied.current
+    let out = false
+    const fit = (val: number, lo: number, hi: number, was: number | undefined) => {
+      if (val >= lo && val <= hi) return val
+      const to = val < lo ? lo : hi
+      if (was === undefined || (was >= lo - 0.5 && was <= hi + 0.5) || tweening.current) return to
+      out = true
+      const eased = val + (to - val) * 0.2
+      return val < lo ? Math.max(eased, was) : Math.min(eased, was)     // never further out than it was
+    }
+    const nx = fit(view.current.x, b.xlo, b.xhi, prev?.z === view.current.z ? prev.x : undefined)
+    const ny = fit(view.current.y, b.ylo, b.yhi, prev?.z === view.current.z ? prev.y : undefined)
+    if (nx !== view.current.x || ny !== view.current.y) view.current = { ...view.current, x: nx, y: ny }
+    applied.current = { ...view.current }
+    if (out && !settle.current) settle.current = requestAnimationFrame(() => { settle.current = 0; apply() })
+    const v = view.current
+    el.style.transform = `translate(${-v.x * v.z}px, ${-v.y * v.z}px) scale(${v.z})`
+    el.style.setProperty('--hs', String(Math.min(5, Math.max(1, 0.85 / v.z))))   // headers stay legible
+    if (S.current.dotGrid) {
+      let g = 24
+      while (g * v.z < 14) g *= 4
+      const sz = g * v.z
+      h.style.backgroundSize = `${sz}px ${sz}px`
+      h.style.backgroundPosition = `${-((v.x * v.z) % sz) - sz / 2}px ${-((v.y * v.z) % sz) - sz / 2}px`
+    }
+    if (!frame.current) frame.current = requestAnimationFrame(() => { frame.current = 0; cull() })
+    for (const f of listeners) f()
+  }
+  const listeners = useMemo(() => new Set<() => void>(), [])
+  const tlTimer = useRef(0)
+  const cull = () => {
+    const v = view.current, h = host.current, L = LR.current
+    if (!h) return
+    const W = h.clientWidth / v.z, H = h.clientHeight / v.z
+    const x0 = v.x - W * 0.5, x1 = v.x + W * 1.5, y0 = v.y - H * 0.5, y1 = v.y + H * 1.5
+    const ids: string[] = []
+    let best = Infinity
+    if (!tweening.current) anchor.current = null    // (a stale one would pull the view back after a jump)
+    const mids: { id: string; sx: number; sy: number; d: number }[] = []
+    const cx = v.x + W / 2, cy = v.y + H / 2
+    for (const p of L.placed.values()) {
+      if (p.x + LANE_W > x0 && p.x < x1 && p.y + p.h > y0 && p.y < y1) {
+        ids.push(p.id)
+        const d = Math.hypot(p.x + CARD_X + CARD_W / 2 - cx, p.y + p.h / 2 - cy)
+        if (!tweening.current) mids.push({ id: p.id, sx: (p.x - v.x) * v.z, sy: (p.y - v.y) * v.z, d })
+        if (d < best && !tweening.current) { best = d; anchor.current = { id: p.id, sx: (p.x - v.x) * v.z, sy: (p.y - v.y) * v.z } }
+      }
+    }
+    if (!tweening.current) nearMid.current = mids.sort((a, b) => a.d - b.d).slice(0, 60)
+    const key = ids.join(',')
+    if (key !== lastKey.current) { lastKey.current = key; setVisible(ids) }
+    const b = bandOf(v.z)
+    setBand(prev => (prev === b ? prev : b))
+    if (S.current.timeline) {
+      clearTimeout(tlTimer.current)
+      tlTimer.current = window.setTimeout(() => {
+        const near: string[] = []
+        // cards on screen or just past its edges (a thin strip, so rows open as they scroll in, not before)
+        const m = Math.max(80 / v.z, W * 0.06)
+        for (const p of L.placed.values()) if (p.x + CARD_X + CARD_W > v.x - m && p.x < v.x + W + m) near.push(p.id)
+        const key = near.sort().join(',')
+        setInView(prev => (prev === key ? prev : key))
+      }, 220)
+    }
+  }
+  // a relayout (timeline rows, folding, search) moves cards smoothly to their new places, keeping the
+  // card at the middle of the screen still
+  const [tween, setTween] = useState<{ from: Frozen; t: number } | null>(null)
+  const tweenRef = useRef<{ from: Frozen; to: Layout; t: number } | null>(null)
+  const tweening = useRef(false)
+  const prevL = useRef<Layout | null>(null)
+  useLayoutEffect(() => {
+    const prev = prevL.current
+    prevL.current = L
+    lastKey.current = ''
+    if (!prev || prev === L) { apply(); return }
+    const cur = tweenRef.current
+    const from: Frozen = cur ? freeze(cur.from, cur.to, cur.t) : freeze(prev, prev, 1)
+    // keep the card at the middle still, or (if it went: a search, a setting) the nearest one that stayed
+    const a = anchor.current && L.placed.has(anchor.current.id) ? anchor.current : nearMid.current.find(m => L.placed.has(m.id)) ?? null
+    const t0 = performance.now()
+    let raf = 0
+    tweening.current = true
+    const step = () => {
+      const t = Math.min(1, (performance.now() - t0) / TWEEN_MS)
+      tweenRef.current = { from, to: L, t }
+      setTween({ from, t })
+      const p = a && at(from, L, a.id, t)
+      if (a && p) view.current = { ...view.current, x: p.x - a.sx / view.current.z, y: p.y - a.sy / view.current.z }
+      apply()
+      if (t < 1) raf = requestAnimationFrame(step)
+      else { tweening.current = false; tweenRef.current = null; setTween(null) }
+    }
+    step()
+    return () => { cancelAnimationFrame(raf); tweening.current = false }
+  }, [L])                                            // eslint-disable-line react-hooks/exhaustive-deps
+  const P = (id: string) => (tween ? at(tween.from, L, id, tween.t) : L.placed.get(id))
+  const colX = (c: Layout['columns'][number]) => {
+    const f = tween?.from.cols.get(c.root)
+    return f === undefined ? c.x : f + (c.x - f) * ease(tween!.t)
+  }
+  useEffect(() => {
+    const h = host.current!
+    if (!settings.dotGrid) { h.style.backgroundSize = ''; h.style.backgroundPosition = '' }
+    apply()
+  }, [settings.dotGrid])                            // eslint-disable-line react-hooks/exhaustive-deps
+
+  const rectOf = (id: string) => {
+    const p = LR.current.placed.get(id), h = host.current
+    if (!p || !h) return null
+    const v = view.current, r = h.getBoundingClientRect()
+    return new DOMRect(r.left + (p.x + CARD_X - v.x) * v.z, r.top + (p.y - v.y) * v.z, CARD_W * v.z, p.h * v.z)
+  }
+  api.current = {
+    rectOf,
+    timeRank: ts => tl.current?.rank(ts),
+    timeY: ts => {
+      const t = tl.current
+      if (!t || !t.has.has(ts)) return undefined     // (a time outside the rows in view has none of its own)
+      const r = t.rank(ts)
+      return LR.current.rowY?.get(r)
+    },
+    view: () => ({ ...view.current, top: host.current?.getBoundingClientRect().top ?? 0, version: version.n }),
+    listen: f => { listeners.add(f); return () => { listeners.delete(f) } },
+    panBy: (dx, dy) => { const v = view.current; view.current = { ...v, x: v.x + dx / v.z, y: v.y + dy / v.z }; setHover(null); apply() },
+    middle: () => anchor.current?.id,
+    animate: (id, z1, ms, frame) => new Promise<void>(done => {
+      const p = LR.current.placed.get(id), h = host.current
+      if (!p || !h) return done()
+      const v0 = { ...view.current }, W = h.clientWidth, H = h.clientHeight
+      const c0 = { x: v0.x + W / 2 / v0.z, y: v0.y + H / 2 / v0.z }
+      const c1 = { x: p.x + CARD_X + CARD_W / 2, y: p.y + p.h / 2 }
+      const t0 = performance.now()
+      setHover(null)
+      const step = () => {
+        const t = Math.min(1, (performance.now() - t0) / ms), e = ease(t)
+        const z = Math.exp(Math.log(v0.z) + (Math.log(z1) - Math.log(v0.z)) * e)
+        const cx = c0.x + (c1.x - c0.x) * e, cy = c0.y + (c1.y - c0.y) * e
+        view.current = { z, x: cx - W / 2 / z, y: cy - H / 2 / z }
+        apply()
+        const r = rectOf(id)
+        if (r) frame?.(r, e)
+        if (t < 1) requestAnimationFrame(step); else done()
+      }
+      step()
+    }),
+    focus: (id, z) => {
+      const p = LR.current.placed.get(id), h = host.current
+      if (!p || !h) return null
+      const zz = z ?? view.current.z
+      view.current = { z: zz, x: p.x + CARD_X + CARD_W / 2 - h.clientWidth / 2 / zz, y: p.y + p.h / 2 - h.clientHeight / 2 / zz }
+      apply()
+      return rectOf(id)
+    },
+  }
+
+  // zoom around a point; pushing on past Z_MAX enters the card under it
+  const push = useRef({ amount: 0, t: 0 })
+  const zoomAt = (sx: number, sy: number, f: number) => {
+    const v = view.current
+    const now = performance.now()
+    if (now - push.current.t > 400 || f < 1) push.current.amount = 0
+    push.current.t = now
+    if (f > 1 && v.z >= Z_MAX * 0.999) {
+      push.current.amount += Math.log(f)
+      if (push.current.amount > 0.3) { push.current.amount = 0; enterAt(sx, sy); return }
+    }
+    const z = Math.min(Z_MAX, Math.max(Z_MIN, v.z * f))
+    const wx = v.x + sx / v.z, wy = v.y + sy / v.z        // world point under the cursor stays put
+    view.current = { x: wx - sx / z, y: wy - sy / z, z }
+    setHover(null)
+    apply()
+  }
+  const enterAt = (sx: number, sy: number) => {
+    const v = view.current, wx = v.x + sx / v.z, wy = v.y + sy / v.z
+    let best: string | null = null, d0 = Infinity
+    for (const id of lastKey.current.split(',')) {
+      const p = LR.current.placed.get(id)
+      if (!p) continue
+      const dx = Math.max(p.x + CARD_X - wx, 0, wx - (p.x + CARD_X + CARD_W)), dy = Math.max(p.y - wy, 0, wy - (p.y + p.h))
+      const d = Math.hypot(dx, dy)
+      if (d < d0) { d0 = d; best = id }
+    }
+    const t = best && byId.get(best)
+    if (t) onOpen(t, { mode: 'full', from: rectOf(t.id) ?? undefined })
+  }
+
+  // wheel: pinch (ctrl) zooms; two-finger scroll pans, snapping to an axis when close to one
+  const gesture = useRef({ dx: 0, dy: 0, t: 0, axis: null as 'x' | 'y' | null })
+  useEffect(() => {
+    const h = host.current!
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault()
+      const r = h.getBoundingClientRect()
+      if (e.ctrlKey || e.metaKey) return zoomAt(e.clientX - r.left, e.clientY - r.top, Math.exp(-e.deltaY * (e.deltaMode ? 0.05 : 0.0105)))
+      const k = e.deltaMode ? 16 : 1
+      let dx = e.deltaX * k, dy = e.deltaY * k
+      if (e.shiftKey && !dx) { dx = dy; dy = 0 }
+      const g = gesture.current, now = performance.now()
+      if (now - g.t > 160) { g.dx = 0; g.dy = 0; g.axis = null }     // a new gesture
+      g.t = now
+      g.dx = g.dx * 0.8 + dx; g.dy = g.dy * 0.8 + dy                  // the gesture's recent direction
+      if (S.current.axisSnap) {
+        const ax = Math.abs(g.dx), ay = Math.abs(g.dy), ratio = Math.min(ax, ay) / Math.max(ax, ay, 1e-6)
+        // snap within ~17° of an axis; once snapped, hold it until the gesture turns past ~27°
+        if (ratio < (g.axis ? 0.5 : 0.3)) g.axis = ax > ay ? 'x' : 'y'
+        else g.axis = null
+        if (g.axis === 'x') dy = 0
+        if (g.axis === 'y') dx = 0
+      }
+      const v = view.current
+      view.current = { ...v, x: v.x + dx / v.z, y: v.y + dy / v.z }
+      lastPan.current = now
+      setHover(null)
+      apply()
+    }
+    // a pinch anywhere else (the hover preview, the toolbar, sidebars) must not zoom the page;
+    // over the hover preview it zooms the canvas
+    const onAnyWheel = (e: WheelEvent) => {
+      if (!(e.ctrlKey || e.metaKey)) return
+      const t = e.target as HTMLElement
+      if (h.contains(t) || t?.closest?.('.chatview')) return
+      e.preventDefault()
+      if (t?.closest?.('.pop')) {
+        const r = h.getBoundingClientRect()
+        zoomAt(e.clientX - r.left, e.clientY - r.top, Math.exp(-e.deltaY * (e.deltaMode ? 0.05 : 0.0105)))
+      }
+    }
+    const noPageZoom = (e: Event) => { if (!h.contains(e.target as Node)) e.preventDefault() }
+    addEventListener('wheel', onAnyWheel, { passive: false, capture: true })
+    document.addEventListener('gesturestart', noPageZoom); document.addEventListener('gesturechange', noPageZoom)
+    // Safari reports trackpad pinch as gesture events
+    let g0: { z: number; x: number; y: number } | null = null
+    const gs = (e: any) => { e.preventDefault(); g0 = { z: view.current.z, x: e.clientX, y: e.clientY } }
+    const gc = (e: any) => {
+      e.preventDefault(); if (!g0) return
+      const r = h.getBoundingClientRect()
+      zoomAt(g0.x - r.left, g0.y - r.top, (g0.z * e.scale) / view.current.z)
+    }
+    const ge = (e: Event) => { e.preventDefault(); g0 = null }
+    const ro = new ResizeObserver(() => apply())
+    ro.observe(h)
+    h.addEventListener('wheel', onWheel, { passive: false })
+    h.addEventListener('gesturestart', gs); h.addEventListener('gesturechange', gc); h.addEventListener('gestureend', ge)
+    return () => {
+      ro.disconnect()
+      removeEventListener('wheel', onAnyWheel, { capture: true })
+      document.removeEventListener('gesturestart', noPageZoom); document.removeEventListener('gesturechange', noPageZoom)
+      h.removeEventListener('wheel', onWheel)
+      h.removeEventListener('gesturestart', gs); h.removeEventListener('gesturechange', gc); h.removeEventListener('gestureend', ge)
+    }
+  }, [byId])                                         // eslint-disable-line react-hooks/exhaustive-deps
+
+  // drag the background to pan
+  const drag = useRef<{ x: number; y: number; vx: number; vy: number } | null>(null)
+  const onPointerDown = (e: React.PointerEvent) => {
+    if (e.button !== 0 || (e.target as HTMLElement).closest('.card, .pop, button')) return
+    drag.current = { x: e.clientX, y: e.clientY, vx: view.current.x, vy: view.current.y }
+    ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+  }
+  const onPointerMove = (e: React.PointerEvent) => {
+    const d = drag.current
+    if (!d) return
+    view.current = { ...view.current, x: d.vx - (e.clientX - d.x) / view.current.z, y: d.vy - (e.clientY - d.y) / view.current.z }
+    lastPan.current = performance.now()
+    apply()
+  }
+  const onPointerUp = () => { drag.current = null }
+
+  // keys: f = fit everything, 1 = 100 %
+  useEffect(() => {
+    if (entered) return
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.target as HTMLElement)?.closest?.('input, textarea')) return
+      const h = host.current!
+      if (e.key === 'f') {
+        const z = Math.min(1, Math.max(Z_MIN, Math.min(h.clientWidth / (L.width + 80), h.clientHeight / (L.height + 200))))
+        view.current = { x: -40, y: -110 / z, z }
+        apply()
+      } else if (e.key === '1') { zoomAt(h.clientWidth / 2, h.clientHeight / 2, 1 / view.current.z) }
+    }
+    addEventListener('keydown', onKey)
+    return () => removeEventListener('keydown', onKey)
+  }, [L, entered])                                   // eslint-disable-line react-hooks/exhaustive-deps
+
+  // test hooks: jump the view; animate pan + zoom and report frames per second
+  useEffect(() => {
+    const w = window as any
+    w.__ptGo = (x: number, y: number, z: number) => { view.current = { x, y, z }; apply() }
+    w.__ptView = () => ({ ...view.current })
+    w.__ptFps = (ms = 2000) => new Promise<{ fps: number; worst: number; frames: number }>(done => {
+      const t0 = performance.now(), v0 = { ...view.current }
+      let last = t0, worst = 0, frames = 0
+      const step = (t: number) => {
+        frames++; worst = Math.max(worst, t - last); last = t
+        const p = (t - t0) / ms
+        const z = v0.z * Math.exp(Math.sin(p * Math.PI * 2) * 0.9)
+        view.current = { x: v0.x + p * L.width * 0.6, y: v0.y + Math.sin(p * Math.PI) * 600, z }
+        apply()
+        if (t - t0 < ms) requestAnimationFrame(step)
+        else { view.current = v0; apply(); done({ fps: Math.round((frames * 1000) / (t - t0)), worst: Math.round(worst), frames }) }
+      }
+      requestAnimationFrame(step)
+    })
+  }, [L])                                            // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ---- drawing (cards in view and the wires touching them) -------------------------------------
+  const shown = useMemo(() => new Set(visible), [visible])
+  const wires = L.wires.filter(w => shown.has(w.from) || shown.has(w.to)).map(w => {
+    const a = P(w.from), b = P(w.to)
+    if (!a || !b) return null
+    const ax = a.x + DOT_X, ay = a.y + Math.min(a.h, CARD.line) / 2, bx = b.x + DOT_X, by = b.y + Math.min(b.h, CARD.line) / 2
+    const bend = Math.min(60, (by - ay) * 0.6)
+    const d = Math.abs(ax - bx) < 0.5 ? `M${ax},${ay}V${by}`
+      : w.twig ? `M${ax},${ay}V${by - 12}Q${ax},${by} ${ax + 12},${by}H${bx}`
+      : `M${ax},${ay}C${ax},${ay + bend} ${bx},${by - bend} ${bx},${by}`
+    return <path key={w.to} d={d} className={`wire${w.branch && ax !== bx ? ' branch' : ''}${w.spawn ? ' spawn' : ''}`}/>
+  })
+
+  const dots = visible.map(id => {
+    const p = P(id), t = byId.get(id)
+    if (!p || !t) return null
+    const r = t.state !== 'normal' && t.state !== 'hit' ? 2.5 : p.twig ? 4 : t.kind === 'compact' ? 4 : 5
+    return <circle key={id} cx={p.x + DOT_X} cy={p.y + Math.min(p.h, CARD.line) / 2} r={r}
+      className={`dot ${modelBadge(t.models[0])?.hue ?? 'none'} ${t.kind} st-${t.state}`} />
+  })
+
+  const headers = L.columns.map(c => {
+    const root = byId.get(c.root)!
+    return (
+      <div key={c.root} className="colhead" style={{ left: colX(c), top: -84, ['--cw' as string]: `${c.lanes * LANE_W - 20}px` }}>
+        <div className="colhead-in">
+          <span className="coltitle">{treeTitle.get(root.group) ?? root.title}</span>
+          <span className="coldate">{when(c.last_ts)}</span>
+        </div>
+      </div>
+    )
+  })
+
+  // timeline ruler: one continuous line per time row across the columns near the screen, its time
+  // labelled only in the columns that have a card at that time
+  const timeLines = useMemo(() => {
+    if (!settings.timeline) return null
+    const near = new Set(inView.split(',').filter(Boolean))
+    const rows = new Map<number, { id: string; ts: string; cols: Set<number> }>()
+    const cols = new Set<number>()
+    for (const p of L.placed.values()) {
+      if (near.size && !near.has(p.id)) continue
+      cols.add(p.col)
+      const t = byId.get(p.id)!
+      if (t.state !== 'normal' && t.state !== 'hit') continue    // search: no ruler through the thin lines
+      const r = rows.get(p.y) ?? rows.set(p.y, { id: p.id, ts: t.ts, cols: new Set() }).get(p.y)!
+      if (t.ts < r.ts) { r.ts = t.ts; r.id = p.id }
+      r.cols.add(p.col)
+    }
+    if (!cols.size) return null
+    const x0 = -1e6, x1 = 1e6     // endless: no broken-off ends while a pan waits for the rows to update
+    const lines: React.ReactNode[] = [], labels: React.ReactNode[] = []
+    let prev = ''
+    for (const [y0, r] of [...rows].sort((a, b) => a[0] - b[0])) {
+      const label = when(r.ts)
+      if (label === prev) continue
+      prev = label
+      const y = (P(r.id)?.y ?? y0) - GAP / 2
+      lines.push(<path key={`l${y0}`} className="tline" d={`M${x0},${y}H${x1}`} />)
+      for (const ci of r.cols) {
+        const c = L.columns[ci]
+        labels.push(<div key={`t${y0}:${c.root}`} className="tlabel" style={{ left: colX(c) - 80, top: y - 7 }}>{label.slice(5)}</div>)
+      }
+    }
+    return { lines, labels }
+  }, [L, inView, settings.timeline, byId, tween])  // eslint-disable-line react-hooks/exhaustive-deps
+
+  const cards = visible.map(id => {
+    const p = P(id), t = byId.get(id)
+    if (!p || !t) return null
+    return <Card key={id} t={t} x={p.x + CARD_X} y={p.y} twig={p.twig} band={band} settings={settings} parent={t.parent ? byId.get(t.parent) : undefined}
+      commits={commitsByTurn?.get(id)} onCommit={onCommit}
+      sel={selected === id} onHover={rect => hoverCard(id, rect)} hovered={hover?.id === id} onOpen={onOpen} onFold={onFold} />
+  })
+
+  const h = hover && settings.hoverPreview && !entered && byId.get(hover.id)
+  return (
+    <>
+      <div ref={host} className={`canvas ${band}${settings.dotGrid ? ' grid' : ''}${entered ? ' entered' : ''}`}
+        onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp}>
+        <div ref={layer} className="layer">
+          {/* zero-size with overflow: a world-sized SVG (tens of thousands of px) can exhaust GPU memory */}
+          <svg className="wires" width={1} height={1} style={{ overflow: 'visible', position: 'absolute', left: 0, top: 0 }}>
+            {timeLines?.lines}{wires}{dots}
+          </svg>
+          {timeLines?.labels}
+          {headers}
+          {cards}
+        </div>
+      </div>
+      {h && hover && <Popover turn={h} rect={hover.rect} z={view.current.z} onOpen={onOpen} onLeave={() => setHover(null)} />}
+    </>
+  )
+}
+
+function Card({ t, x, y, twig, band, settings, parent, sel, hovered, commits, onCommit, onHover, onOpen, onFold }: {
+  t: Item; x: number; y: number; twig: boolean; band: Band; settings: Settings; parent?: Item; sel: boolean; hovered: boolean
+  commits?: string[]; onCommit?: (sha: string) => void
+  onHover: (r: DOMRect | null) => void; onOpen: CanvasProps['onOpen']; onFold: CanvasProps['onFold']
+}) {
+  const badge = modelBadge(t.models[0])
+  const showBadge = badge && (!parent || parent.models[0] !== t.models[0])
+  const rich = t.vis.length > 0
+  const thin = t.state !== 'normal' && t.state !== 'hit'   // search: no match here
+  const full = twig ? CARD_W - INDENT : CARD_W
+  // a thin line as long as the title would be, never shorter than a fifth of a card
+  const w = thin ? Math.min(full, Math.max(CARD_W * 0.2, 24 + (t.title?.length ?? 0) * 6.4)) : full
+  const open = (e: React.MouseEvent, focus?: string) => {
+    e.stopPropagation()
+    const el = (e.currentTarget as HTMLElement).closest('.card') as HTMLElement
+    onOpen(t, { mode: 'full', focus, from: el.getBoundingClientRect() })
+  }
+  return (
+    <div className={`card ${t.kind} st-${t.state}${twig ? ' twig' : ''}${sel ? ' sel' : ''}`} data-id={t.id}
+      style={{ left: x, top: y, height: t.h, width: w }}
+      onMouseEnter={e => onHover((e.currentTarget as HTMLElement).getBoundingClientRect())}
+      onMouseMove={e => { if (!hovered && (e.movementX || e.movementY)) onHover((e.currentTarget as HTMLElement).getBoundingClientRect()) }}
+      onMouseLeave={e => { if (!(e.relatedTarget as HTMLElement | null)?.closest?.('.pop')) onHover(null) }}
+      onClick={e => open(e)}>
+      {t.fold === 'folded' && !thin && <button className="fold" title={t.fold === 'folded' ? 'Show the turns before this compaction' : 'Fold them away again'}
+        onClick={e => { e.stopPropagation(); onFold(t.id, t.fold === 'folded') }}>{t.fold === 'folded' ? '+ expand' : '− collapse'}</button>}
+      {band !== 'far' && !thin && <>
+        <div className="line">
+          <span className="title">{t.title || <i>(empty)</i>}</span>
+          {t.fold && <button className="foldin" title={t.fold === 'folded' ? 'Show the turns before this compaction' : 'Fold them away again'}
+            onClick={e => { e.stopPropagation(); onFold(t.id, t.fold === 'folded') }}>{t.fold === 'folded' ? '⊕ expand' : '⊖ collapse'}</button>}
+          {t.spawn && <span className={`spawned ${t.spawn === 'cli?' ? 'guess' : ''}`} title={SPAWN_TITLE[t.spawn]}>{SPAWN_LABEL[t.spawn]}</span>}
+          {commits && commits.length > 0 && <span className="commitchip" title={`made ${commits.length} commit(s): open the diff`}
+            onClick={e => { e.stopPropagation(); onCommit?.(commits[0]) }}>⎇ {commits.length > 1 ? commits.length : commits[0].slice(0, 7)}</span>}
+          {showBadge && !settings.cardMeta && <span className={`badge ${badge.hue}`}>{badge.label}</span>}
+        </div>
+        {settings.cardMeta && <div className="meta">
+          <span>{when(t.ts).slice(5)}</span>
+          {badge && <span className={`badge ${badge.hue}`}>{badge.label}</span>}
+          {t.tools > 0 && <span title="tool calls">⚒ {t.tools}</span>}
+        </div>}
+        {rich && <div className="cvis" style={{ height: visualH(t.vis[0]) - 12 }} onClick={e => open(e, t.vis[0].node)}>
+          <VisualView v={t.vis[0]} tree={t.tree} live={band === 'near'} />
+          {t.vis.length > 1 && <span className="vcount">1 / {t.vis.length}</span>}
+        </div>}
+      </>}
+    </div>
+  )
+}
+
+/** One rich output: an image, a markdown file written, a widget (sandboxed), or a file. */
+export function VisualView({ v, tree, live = true }: { v: Visual; tree: string; live?: boolean }) {
+  switch (v.k) {
+    case 'image': return <img className="vimg" src={blobUrl(v.blob, v.mime)} alt="" loading="lazy" draggable={false} />
+    case 'md': return <div className="vmd"><div className="vname">📄 {v.name}</div><Md text={v.text} /></div>
+    case 'widget': return live
+      ? <iframe className="vwidget" sandbox="allow-scripts" loading="lazy" title={v.title} src={`/api/widget/${encodeURIComponent(tree)}/${v.node}/${v.i}`} />
+      : <div className="vwidget stub">◳ {v.title.replace(/_/g, ' ')}</div>
+    case 'file': return <div className="vfile">📎 {v.name}</div>
+    case 'eq': return <div className="veq"><Md text={`$$\n${v.tex}\n$$`} /></div>
+  }
+}
+
+const turnCache = new Map<string, Promise<PathNode[]>>()
+
+/** Hover: the card grows into a preview of that turn — prompt, answer, a gallery of its visuals.
+ *  It scrolls (no scrollbar; the text fades at whichever edge has more), and scales with the zoom
+ *  when the canvas is closer than 100 %, so it is never smaller than the card it grew from. */
+function Popover({ turn, rect, z, onOpen, onLeave }: { turn: Item; rect: DOMRect; z: number; onOpen: CanvasProps['onOpen']; onLeave: () => void }) {
+  const [nodes, setNodes] = useState<PathNode[] | null>(null)
+  const [fade, setFade] = useState({ top: false, bottom: true })
+  const scroller = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    let live = true
+    const key = turn.id
+    if (!turnCache.has(key)) turnCache.set(key, getTurn(turn.tree, turn.first, turn.last).catch(e => { turnCache.delete(key); throw e }))
+    turnCache.get(key)!.then(n => live && setNodes(n), () => {})
+    return () => { live = false }
+  }, [turn])
+  const onScroll = () => {
+    const el = scroller.current
+    if (!el) return
+    const top = el.scrollTop > 2, bottom = el.scrollTop + el.clientHeight < el.scrollHeight - 2
+    setFade(f => (f.top === top && f.bottom === bottom ? f : { top, bottom }))
+  }
+  useLayoutEffect(onScroll, [nodes])
+  // vertically: as near the middle of the window as it can be while still covering its card
+  const box = useRef<HTMLDivElement>(null)
+  const [ph, setPh] = useState(0)
+  useLayoutEffect(() => {
+    const el = box.current
+    if (!el) return
+    const ro = new ResizeObserver(() => setPh(el.offsetHeight * Math.max(1, z)))
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [z])
+
+  const s = Math.max(1, z)
+  const hi = rect.top - 8 * s, lo = Math.min(hi, rect.bottom - ph + 8 * s)
+  const inWin = Math.min(Math.max(innerHeight / 2 - ph / 2, 8), Math.max(8, innerHeight - ph - 8))
+  const top = ph ? Math.min(hi, Math.max(lo, inWin)) : hi
+  const w = Math.max(rect.width / s, 460)
+  const inset = rect.width * 0.2          // the card's left fifth stays uncovered: moving down it scrubs through previews
+  const badge = modelBadge(turn.models[0])
+  const prompt = nodes?.[0]?.role === 'user' ? text(nodes[0]) : ''
+  const answers = (nodes ?? []).slice(prompt ? 1 : 0).filter(n => n.role === 'assistant').map(text).filter(Boolean)
+  const open = (e: React.MouseEvent, o: Partial<OpenOpts> = {}) => {
+    e.stopPropagation()
+    onOpen(turn, { mode: 'full', from: rect, ...o })
+  }
+  return (
+    <div ref={box} className="pop" style={{ left: rect.left + inset, top, width: w + 16, transform: `scale(${s})`, maxHeight: `${72 / s}vh` }}
+      onMouseLeave={onLeave} onClick={e => open(e)}>
+      <button className="half" title="Open beside the canvas" onClick={e => open(e, { mode: 'half' })}>◧</button>
+      <div ref={scroller} className={`pop-scroll${fade.top ? ' ft' : ''}${fade.bottom ? ' fb' : ''}`} onScroll={onScroll}>
+        {prompt ? <div className="pop-prompt"><Md text={prompt} /></div> : <div className="title">{turn.title}</div>}
+        <div className="meta">
+          <span>{when(turn.ts)}</span>
+          {badge && <span className={`badge ${badge.hue}`}>{turn.models.map(m => modelBadge(m)!.label).join(' → ')}</span>}
+          {turn.tools > 0 && <span>⚒ {turn.tools} tool calls</span>}
+          {turn.spawn && <span className="spawned">{SPAWN_TITLE[turn.spawn]}</span>}
+        </div>
+        {nodes ? answers.map((a, i) => <Md key={i} text={a} />) : <div className="preview">{turn.preview}</div>}
+      </div>
+      {turn.visuals.length > 0 && (
+        <div className="gallery" onWheel={e => e.stopPropagation()}>
+          {turn.visuals.map((v, i) => (
+            <div key={i} className="gitem" onClick={e => open(e, { focus: v.node })}><VisualView v={v} tree={turn.tree} /></div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+const text = (n: PathNode) => n.content.filter(b => b.t === 'text').map(b => (b as { md: string }).md).join('\n\n').trim()
+
+// ---- relayout tween ---------------------------------------------------------------------------
+const TWEEN_MS = 500
+const ease = (t: number) => 1 - (1 - t) ** 3
+/** Positions as drawn at some moment (a layout, or a tween part-way). */
+interface Frozen { placed: Map<string, { x: number; y: number }>; cols: Map<string, number> }
+function at(from: Frozen, to: Layout, id: string, t: number) {
+  const b = to.placed.get(id)
+  if (!b) return undefined
+  const a = from.placed.get(id)
+  if (!a || t >= 1) return b
+  const e = ease(t)
+  return { ...b, x: a.x + (b.x - a.x) * e, y: a.y + (b.y - a.y) * e }
+}
+function freeze(from: Frozen | Layout, to: Layout, t: number): Frozen {
+  const f: Frozen = 'cols' in from ? from : { placed: from.placed, cols: new Map(from.columns.map(c => [c.root, c.x])) }
+  if (t >= 1 && f.placed === to.placed) return f
+  const placed = new Map<string, { x: number; y: number }>()
+  for (const id of to.placed.keys()) placed.set(id, at(f, to, id, t)!)
+  const cols = new Map(to.columns.map(c => { const a = f.cols.get(c.root); return [c.root, a === undefined ? c.x : a + (c.x - a) * ease(t)] }))
+  return { placed, cols }
+}

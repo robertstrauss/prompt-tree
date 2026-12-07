@@ -1,0 +1,177 @@
+// The whole store as one graph of turns, for the canvas.
+//
+// 1. Trees that share nodes are one conversation. A fork or resume copies its original's lines into a
+//    new file, and a moved project leaves the same file under two project folders; node ids are
+//    deterministic, so the copies are the same nodes. Such trees merge into one column, and a fork
+//    shows as a branch where it diverged.
+// 2. Sessions another agent started hang off the turn that started them (drawn dashed):
+//    - subagents: the Agent tool's result names the agent id, which is the subagent file's name;
+//    - headless `claude -p` runs: a shell tool call whose command contains the run's prompt
+//      ('cli'), or failing that, the shortest tool call running when the session began ('cli?').
+import type { Node, NodeId } from './types.ts'
+import type { Tree } from './store.ts'
+import type { SessionFacts } from './adapters/claudeCode.ts'
+import { turnIndex, type Turn } from './turns.ts'
+
+export interface GraphTurn extends Turn {
+  group: string        // the merged conversation (its primary tree's id); `id` = `${group}/${first}`
+}
+
+export interface GraphTree {
+  id: string; title: string | null; adapter?: string; merged: string[]; spawned_by?: string
+  agent?: boolean      // started by another agent (a subagent or a headless run), linked or not
+}
+
+export interface Graph {
+  trees: GraphTree[]
+  turns: GraphTurn[]
+  /** The turn holding a node of a tree (not serialized: JSON drops functions). */
+  turnAt: (tree: string, node: NodeId) => string | undefined
+  /** The whole conversation a tree belongs to: its trees merged (not serialized). */
+  conversation: (tree: string) => Tree | undefined
+}
+
+export function graph(trees: Tree[]): Graph {
+  const facts = (t: Tree) => t.meta.cc as SessionFacts | undefined
+
+  // ---- 1. components of trees sharing nodes --------------------------------------------------
+  const parent = new Map<string, string>()
+  const find = (x: string): string => {
+    while (parent.get(x) !== x) { parent.set(x, parent.get(parent.get(x)!)!); x = parent.get(x)! }
+    return x
+  }
+  for (const t of trees) parent.set(t.info.id, t.info.id)
+  const firstTree = new Map<NodeId, string>()
+  for (const t of trees) for (const id of t.nodes.keys()) {
+    const o = firstTree.get(id)
+    if (o === undefined) firstTree.set(id, t.info.id)
+    else if (find(o) !== find(t.info.id)) parent.set(find(t.info.id), find(o))
+  }
+  const comps = new Map<string, Tree[]>()
+  for (const t of trees) {
+    const r = find(t.info.id)
+    ;(comps.get(r) ?? comps.set(r, []).get(r)!).push(t)
+  }
+
+  // primary: the tree whose root line belongs to its own session (a fork's copied root does not);
+  // then the bigger one (a moved project's later copy), then by id
+  const original = (t: Tree) => {
+    const f = facts(t)
+    return f ? Object.values(f.root_sessions ?? {}).some(s => s === f.stem) || !!f.subagent : true
+  }
+  const out: GraphTurn[] = []
+  const gtrees: GraphTree[] = []
+  const nodeTurn = new Map<string, Map<NodeId, string>>()      // group → node → turn id
+  const groupOf = new Map<string, string>()                       // tree id → group
+  const mergedOf = new Map<string, Tree>()                        // group → merged tree
+
+  for (const members of comps.values()) {
+    members.sort((a, b) => +original(b) - +original(a) || b.nodes.size - a.nodes.size || (a.info.id < b.info.id ? -1 : 1))
+    const primary = members[0]
+    const merged = members.length === 1 ? primary : mergeTrees(members)
+    mergedOf.set(primary.info.id, merged)
+    const { turns, turnOf } = turnIndex(merged)
+    const src = new Map<NodeId, string>()
+    for (const m of [...members].reverse()) for (const id of m.nodes.keys()) src.set(id, m.info.id)   // primary wins
+    for (const t of turns) out.push({ ...t, tree: src.get(t.last) ?? primary.info.id, group: primary.info.id })
+    nodeTurn.set(primary.info.id, turnOf)
+    for (const m of members) groupOf.set(m.info.id, primary.info.id)
+    const title = members.map(m => (m.meta.title as string | undefined) ?? m.info.title).find(Boolean) ?? null
+    const pf = facts(primary)
+    gtrees.push({ id: primary.info.id, title, adapter: primary.info.adapter, merged: members.slice(1).map(m => m.info.id),
+                  ...(pf && (pf.subagent || pf.entrypoint?.startsWith('sdk')) ? { agent: true } : {}) })
+  }
+
+  // ---- 2. spawned sessions -----------------------------------------------------------------
+  const byTurn = new Map(out.map(t => [t.id, t]))
+  const rootTurn = new Map<string, GraphTurn>()                     // group → its first root turn
+  for (const t of out) if (!t.parent && (!rootTurn.get(t.group) || t.ts < rootTurn.get(t.group)!.ts)) rootTurn.set(t.group, t)
+  const turnAt = (treeId: string, node: NodeId) => {
+    const g = groupOf.get(treeId)
+    return g ? nodeTurn.get(g)?.get(node) : undefined
+  }
+
+  // shell tool calls, and when they ended, to match headless runs against
+  interface Call { tree: string; node: NodeId; ts: number; end: number; cmd: string }
+  const calls: Call[] = []
+  for (const t of trees) {
+    const ended = new Map<string, number>()
+    for (const n of t.nodes.values()) for (const b of n.content) if (b.t === 'tool_result') ended.set(b.for, Date.parse(n.ts))
+    for (const n of t.nodes.values()) for (const b of n.content) {
+      if (b.t !== 'tool_use') continue
+      const input = b.input as Record<string, unknown> | null
+      const cmd = input && typeof input === 'object' && typeof input.command === 'string' ? input.command : ''
+      if (!cmd) continue
+      const ts = Date.parse(n.ts)
+      calls.push({ tree: t.info.id, node: n.id, ts, end: ended.get(b.id) ?? ts + 10 * 60_000, cmd })
+    }
+  }
+  const norm = (s: string) => s.replace(/\\(.)/g, '$1').replace(/\s+/g, ' ').trim()
+  const shortest = (cs: Call[]) => [...cs].sort((a, b) => (a.end - a.ts) - (b.end - b.ts))[0]
+
+  const spawnedBy = new Map<string, string>()                     // group → its parent turn
+  for (const t of trees) {
+    const f = facts(t), g = groupOf.get(t.info.id)!
+    if (!f || g !== t.info.id) continue                            // a group's primary tree speaks for it
+    const root = rootTurn.get(g)
+    if (!root) continue
+    let link: string | undefined, how: GraphTurn['spawn']
+    if (f.subagent) {
+      for (const o of trees) {
+        const at = (o.meta.cc as SessionFacts | undefined)?.agents?.[f.subagent]
+        if (!at || groupOf.get(o.info.id) === g) continue
+        link = turnAt(o.info.id, at); how = 'agent'
+        if (facts(o)?.stem === f.parent_session) break               // prefer the session it is filed under
+      }
+    } else if (f.entrypoint?.startsWith('sdk')) {
+      const start = Date.parse(root.ts)
+      const firstUser = [...t.nodes.values()].filter(n => n.role === 'user').sort((a, b) => (a.ts < b.ts ? -1 : 1))[0]
+      const prompt = norm(firstUser ? textOf(firstUser) : '').slice(0, 60)
+      const live = calls.filter(c => groupOf.get(c.tree) !== g && c.ts <= start + 2000 && start <= c.end + 2000)
+      const exact = prompt.length >= 8 ? live.filter(c => norm(c.cmd).includes(prompt)) : []
+      // without the prompt in the command, only a call that plausibly runs an agent: claude itself, or tests/tools that do
+      const c = shortest(exact) ?? shortest(live.filter(c => /\bclaude\b|pytest|vybe|jupyter|npm (run )?test|node --test/.test(c.cmd)))
+      if (c) { link = turnAt(c.tree, c.node); how = exact.length ? 'cli' : 'cli?' }
+    }
+    if (link && byTurn.has(link) && link !== root.id) {
+      root.parent = link
+      root.spawn = how
+      spawnedBy.set(g, link)
+    }
+  }
+
+  // a spawn link must not close a loop (A started B started … A)
+  for (const t of out) {
+    if (!t.spawn) continue
+    const seen = new Set<string>()
+    for (let x: GraphTurn | undefined = t; x; x = x.parent ? byTurn.get(x.parent) : undefined) {
+      if (seen.has(x.id)) { t.parent = null; t.spawn = undefined; spawnedBy.delete(t.group); break }
+      seen.add(x.id)
+    }
+  }
+  for (const gt of gtrees) if (spawnedBy.has(gt.id)) gt.spawned_by = spawnedBy.get(gt.id)
+  const conversation = (tree: string) => { const g = groupOf.get(tree); return g ? mergedOf.get(g) : undefined }
+  return { trees: gtrees, turns: out, turnAt, conversation }
+}
+
+/** One tree from several sharing nodes: union of nodes, children rebuilt, the first tree's info. */
+export function mergeTrees(members: Tree[]): Tree {
+  const nodes = new Map<NodeId, Node>()
+  for (const m of members) for (const [id, n] of m.nodes) if (!nodes.has(id)) nodes.set(id, n)
+  const children = new Map<NodeId, NodeId[]>()
+  const roots: NodeId[] = []
+  for (const n of nodes.values()) {
+    const ps = n.parents.filter(p => nodes.has(p))
+    if (!ps.length) roots.push(n.id)
+    for (const p of ps) (children.get(p) ?? children.set(p, []).get(p)!).push(n.id)
+  }
+  const cmp = (a: NodeId, b: NodeId) => {
+    const x = nodes.get(a)!, y = nodes.get(b)!
+    return x.ts < y.ts ? -1 : x.ts > y.ts ? 1 : a < b ? -1 : 1
+  }
+  for (const c of children.values()) c.sort(cmp)
+  roots.sort(cmp)
+  return { info: members[0].info, nodes, children, roots, chunks: [], meta: members[0].meta }
+}
+
+const textOf = (n: Node) => n.content.filter(b => b.t === 'text').map(b => (b as { md: string }).md).join('\n')

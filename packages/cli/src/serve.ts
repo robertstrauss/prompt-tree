@@ -1,0 +1,228 @@
+// pt serve: JSON API over the store, and the built web UI. Local only (127.0.0.1).
+import { createServer, type ServerResponse } from 'node:http'
+import { existsSync, readFileSync, statSync } from 'node:fs'
+import { extname, join, normalize } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import * as gitx from './git.ts'
+import * as agent from './agent.ts'
+import { Index, Store, ancestry, claudeCode, graph, type Graph, type Tree } from '../../core/src/mod.ts'
+
+const WEB = fileURLToPath(new URL('../../web/dist/', import.meta.url))
+const MIME: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml',
+  '.png': 'image/png', '.woff2': 'font/woff2', '.json': 'application/json',
+}
+
+export function serve(store: Store, port = 4777) {
+  // trees are cached and reloaded only when their log grows
+  const cache = new Map<string, { size: number; tree: Tree }>()
+  const get = (id: string) => {
+    const size = store.treeSize(id)
+    let c = cache.get(id)
+    if (!c || c.size !== size) {
+      const tree = store.load(id)
+      c = { size, tree }
+      cache.set(id, c)
+    }
+    return c
+  }
+
+  let graphCache: Graph | null = null, graphKey = ''
+  const currentGraph = () => {
+    const ids = store.treeIds()
+    const key = ids.map(id => `${id}:${store.treeSize(id)}`).join(',')
+    if (key !== graphKey) { graphCache = graph(ids.map(id => get(id).tree)); graphKey = key }
+    return graphCache!
+  }
+  let index: Index | null = null
+  let gitCache: { key: string; repos: gitx.Repo[]; calls: gitx.CommitCall[] } | null = null
+  const gitInfo = () => {
+    const g = currentGraph()
+    if (gitCache?.key !== graphKey) {
+      const trees = store.treeIds().map(id => get(id).tree)
+      gitCache = { key: graphKey, repos: gitx.repos(trees, g), calls: gitx.commitCalls(trees, g) }
+    }
+    return gitCache
+  }
+  const knownRepo = (r: string | null) => {
+    if (!r || !gitInfo().repos.some(x => x.root === r)) throw new Error('not a repository any session worked in')
+    return r
+  }
+  // a conversation spread over several files (resumes, forks, a moved project) reads as one tree
+  const conv = (id: string) => currentGraph().conversation(id) ?? get(id).tree
+  const json = (res: ServerResponse, body: unknown, status = 200) => {
+    res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' })
+    res.end(JSON.stringify(body))
+  }
+
+  const drafts = new agent.Drafts(store.home)
+  // a session being written by a run: import it and say which turn it now ends at
+  const sync = (file: string) => {
+    claudeCode.importClaudeCode(store, file)
+    const id = claudeCode.treeIdFor(file)
+    let last: { id: string; ts: string } | undefined
+    for (const n of get(id).tree.nodes.values()) if (!n.meta?.sidechain && (!last || n.ts >= last.ts)) last = n
+    return last ? currentGraph().turnAt(id, last.id) ?? undefined : undefined
+  }
+  const body = (req: import('node:http').IncomingMessage) => new Promise<any>((ok, bad) => {
+    let s = ''
+    req.setEncoding('utf8')
+    req.on('data', d => { s += d; if (s.length > 4 << 20) { bad(new Error('too large')); req.destroy() } })
+    req.on('end', () => { try { ok(JSON.parse(s || '{}')) } catch (e) { bad(e) } })
+  })
+
+  const server = createServer((req, res) => {
+    const url = new URL(req.url ?? '/', 'http://x')
+    const p = url.pathname
+    // writes only from this UI: JSON (a cross-site form can't send it without a preflight we never
+    // answer) from this origin
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      const origin = req.headers.origin, host = req.headers.host
+      if (!String(req.headers['content-type']).startsWith('application/json') || (origin && origin !== `http://${host}`))
+        return json(res, { error: 'forbidden' }, 403)
+      ;(async () => {
+        try {
+          const b = await body(req)
+          if (p === '/api/send' && req.method === 'POST') {
+            const tree = conv(String(b.tree))
+            const n = tree.nodes.get(String(b.node))
+            if (!n?.source?.uri || !n.source.anchor || !existsSync(n.source.uri)) throw new Error('that turn has no Claude Code session file to resume')
+            const run = agent.startRun({ file: n.source.uri, anchor: n.source.anchor, cwd: n.meta?.cwd as string | undefined,
+              text: String(b.text ?? ''), model: String(b.model ?? ''), branch: !!b.branch }, sync)
+            return json(res, { run: run.id })
+          }
+          if (p === '/api/drafts' && req.method === 'PUT') return json(res, drafts.put(b))
+          if (p === '/api/drafts' && req.method === 'DELETE') { drafts.remove(String(b.key)); return json(res, { ok: true }) }
+          json(res, { error: 'not found' }, 404)
+        } catch (e) { json(res, { error: (e as Error).message }, 400) }
+      })()
+      return
+    }
+    try {
+      if (p === '/api/agents') return json(res, { agents: [{ id: 'claude-code', name: 'Claude Code', available: agent.claudeAvailable(), models: agent.CLAUDE_MODELS }] })
+      if (p === '/api/drafts') return json(res, drafts.list())
+      const rm = p.match(/^\/api\/run\/([\w-]+)$/)
+      if (rm) {                                       // a run's events (server-sent), from the start
+        const run = agent.getRun(rm[1])
+        if (!run) return json(res, { error: 'no such run' }, 404)
+        res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' })
+        const send = (l: string) => res.write(`data: ${l}\n\n`)
+        run.lines.forEach(send)
+        if (run.done) return res.end()
+        const f = (l: string) => { send(l); if (run.done) { run.listeners.delete(f); res.end() } }
+        run.listeners.add(f)
+        req.on('close', () => run.listeners.delete(f))
+        return
+      }
+      if (p === '/api/graph') return json(res, currentGraph())
+      if (p === '/api/git') return json(res, { repos: gitInfo().repos })
+      if (p === '/api/git/log') {
+        const root = knownRepo(url.searchParams.get('repo'))
+        return json(res, gitx.linkCommits(root, gitx.log(root), gitInfo().calls))
+      }
+      if (p === '/api/git/show') {
+        res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'max-age=3600' })
+        return res.end(gitx.show(knownRepo(url.searchParams.get('repo')), url.searchParams.get('sha') ?? ''))
+      }
+      if (p === '/api/search') {                     // full text (FTS5): the turns holding matching nodes
+        const q = url.searchParams.get('q') ?? ''
+        index ??= new Index(store)
+        index.sync()
+        const g = currentGraph()
+        const hits = new Map<string, string>()          // turn → snippet
+        for (const r of index.search(q, 3000, true)) {
+          const t = g.turnAt(r.tree, r.id)
+          if (t && !hits.has(t)) hits.set(t, r.snip)
+        }
+        return json(res, { q, turns: [...hits].map(([id, snip]) => ({ id, snip })) })
+      }
+      let w = p.match(/^\/api\/turn\/([^/]+)\/([^/]+)\/([^/]+)$/)      // one turn's nodes: first … last
+      if (w) {
+        const tree = conv(decodeURIComponent(w[1]))
+        const nodes = ancestry(tree, w[3])
+        const i = nodes.findIndex(n => n.id === w![2])
+        return json(res, nodes.slice(Math.max(0, i)).map(n => ({ ...n, raw: undefined, tree: tree.info.id, children: tree.children.get(n.id) ?? [] })))
+      }
+      w = p.match(/^\/api\/widget\/([^/]+)\/([^/]+)\/(\d+)$/)         // a show_widget call's page, for a sandboxed frame
+      if (w) {
+        const tree = conv(decodeURIComponent(w[1]))
+        const b = tree.nodes.get(w[2])?.content[Number(w[3])]
+        const code = b?.t === 'tool_use' ? (b.input as { widget_code?: string })?.widget_code : undefined
+        if (typeof code !== 'string') return json(res, { error: 'no such widget' }, 404)
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': "default-src 'none'; script-src 'unsafe-inline' https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://unpkg.com\; style-src 'unsafe-inline'; img-src data: blob:; font-src data:" })
+        return res.end(widgetPage(code))
+      }
+      let m = p.match(/^\/api\/path\/([^/]+)\/([^/]+)$/)
+      if (m) {
+        const tree = conv(decodeURIComponent(m[1]))
+        const nodes = ancestry(tree, m[2])
+        if (url.searchParams.get('down')) {          // and on down the main line (the child with most below it), to a leaf
+          const size = sizes(tree)
+          const seen = new Set(nodes.map(n => n.id))
+          for (let kids = tree.children.get(m[2]) ?? []; kids.length; ) {
+            const k = kids.reduce((a, b) => ((size.get(b) ?? 0) > (size.get(a) ?? 0) ? b : a))
+            if (seen.has(k)) break
+            seen.add(k)
+            nodes.push(tree.nodes.get(k)!)
+            kids = tree.children.get(k) ?? []
+          }
+        }
+        return json(res, nodes.map(n => ({ ...n, raw: undefined, tree: tree.info.id, children: tree.children.get(n.id) ?? [] })))
+      }
+      m = p.match(/^\/api\/blob\/([0-9a-f]{64})$/)
+      if (m) {
+        const path = store.blobPath(m[1])
+        if (!existsSync(path)) return json(res, { error: 'no such blob' }, 404)
+        const type = url.searchParams.get('type')
+        res.writeHead(200, { 'content-type': type && /^image\/[a-z+.-]+$/.test(type) ? type : 'application/octet-stream', 'cache-control': 'max-age=31536000, immutable' })
+        return res.end(readFileSync(path))
+      }
+      if (p.startsWith('/api/')) return json(res, { error: 'not found' }, 404)
+
+      // the web UI
+      if (!existsSync(join(WEB, 'index.html'))) {
+        res.writeHead(200, { 'content-type': 'text/plain' })
+        return res.end('web UI not built: run `pnpm build` (or `pnpm dev` for the dev server)\n')
+      }
+      let file = normalize(join(WEB, decodeURIComponent(p)))
+      if (!file.startsWith(WEB) || !existsSync(file) || statSync(file).isDirectory()) file = join(WEB, 'index.html')
+      res.writeHead(200, { 'content-type': MIME[extname(file)] ?? 'application/octet-stream' })
+      res.end(readFileSync(file))
+    } catch (e) {
+      json(res, { error: String((e as Error).message ?? e) }, 500)
+    }
+  })
+  server.listen(port, '127.0.0.1', () => console.log(`prompt-tree: http://127.0.0.1:${port}`))
+  return server
+}
+
+/** A widget's code in a page with the theme variables widgets expect. */
+function widgetPage(code: string): string {
+  const svg = /^\s*<svg/i.test(code)
+  return `<!doctype html><meta charset="utf-8"><style>
+:root { --color-text-primary:#1d1d1f; --color-text-secondary:#6e6e73; --color-text-tertiary:#8a8a8e; --color-background-primary:#fff;
+  --color-background-secondary:#f6f5f2; --color-background-tertiary:#efede8; --color-border-primary:#d9d6cf; --color-border-secondary:#e6e3dc;
+  --color-border-tertiary:#eeece6; --font-sans:-apple-system,system-ui,sans-serif; --font-mono:ui-monospace,Menlo,monospace;
+  --border-radius-md:8px; --border-radius-lg:12px; color: var(--color-text-primary); font: 14px/1.45 var(--font-sans); }
+body { margin: 12px; background: transparent; } ${svg ? 'svg { width: 100%; height: auto; }' : ''}
+</style>${code}`
+}
+
+const sizeCache = new WeakMap<Tree, Map<string, number>>()
+/** Nodes at or below each node (iteratively: chains run to thousands). */
+function sizes(tree: Tree): Map<string, number> {
+  let m = sizeCache.get(tree)
+  if (m) return m
+  m = new Map()
+  const stack: [string, boolean][] = tree.roots.map(r => [r, false])
+  while (stack.length) {
+    const [id, done] = stack.pop()!
+    if (done) { m.set(id, 1 + (tree.children.get(id) ?? []).reduce((s, k) => s + (m!.get(k) ?? 0), 0)); continue }
+    if (m.has(id)) continue
+    m.set(id, 0)
+    stack.push([id, true])
+    for (const k of tree.children.get(id) ?? []) if (!m.has(k)) stack.push([k, false])
+  }
+  sizeCache.set(tree, m)
+  return m
+}

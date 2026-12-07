@@ -1,0 +1,247 @@
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Canvas, type CanvasApi, type OpenOpts } from './Canvas.tsx'
+import { ChatView } from './ChatView.tsx'
+import { DiffView, GitSidebar } from './GitSidebar.tsx'
+import { getGraph, getLog, getRepos, getShow, search as searchApi, type Commit, type Graph, type Repo, type Turn } from './api.ts'
+import { CARD, prepare, type Item, type Search } from './prepare.ts'
+import { KINDS, LABELS, useSettings } from './settings.ts'
+import { useDrafts } from './drafts.ts'
+import { oneLine } from '../../core/src/turns.ts'
+
+/** An eight-toothed gear, outline. */
+const GEAR = (() => {
+  const pts: string[] = []
+  for (let k = 0; k < 8; k++) {
+    const a = (k / 8) * Math.PI * 2
+    for (const [da, r] of [[-0.2, 7.2], [-0.13, 9.6], [0.13, 9.6], [0.2, 7.2]] as const) {
+      pts.push(`${(12 + r * Math.cos(a + da)).toFixed(2)},${(12 + r * Math.sin(a + da)).toFixed(2)}`)
+    }
+  }
+  return `M${pts.join('L')}Z`
+})()
+
+function Switch({ label, hint, on, set }: { label: string; hint?: string; on: boolean; set: (v: boolean) => void }) {
+  return (
+    <label className="switch">
+      <span><span className="slabel">{label}</span>{hint && <span className="shint">{hint}</span>}</span>
+      <input type="checkbox" checked={on} onChange={e => set(e.target.checked)} />
+      <span className="track"><span className="knob" /></span>
+    </label>
+  )
+}
+
+interface Open extends OpenOpts { turn: Turn; key: number }
+
+export function App() {
+  const [g, setG] = useState<Graph | null>(null)
+  const [err, setErr] = useState<string | null>(null)
+  const [open, setOpen] = useState<Open | null>(null)
+  const [entered, setEntered] = useState(false)
+  const [settings, set] = useSettings()
+  const [showSettings, setShowSettings] = useState(false)
+  const settingsPane = useRef<HTMLDivElement>(null)
+  const settingsButton = useRef<HTMLButtonElement>(null)
+  useEffect(() => {                                  // a click anywhere else closes the settings
+    if (!showSettings) return
+    const down = (e: PointerEvent) => {
+      const t = e.target as Node
+      if (!settingsPane.current?.contains(t) && !settingsButton.current?.contains(t)) setShowSettings(false)
+    }
+    addEventListener('pointerdown', down, true)
+    return () => removeEventListener('pointerdown', down, true)
+  }, [showSettings])
+  const [expanded, setExpanded] = useState<Set<string>>(new Set())
+  const [q, setQ] = useState('')
+  const [hits, setHits] = useState<{ q: string; list: { id: string; snip: string }[] } | null>(null)
+  const [hitAt, setHitAt] = useState(-1)
+  const canvas = useRef<CanvasApi | null>(null)
+  // git sidebar: repositories, the one shown (followed or pinned), its commits, an open diff
+  const [repos, setRepos] = useState<Repo[]>([])
+  const [repo, setRepo] = useState<{ root: string | null; pinned: boolean }>({ root: null, pinned: false })
+  const [commits, setCommits] = useState<Commit[] | null>(null)
+  const [gitErr, setGitErr] = useState<string | null>(null)
+  const [diff, setDiff] = useState<{ sha: string; text: string | null } | null>(null)
+  const openKey = useRef(0)
+
+  useEffect(() => { getGraph().then(setG, e => setErr((e as Error).message ?? String(e))) }, [])
+  useEffect(() => {
+    if (!settings.gitSidebar || repos.length) return
+    getRepos().then(rs => { setRepos(rs); setRepo(r => (r.root ? r : { root: rs[0]?.root ?? null, pinned: false })) }, e => setGitErr((e as Error).message))
+  }, [settings.gitSidebar, repos.length])
+  useEffect(() => {
+    if (!settings.gitSidebar || !repo.root) return
+    let live = true
+    setCommits(null); setGitErr(null)
+    getLog(repo.root).then(c => live && setCommits(c), e => live && setGitErr((e as Error).message))
+    return () => { live = false }
+  }, [settings.gitSidebar, repo.root])
+  const openDiff = useCallback((sha: string) => {
+    if (!repo.root) return
+    setDiff({ sha, text: null })
+    getShow(repo.root, sha).then(text => setDiff(d => (d?.sha === sha ? { sha, text } : d)), e => setDiff({ sha, text: String((e as Error).message) }))
+  }, [repo.root])
+  const onRepo = useCallback((root: string | null, pinned: boolean) => setRepo({ root, pinned }), [])
+  const gitOn = settings.gitSidebar
+  const commitsByTurn = useMemo(() => {
+    const m = new Map<string, string[]>()
+    if (gitOn) for (const c of commits ?? []) if (c.turn) (m.get(c.turn) ?? m.set(c.turn, []).get(c.turn)!).push(c.sha)
+    return m
+  }, [commits, gitOn])
+  const gitStamps = useMemo(() => (gitOn && settings.timeline ? (commits ?? []).map(c => c.ts) : undefined), [commits, gitOn, settings.timeline])
+
+  // search as you type (debounced); Esc clears
+  useEffect(() => {
+    const s = q.trim()
+    if (!s) { setHits(null); return }
+    const t = setTimeout(() => searchApi(s).then(list => { setHits({ q: s, list }); setHitAt(-1) }, () => setHits({ q: s, list: [] })), 220)
+    return () => clearTimeout(t)
+  }, [q])
+  const search: Search | null = useMemo(() => (hits ? { hits: new Map(hits.list.map(h => [h.id, h.snip])) } : null), [hits])
+
+  const allDrafts = useDrafts()
+  const items = useMemo(() => {
+    const base = g ? prepare(g.turns, g.trees, settings, expanded, search) : []
+    // drafts: a ghost card under the turn each was begun after
+    const byId = new Map(base.map(t => [t.id, t]))
+    const ghosts = Object.values(allDrafts).flatMap(d => {
+      const p = byId.get(d.parent)
+      if (!p || (p.state !== 'normal' && p.state !== 'hit')) return []
+      return [{ ...p, id: `draft:${d.key}`, parent: p.id, kind: 'draft' as Item['kind'], ts: d.updated, last_ts: d.updated, title: oneLine(d.text, 140) || '(draft)',
+                preview: '', models: [d.model], visuals: [], vis: [], images: [], tools: 0, spawn: undefined, fold: undefined, h: CARD.line, gap: undefined, state: 'normal' as const }]
+    })
+    return ghosts.length ? [...base, ...ghosts] : base
+  }, [g, settings, expanded, search, allDrafts])
+  const shownIds = useMemo(() => new Set(items.map(t => t.id)), [items])
+  const turnsById = useMemo(() => new Map((g?.turns ?? []).map(t => [t.id, t])), [g])
+  const kids = useMemo(() => {
+    const m = new Map<string, Turn[]>()
+    for (const t of g?.turns ?? []) {
+      if (!t.parent || (!settings.guessedLinks && t.spawn === 'cli?')) continue
+      ;(m.get(t.parent) ?? m.set(t.parent, []).get(t.parent)!).push(t)
+    }
+    return m
+  }, [g, settings.guessedLinks])
+
+  const gRef = useRef(g); gRef.current = g
+  const onOpen = useCallback((turn: Turn, o: OpenOpts) => {
+    if ((turn.kind as string) === 'draft') {         // a draft's ghost card: its chat, at the draft
+      const p = gRef.current?.turns.find(t => t.id === turn.parent)
+      if (!p) return
+      turn = p
+      o = { ...o, focus: p.last }
+    }
+    setOpen({ ...o, turn, key: ++openKey.current })
+    setEntered(o.mode === 'full')
+  }, [])
+  const onFold = useCallback((id: string, expand: boolean) => setExpanded(prev => {
+    const next = new Set(prev)
+    if (expand) next.add(id); else next.delete(id)
+    return next
+  }), [])
+  /** The card standing for a turn: its own, or if it is folded away or filtered out, the nearest shown. */
+  const shownFor = (id: string): string | null => {
+    for (let t = turnsById.get(id); t; t = t.parent ? turnsById.get(t.parent) : undefined) if (shownIds.has(t.id)) return t.id
+    for (const queue = [id]; queue.length; ) {       // folded away above a compaction: the compaction below it
+      const t = queue.shift()!
+      if (shownIds.has(t)) return t
+      queue.push(...(kids.get(t) ?? []).map(k => k.id))
+    }
+    return null
+  }
+  const focusShown = (id: string, z?: number) => { const s = shownFor(id); return s ? canvas.current?.focus(s, z) ?? null : null }
+  const shownRef = useRef(shownFor); shownRef.current = shownFor
+  // entering and leaving a chat zoom the canvas itself: in to the card until it is the column's width,
+  // out from there to 100 %; `frame` gets the card's screen rect as it goes
+  const zoomCanvas = useCallback((turnId: string, dir: 'in' | 'out', zColumn: number, frame: (r: DOMRect, e: number) => void) => {
+    const id = shownRef.current(turnId), c = canvas.current
+    if (!id || !c) return Promise.resolve(false)
+    if (dir === 'out') { setEntered(false); c.focus(id, zColumn) }
+    return c.animate(id, dir === 'in' ? zColumn : 1, dir === 'in' ? 380 : 460, frame).then(() => true)
+  }, [])
+  const onLeave = useCallback(() => setEntered(false), [])
+  const onClosed = useCallback(() => setOpen(null), [])
+  // a prompt sent from a chat finished: reload, and show the chat at the turn its session ends at
+  const onSent = useCallback((turnId: string) => {
+    getGraph().then(ng => {
+      setG(ng)
+      const t = ng.turns.find(x => x.id === turnId)
+      if (t) setOpen(o => o && { ...o, turn: t, focus: t.last, from: undefined, key: ++openKey.current })
+    }, () => {})
+  }, [])
+  useEffect(() => {                                  // test hook: open a turn by id
+    (window as any).__ptOpen = (id: string, mode: 'full' | 'half' = 'full') => { const t = turnsById.get(id); if (t) onOpen(t, { mode, from: canvas.current?.rectOf(id) ?? undefined }) }
+  }, [turnsById, onOpen])
+
+  const jump = (d: number) => {
+    const list = (hits?.list ?? []).filter(h => shownIds.has(h.id))
+    if (!list.length) return
+    const i = (hitAt + d + list.length) % list.length
+    setHitAt(i)
+    canvas.current?.focus(list[i].id, 0.9)
+  }
+
+  if (err) return <div className="boot">Could not load the store: {err}</div>
+  if (!g) return <div className="boot">loading…</div>
+  const conversations = new Set(items.map(t => t.group)).size
+  const chat = open && (
+    <ChatView key={open.key} turn={open.turn} focus={open.focus} from={open.from} mode={open.mode} title={g.trees.find(t => t.id === open.turn.group)?.title} turnsById={turnsById} kids={kids}
+      settings={settings} onOpen={onOpen} zoomCanvas={zoomCanvas} onLeave={onLeave} onClosed={onClosed} onSent={onSent} />
+  )
+  return (
+    <div className={`app${open?.mode === 'half' ? ' split' : ''}`}>
+      {open?.mode === 'half' && chat}
+      <div className="stage">
+        <div className="hud">
+          <div className="searchbox">
+            <span className="glass">⌕</span>
+            <input value={q} placeholder="Search all chats" spellCheck={false}
+              onChange={e => setQ(e.target.value)}
+              onKeyDown={e => {
+                if (e.key === 'Escape') { setQ(''); (e.target as HTMLInputElement).blur() }
+                if (e.key === 'Enter') jump(e.shiftKey ? -1 : 1)
+              }} />
+            {hits && <span className="count">{hits.list.length ? `${hitAt >= 0 ? `${hitAt + 1} / ` : ''}${hits.list.length} turns` : 'no matches'}</span>}
+            {q && <button className="clear" title="Clear (Esc)" onClick={() => setQ('')}>×</button>}
+          </div>
+          <span className="stats">{conversations} conversations · {items.filter(t => (t.kind as string) !== 'draft').length} turns</span>
+        </div>
+        <div className="corner">
+          <button className={`round${settings.gitSidebar ? ' on' : ''}`} title="Git history" onClick={() => set('gitSidebar', !settings.gitSidebar)}>
+            <svg viewBox="0 0 24 24" width="18" height="18"><circle cx="7" cy="5.5" r="2" /><circle cx="7" cy="18.5" r="2" /><circle cx="17" cy="8.5" r="2" /><path d="M7 7.5v9M17 10.5c0 4-10 2.5-10 6" /></svg>
+          </button>
+          <button className={`round${settings.timeline ? ' on' : ''}`} title="Show timestamp ruler" onClick={() => set('timeline', !settings.timeline)}>
+            <svg viewBox="0 0 24 24" width="18" height="18"><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" /></svg>
+          </button>
+          <button ref={settingsButton} className={`round${showSettings ? ' on' : ''}`} title="Settings" onClick={() => setShowSettings(s => !s)}>
+            <svg viewBox="0 0 24 24" width="19" height="19"><path d={GEAR} /><circle cx="12" cy="12" r="3.2" /></svg>
+          </button>
+        </div>
+        {showSettings && (
+          <div className="settings" ref={settingsPane}>
+            <div className="settings-head"><b>Settings</b></div>
+            {LABELS.filter(l => !l.advanced).map(l => <Fragment key={l.key}>
+              <Switch label={l.label} on={settings[l.key]} set={v => set(l.key, v)} />
+              {l.key === 'previews' && settings.previews && <div className="kinds">
+                {KINDS.map(k => <label key={k.key}><input type="checkbox" checked={settings[k.key]} onChange={e => set(k.key, e.target.checked)} />{k.label}</label>)}
+              </div>}
+            </Fragment>)}
+            <details className="advanced">
+              <summary>Advanced</summary>
+              {LABELS.filter(l => l.advanced).map(l => <Switch key={l.key} label={l.label} hint={l.hint} on={settings[l.key]} set={v => set(l.key, v)} />)}
+            </details>
+            <div className="shint keys">scroll to pan · pinch or ⌘-scroll to zoom · zoom into a card to enter it · pinch out, Esc or click the background to leave · f to fit · 1 for 100 %</div>
+          </div>
+        )}
+        <Canvas items={items} extraStamps={gitStamps} commitsByTurn={commitsByTurn} onCommit={openDiff} trees={g.trees} settings={settings} selected={open?.turn.id} entered={entered} api={canvas}
+          onOpen={onOpen} onFold={onFold} />
+        {open?.mode === 'full' && chat}
+        {diff && <DiffView sha={diff.sha} text={diff.text} onClose={() => setDiff(null)} />}
+      </div>
+      {gitOn && (
+        <GitSidebar api={canvas} timeline={settings.timeline} repos={repos} repo={repo.root} pinned={repo.pinned} commits={commits} error={gitErr}
+          turnsById={turnsById} groupTitle={gid => g.trees.find(t => t.id === gid)?.title ?? gid} selected={diff?.sha ?? null}
+          onRepo={onRepo} onCommit={openDiff} onTurn={id => focusShown(id)} onClose={() => set('gitSidebar', false)} />
+      )}
+    </div>
+  )
+}

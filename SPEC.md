@@ -1,0 +1,533 @@
+# prompt-tree — spec
+
+A local-first explorer for branching AI conversations (and other timestamped trees). Every chat with
+every model lives in one **append-only, timestamped DAG**. It is shown as neat, git-graph-style columns
+on a zoomable canvas. You can search it, prune it to what's relevant, and zoom straight into any
+node to keep chatting from it.
+
+Status: draft spec, 2026-12-05; milestones 1–2 built 2026-12-06 (see §11–12). Items marked **(verify)** are assumptions to check before building.
+
+---
+
+## 0. Principles
+
+1. **Preserve histories.** Nothing is overwritten. Editing a message, switching model or compacting
+   context always creates a new branch; the original path stays reachable. Every node records exactly
+   what context was sent to which model (reproducibility).
+2. **Context = ancestry.** A node's context is the path from its root to itself. Branches split off
+   *below* the node whose context they share.
+3. **The canvas is the file browser.** Chats are not a list. Independent chats are columns, branches
+   are lanes, and search reshapes the tree instead of returning a list of hits.
+4. **Any prompt field, any model.** Model choice is per prompt, not per chat.
+5. **Dense, not chatty.** Node summaries are telegraphic ("ELK vs dagre; pick ELK: edge routing,
+   subflows"), never "In this conversation, the user asked…".
+6. **Gestures feel native.** Zoom, enter and exit follow the fingers continuously, like macOS Mission
+   Control, never a fixed-speed animation fired at a threshold.
+
+---
+
+## 1. Data model and storage (general, not chat-specific)
+
+### 1.1 Node
+
+```ts
+type NodeId = string            // ULID: sortable by creation time, unique offline
+interface Node {
+  id: NodeId
+  parents: NodeId[]             // usually 1; 0 for a root; >1 only for explicit merges
+  ts: string                    // ISO-8601, when the event happened (not import time)
+  kind: 'message' | 'tool_call' | 'tool_result' | 'heading' | 'commit' | 'note' | 'sticky'
+  role?: 'user' | 'assistant' | 'system' | 'tool'
+  actor?: { provider: string; model?: string; agent?: string }   // e.g. anthropic/claude-…, acp:codex
+  content: Block[]              // canonical, provider-neutral
+  raw?: { format: string; ref: BlobRef }   // exact provider-native payload, for lossless replay/sync
+  source?: { adapter: string; uri: string; anchor?: string }       // file#heading, repo@sha, session file+line
+  derived?: { title?: string; summary?: string; previews?: BlobRef[]; embedding?: BlobRef }  // cached, regenerable
+  meta?: Record<string, unknown> // flags: dismissed sticky, pinned, context_transform, …
+}
+
+type Block =
+  | { t: 'text'; md: string }                       // markdown + LaTeX ($…$, $$…$$)
+  | { t: 'image'; blob: BlobRef; alt?: string }
+  | { t: 'code'; lang: string; src: string; run?: RunSpec; outputs?: Block[] }  // agent-executed code
+  | { t: 'thinking'; text?: string; redacted?: boolean; provider: string }    // provider-specific; may not replay
+  | { t: 'tool_use'; name: string; input: unknown; id: string }
+  | { t: 'tool_result'; for: string; content: Block[]; is_error?: boolean }
+  | { t: 'file'; blob: BlobRef; name: string; mime: string }
+
+interface RunSpec { runtime: 'python' | 'pyodide' | 'js' | 'shell' | 'wolfram' | 'lean'; env?: string; cwd?: string }
+```
+
+- **Edges carry the semantics.** A branch is just a node with a parent that already has children.
+  A sticky note is a branch whose root has `kind: 'sticky'` and `meta.anchor = { node, quote, offset }`.
+- **Blobs** (images, files, raw payloads) are content-addressed (`sha256`) under `blobs/`, deduplicated.
+
+### 1.2 On disk
+
+```
+~/.prompt-tree/                  (or per-project .prompt-tree/)
+  trees/<tree-id>.jsonl          append-only event log: node-created, meta-changed, … (one JSON per line)
+  blobs/<sha256[:2]>/<sha256>    content-addressed binaries and raw payloads
+  index.sqlite                   derived, rebuildable: nodes, edges, FTS5 text, vector index, layout cache
+  sources.toml                   registered adapters (markdown folders, git repos, agent session dirs)
+```
+
+- JSONL logs are the source of truth: easy to diff, sync and git. SQLite is only a cache, rebuilt from
+  the logs at any time. Full-text search uses FTS5; embeddings use a vector extension such as
+  sqlite-vec **(verify)**.
+- Appends are cheap, and nodes are never rewritten in place. A metadata change (dismiss a sticky, retitle)
+  is a new event that overrides the earlier value.
+
+### 1.3 Feeding context to an agent
+
+`context(n)` = the blocks of every node on the path root → `n`, then transformed for the target:
+
+1. **Native resume** when the target is the agent that produced the path, using its own session
+   (e.g. a Claude Code session id; `--resume`, and `--fork-session` to branch **(verify flags)**).
+2. **Message replay** for API and local models: canonical blocks are converted to that provider's message
+   format. Blocks the target can't take (another provider's signed thinking, unknown tool schemas)
+   become text or are dropped. Every change is recorded in `meta.context_transform` on the new node.
+3. **Seeded prompt** for agents that can't take a message list (CLI agents without a resume for foreign
+   history): the path is rendered as a compact transcript in the first prompt. The node is flagged
+   `replayed: 'seeded'`.
+
+Cache `context(n)` keyed by node id. Because the store is append-only, a node's ancestry never changes.
+
+### 1.4 Adapters (import, live sync, export)
+
+| Source | Shape | Notes |
+|---|---|---|
+| Claude Code sessions | `~/.claude/projects/*/*.jsonl` (+ `<session>/subagents/*.jsonl`) with uuid / parentUuid links | Nearly a DAG, but not context = ancestry as written: see §11. Live-tail works (only complete lines; re-import appends) |
+| Codex CLI sessions | `~/.codex/sessions/…/rollout-*.jsonl` | **(verify path and format)** |
+| ChatGPT export | `conversations.json`, each conversation a `mapping` of nodes with parent/children and `create_time` | Already a tree, including edit branches |
+| Claude.ai export | data export JSON | Linear per conversation; branch info may be missing **(verify)** |
+| API / local-model chats made in prompt-tree | native | Exact raw payloads kept |
+| Markdown notebooks | headings with timestamps: `## 2026-12-05 14:30 Title`, or `<!-- ts: … -->` after the heading | Each heading becomes a node in a column; entering it opens the editor at that heading |
+| Git repos | `git log --all --date-order` with parents | The sidebar (§9) |
+| Jupyter / marimo | cell execution times, or headings | Later |
+
+**Finding timestamps on import:** explicit fields first; then file mtime and git blame for markdown;
+then neighbouring nodes. Inferred timestamps are marked `meta.ts_inferred = true` and drawn dimmer.
+
+---
+
+## 2. Models and agents
+
+### 2.1 Model selector in every prompt field
+
+- Every prompt field, including mid-conversation, inline edits and sticky notes, has a model dropdown.
+  It defaults to the model of the node being replied to.
+- Choosing a different model mid-chat and sending replays `context(n)` to the new model (§1.3), and the new
+  reply becomes a child of `n`. The canvas shows a model badge where the model changes along a path.
+- A "send to several" option starts one sibling branch per selected model from the same prompt,
+  for comparing answers.
+
+### 2.2 Connections screen (ACP first)
+
+One settings screen lists every connected agent or model with its status, and guides you through
+connecting the rest:
+
+| Kind | How | Auth |
+|---|---|---|
+| ACP agents: Claude Code, Codex, Gemini CLI, OpenCode, … | Agent Client Protocol over stdio; discovered from PATH and the ACP registry | The agent's own login |
+| Local models: Ollama, LM Studio, mlx-vlm / mlx-openai-server, llama.cpp | OpenAI-compatible endpoint, auto-detected on default ports | None |
+| APIs: Anthropic, OpenAI, Google, OpenRouter | API key in the macOS Keychain | Key |
+
+- The screen detects what is installed, shows one-click setup commands, and tests each connection with a
+  round trip.
+- **Licensing rule (Claude):** use Claude subscriptions only through the **unmodified `claude` binary**,
+  signed in through Anthropic's own flow. prompt-tree never reads, stores or forwards Claude OAuth
+  tokens. ACP adapters built on the Agent SDK are a grey area for subscription logins **(verify)**, so
+  the subscription path is the plain binary (`claude -p --output-format stream-json`, `--resume`).
+  ChatGPT logins are fine through Codex or "Sign in with ChatGPT" **(verify current terms)**.
+
+### 2.3 Editing turns
+
+- For backends whose context the client controls (local models, APIs, replayed paths), **any message,
+  user or assistant, is editable**. Saving creates a sibling node with the edited content plus a new
+  branch from it. The original stays put.
+- For agents that keep their own history (CLI agents), editing an earlier turn forks: native fork-resume
+  where the agent supports it, otherwise a seeded replay of the edited path. The UI shows which happened.
+- **Compaction is a branch too.** "Compact from here" makes a node whose content replaces its ancestors'
+  context with a summary. Its context is just that node, but it still links to the full path. A
+  turn-picker lets you tick which turns are kept verbatim, summarised or dropped. The choice is saved in
+  `meta.context_transform`.
+
+### 2.4 Rendered content is inspectable, copyable and editable
+
+Every rendered element in a message keeps a pointer to the source it came from: the character range in
+the markdown, or the `code` block that generated it. Elements include equations (inline and display),
+tables, diagrams (Mermaid, TikZ), images, plots, widgets and formatted markdown sections.
+
+- **Hover toolbar** at the element's top-right corner (inline math: on hover or click), with three buttons:
+  - **`</>` toggle:** swap the rendered view for its source in place (LaTeX, markdown table, Mermaid,
+    or the Python/JS that produced a plot, with runtime and outputs).
+  - **copy:** copies the source. A small menu offers other formats where they make sense: a table as
+    markdown, CSV or TSV; an equation as LaTeX or MathML; a plot's code or its image.
+  - **open in editor ↗:** opens the source in an editor pane.
+- **Editor pane:** shows the source with a live preview. Code blocks keep their `RunSpec` (runtime,
+  environment, working directory), so the agent's code reruns under the same rules. Saving creates a
+  child node holding the edited version; the original message is never changed (§0.1). An "external
+  editor" option writes a temporary file and watches it for changes.
+- **Hidden code is still stored.** When an agent shows only a result (a plot from a tool run, an
+  artifact), the producing code is captured from the tool call in the transcript. If it isn't
+  available, the toolbar says so instead of hiding the button.
+- Keyboard: with the cursor on an element, ⌘⌥U toggles source and ⌘⇧C copies it.
+
+### 2.5 Rich and interactive output, the same for every model
+
+The interactive visuals in the ChatGPT, Gemini and Claude apps are drawn by those apps. Each model
+produces a tool call or markup, and the app renders it. Through an API or a CLI you only get the raw
+call, so **prompt-tree supplies its own render tools and draws them itself**, the same way for every
+backend:
+
+- **The `pt-render` MCP server** (stdio, local) offers these tools. Each input is the source, so §2.4
+  (inspect, copy, edit) applies automatically:
+  - `show_chart(vega_lite_spec)`
+  - `show_widget(html | svg)` (sandboxed iframe, no network by default)
+  - `show_table(rows, columns)`
+  - `show_math(latex)`
+  - `show_diagram(mermaid)`
+  - `run_and_show(code, RunSpec)` (runs locally, renders the output, keeps the code)
+- **It also serves [MCP Apps](https://blog.modelcontextprotocol.io/posts/2026-01-26-mcp-apps/)
+  (`ui://` resources),** so third-party MCP servers' interactive UIs render too.
+- **Hooking it up per backend:**
+  - **Claude Code:** `claude -p --output-format stream-json --verbose --mcp-config pt-render.json`, plus
+    an appended system prompt saying when to use the render tools **(verify flags)**. Each `tool_use`
+    block arrives in the stream with its input, and prompt-tree renders it inline at that point in the
+    message.
+  - **Codex and Gemini CLI:** register the same MCP server in their config, and parse tool calls from
+    their event streams or ACP.
+  - **APIs and local models:** pass the tools as ordinary function definitions. prompt-tree executes the
+    calls itself.
+- **Plain fenced blocks still render with no tool call:** ` ```mermaid `, ` ```vega-lite `,
+  ` ```html-widget `, `$$…$$`. This covers models with weak tool use.
+- **Hosted interpreters:** ChatGPT's and Gemini's built-in code execution return files or images, not
+  live widgets. Keep their code and outputs, and offer "re-run locally as interactive" through
+  `run_and_show`.
+
+#### Native-compatible tool profiles (backward compatibility)
+
+Rendering is driven by a **renderer registry keyed by (provider, tool name)**, not by prompt-tree's own
+tools. So chats made elsewhere render the same way:
+
+| Profile | Native tools to recognise and offer (same names and input schema) | Rendered as |
+|---|---|---|
+| Claude desktop / Claude Code app | `mcp__visualize__show_widget {title, widget_code (SVG or HTML), loading_messages}`; artifact publish tools | Inline sandboxed widget; artifact card with source |
+| claude.ai | Artifacts (`type`: html, react, svg, mermaid, markdown, code) and the analysis tool **(verify export shape)** | Artifact panel or inline; React compiled in the sandbox |
+| ChatGPT | Canvas `canmore.create_textdoc` / `update_textdoc {name, type, content}`; `python` code with its outputs **(verify export shape)** | Canvas doc in the editor pane; outputs with `</>` |
+| Gemini | Canvas / code execution as found in Takeout **(verify; likely HTML-only)** | Best-effort |
+| prompt-tree | `pt-render` tools (above) | — |
+
+- **Import:** adapters map each native call to a `code` / `tool_use` block, tagged with its profile.
+  If no renderer is registered, the call shows as raw JSON with copy and open buttons (§2.4), never hidden.
+- **Continuing an imported chat** keeps its profile. The MCP server offers the *same tool names and
+  schemas* that appear in the history, so the model sees consistent tools and its earlier calls stay valid
+  context. New chats default to the profile of the chosen model's home app, so output looks as it does in
+  that app. `pt-render` is used only when the user picks it.
+- **Switching model mid-chat:** earlier calls stay as they are in history. The new model is offered its own
+  profile's tools, and the old calls are replayed as text descriptions if its API rejects foreign tool
+  schemas (recorded in `context_transform`, §1.3).
+- **No copied system prompts.** Only tool names and input schemas are matched. The guidance on when to
+  draw a visual is prompt-tree's own short instruction.
+
+---
+
+## 3. Chat view
+
+### 3.1 Sticky notes (highlight → quick side question)
+
+1. Select text in any message. A small floating **ask** button appears; ⌘⇧K does the same.
+2. A comment bubble opens to the **right of the chat column, level with the selection**, like a Google
+   Docs or Word comment, with a prompt field and model dropdown. Several stickies on one message stack
+   without overlapping, with leader lines to their anchors.
+3. Sending creates a **full branch** in the tree: a `sticky` root anchored to the quote, whose context is
+   the main chat up to that message plus the quote. The **first question and answer** show inside the
+   bubble; longer replies scroll inside it.
+4. **×** dismisses the bubble from the chat view for good (`meta.dismissed = true`), but the branch stays
+   in the tree as a normal branch, drawn with a sticky glyph.
+5. **⤢** expands that branch to a full-page chat (the same as entering its node, §5).
+
+### 3.2 General
+
+- One message column with markdown, live LaTeX and code highlighting.
+- Branch points inside a chat show as small fork markers in the margin. Hover shows the other
+  branches' titles; click switches path.
+
+---
+
+## 4. Tree canvas
+
+### 4.1 Layout (git-graph style, not free-form)
+
+- Each independent chat (root) is a **column**. Nodes in a column run straight down in order.
+- A branch leaves its parent node and runs in its own **lane** directly to the right (lanes assigned
+  like `git log --graph`), then straight down. Nodes can't be dragged. Layout is deterministic, so a tree
+  always looks the same.
+- Lane assignment keeps sibling branches next to each other and reuses freed lanes, so the tree packs
+  densely.
+- Columns sit side by side and ordered by most recent activity, with an option to pin a column.
+
+### 4.2 Node rendering
+
+- **At rest:** a dense one- or two-line summary title (generated by a local model, cached in
+  `derived`), a model badge, a timestamp, and up to two thumbnail previews of important images or visual
+  outputs. A node stands for a *run of turns*: consecutive turns with no branch point collapse into one
+  node, which expands on zoom.
+- **Hover:** grows slightly and shows the first few lines of body text plus larger previews.
+  A **◧** button appears top-right.
+- **Click:** full-screen chat at that point (§5).
+- **◧:** half-screen. The chat opens as a column on the left half, and the canvas stays live on the right.
+  Zooming or clicking another node there replaces the right half with that chat (two-chat compare).
+
+### 4.3 Search and pruning
+
+The search bar sits top-left. Matching is **semantic plus exact**: BM25 (FTS5) and kNN over node
+embeddings from a small local embedding model, merged; a local LLM can optionally re-rank the top hits.
+A node's match test covers its own blocks, including tool outputs and code.
+
+For each node $n$: $\text{hit}(n)$ is true if $n$ matches, and $\text{live}(n)$ is true if $n$ or
+any descendant matches.
+
+| State | Condition | Drawn as |
+|---|---|---|
+| **Match** | $\text{hit}(n)$ | Normal node, match highlighted |
+| **Path** | $\text{live}(n) \wedge \neg\text{hit}(n)$ | Compact, grey, title only (keeps the route to matches) |
+| **Dead head** | $\neg\text{live}(n)$, parent live (or root) | Grey, title only, no graphics, starting a dead branch |
+| **Dead tail** | $\neg\text{live}(n)$, parent dead | Grey square **nodule** on a thin grey line (a "dead twig"); hover shows its title |
+
+- **Density is kept constant.** Dead branches shrink to thin lines and lanes are re-packed, so matching
+  branches move next to each other. Layout changes animate (positions tween, about 200 ms, interruptible).
+- Search runs as you type, debounced. Clearing it animates back to the full tree.
+
+### 4.4 Zoom and gestures
+
+- Pinch on the trackpad, or ⌘/Ctrl+scroll, zooms smoothly around the cursor. Two-finger scroll pans.
+  **Axis snap:** a scroll within about 17° of horizontal or vertical moves along that axis only; other
+  directions pan diagonally (a setting).
+- **Semantic zoom:** detail grows with scale (title → body lines → full messages).
+
+### 4.5 Timeline mode
+
+The **timeline** checkbox, top-left under search, changes the layout:
+
+- **Vertical position = time order** across all visible columns. Earlier is higher, as within a chat.
+- **Horizontal grey grid lines** mark timestamps, with a monospace date/time label *in* the line (the line
+  is broken around the text).
+- **Compressed time over the visible columns only.** The rows are the sorted, de-duplicated timestamps of
+  nodes in columns currently in view (plus a margin). Each row is one fixed row height, so gaps don't scale
+  with elapsed time. When a column with nodes at in-between times scrolls into view horizontally, rows
+  open to fit them. The row under the cursor stays still during that relayout.
+- **Time scrubber:** a text box under the checkbox (shown only in timeline mode) displays the date/time
+  under the mouse. Scrolling while over the box scrubs fast through time. The canvas snaps row by row, with
+  a **haptic tick** at each timestamp passed (needs the native shell, §8).
+
+---
+
+## 5. Entering a node (zoom-to-chat)
+
+Zooming far enough into a node turns it into the full chat. This is one continuous gesture:
+
+- **Progress** $p = \text{clamp}\big((s - s_0)/(s_1 - s_0),\,0,\,1\big)$, where $s$ is the on-screen
+  width of the node under the cursor divided by its rest width. $s_0$ is where morphing starts and $s_1$
+  is about the node filling the viewport width minus side margins.
+- **The morph follows $p$ directly** while fingers are down: the node's box interpolates towards the chat
+  column, the summary cross-fades into messages scrolled to that node, and the canvas dims (opacity
+  $\approx 1 - 0.6p$).
+- **On release:** if $p \ge 0.5$, spring to fully entered; otherwise spring back to the node. The spring
+  starts at the gesture's release speed. One gesture can run straight from canvas zoom into the chat,
+  with no second gesture.
+- **Entered state:** the chat is an infinite vertical column (scrolling off the top and bottom of the
+  screen) over the dimmed canvas, with gaps left and right where the canvas shows through. Only the
+  **wires of branches leaving this chat** are drawn there. Each wire starts at its branch-point message
+  and moves as the chat scrolls. Hovering a wire shows that branch's first-node title; clicking it
+  switches to that branch.
+- **Exit:** a pinch-out gesture reverses the morph, also tied to the fingers. The chat collapses to the
+  node **currently scrolled to**, which may differ from where you entered. If a search is active and
+  that node is a dead nodule, it collapses into the nodule.
+- Esc and a close button exit too, as a timed animation.
+- **Gesture-end detection:** the web layer gets pinch as Ctrl+wheel events with no "ended" phase. The
+  native shell supplies the begin, changed and ended phases of magnify and scroll events (§8). The web
+  fallback treats about 120 ms with no events as release.
+
+---
+
+## 6. Sidebars
+
+- **Git history** (toggle): the commit graph of the current repository, with commit messages as nodes,
+  parents as edges and branch lanes. It uses the same layout engine, so in timeline mode it is
+  timestamp-aligned and scroll-synced with the chat columns, showing which conversation produced which
+  commit. Clicking a commit opens its diff.
+  - *Built (M8 part):* the repository is the one the chat in view worked in (a session's `cwd`, worktrees
+    counted as their repository), or one picked. Commits link to the turn that made them: the sha a
+    `git commit`/`cherry-pick`/`merge` call printed, else the commit's subject inside such a call's
+    command, made while it ran (agents usually commit with `-q`). Linked commits show the chat; cards
+    that committed show `⎇ sha`. In timeline mode the commits in the time span of the chats in view
+    become rows of the canvas's timeline, so a commit sits between the turn that made it and the next.
+- **Connections** (§2.2) and **Sources** (adapters, §1.4).
+
+---
+
+## 7. Non-chat trees
+
+Any adapter that yields timestamped nodes appears as columns. The first two:
+
+- **Markdown notebooks:** timestamped headings become a column, and entering a node opens the markdown
+  editor at that heading. Edits made there save to the `.md` file, the source of truth, and the node
+  refreshes.
+- **Git:** see §6.
+
+Later sources: Jupyter or marimo runs, Zotero annotations, Lean proof attempts.
+
+---
+
+## 8. Architecture
+
+```mermaid
+flowchart LR
+  subgraph NATIVE ["Native shell (Tauri 2, Rust)"]
+    GES[Trackpad phases + haptics<br/>NSEvent magnify/scroll, NSHapticFeedbackManager]
+    FS[File watch, JSONL store, blobs]
+    IDX[SQLite: FTS5 + vectors + layout cache]
+    PROC[Agent processes: ACP stdio, claude -p, codex]
+  end
+  subgraph WEB ["Web UI (React + TS)"]
+    CANVAS[Canvas renderer<br/>DOM nodes in one transformed layer + SVG/Canvas wires, virtualized]
+    LAYOUT[Lane layout + timeline rows<br/>pure functions, web worker]
+    CHAT[Chat column: CodeMirror 6, markdown, KaTeX]
+    EDIT[Code editor + runners]
+  end
+  EMB[Local models via OpenAI-compatible endpoint<br/>embeddings, summaries, re-rank]
+  FS --> IDX --> LAYOUT --> CANVAS
+  GES --> CANVAS
+  CHAT <--> PROC
+  IDX <--> EMB
+```
+
+- **Host: a Tauri app.** It is light, and only a native shell gives trackpad gesture phases and haptics
+  (§4.5, §5). An Obsidian plugin is a later integration through the markdown adapter, not the host. The
+  UI stays a standalone React package so it can also run as a Claude Code mod pane or a JupyterLab panel.
+- **Own layout engine.** Columns and lanes are deterministic (git-graph style), so no general graph
+  layout (ELK or dagre) is needed. Layout is a pure function of (tree, search state, timeline mode,
+  visible columns), which keeps animation and tests simple.
+- **Rendering:** nodes are DOM elements (crisp text, selectable, accessible) inside one CSS-transformed
+  container. Wires are drawn on SVG or a canvas. Off-screen nodes are virtualized; beyond a node count
+  **(measure)**, distant nodes fall back to a canvas drawing.
+- **Local models** (summaries, embeddings, re-rank) go through one OpenAI-compatible endpoint setting.
+  The default is a small local model, loaded only when needed (24 GB memory budget).
+
+---
+
+## 9. Milestones
+
+| # | Deliverable | Done when |
+|---|---|---|
+| 1 | Store, plus Claude Code and ChatGPT-export importers, plus a CLI `pt ls/show/context` | `pt context <id>` reproduces the exact path; import → export round-trips |
+| 2 | Static canvas: columns, lanes, node cards, pan/zoom, hover, click to full screen | 1,000-node import renders at 60 fps |
+| 3 | Chat: send/receive through the plain `claude -p` binary, an Ollama model and one API; model dropdown; edit → branch | Switching model mid-chat produces a correct replayed branch with its transform recorded |
+| 4 | Search: FTS5 + embeddings, pruning states, animated re-pack | Dead-twig rendering and density compaction on a 500-node corpus |
+| 5 | Zoom-to-chat morph with native gesture phases; wires in the entered view | Continuous enter/exit with release snapping; feels like Mission Control |
+| 6 | Sticky notes; `</>` code view and branch-to-editor | Dismissed sticky stays in the tree; tweaked agent code reruns under the same RunSpec |
+| 7 | Timeline mode: rows, grid labels, scrubber with haptics | Columns entering view open the time gaps smoothly |
+| 8 | Git sidebar; markdown-notebook adapter; ACP connections screen | Commit and notebook columns aligned in timeline mode |
+
+---
+
+## 10. Open decisions and risks
+
+1. **Claude subscription path.** Plain `claude -p` + `--resume`/fork is clearly allowed but gives
+   limited context control (no raw message edits). Raw edits on Claude need an API key. Show this
+   per backend in the UI rather than hiding it.
+2. **Replay fidelity across providers.** Thinking blocks, tool schemas and images differ between
+   providers. Define the conversion rules per provider pair, test them, and always record what was
+   changed.
+3. **Summary quality and cost.** Hundreds of nodes need cheap, dense titles. Generate them lazily as
+   nodes enter the viewport, with a small local model, and cache the result per node id (stable, because
+   the store is append-only).
+4. **Gesture fidelity on the web.** Without the native shell's phases, release detection is heuristic.
+   Decide early whether the web build is supported or native-only.
+5. **Timeline relayout stability.** Rows appearing as columns scroll in must not jump the content under
+   the cursor. Anchor the relayout on the row under the cursor and animate everything else.
+6. **Scale.** Large imports (thousands of chats) need virtualization and incremental indexing from day one.
+7. **Privacy.** Everything stays local by default. API calls send only the context the user chose,
+   which is visible in the turn-picker.
+
+---
+
+## 11. Findings from building milestone 1 (2026-12-06)
+
+Checked against 90 real Claude Code sessions (33k message nodes).
+
+1. **Core in TypeScript, not Rust.** The store, importers, context and index are a TS package run by Node 24
+   (built-in `node:sqlite` has FTS5; no native dependencies). The CLI, tests, a web worker and a Node
+   sidecar for the Tauri shell can share it. Port to Rust only if profiling says so.
+2. **Ids are deterministic for imports.** ULID time = the event's timestamp; the random part is a hash of
+   (adapter, source id). Re-importing is idempotent, and the same Claude Code line copied into a forked
+   session gets the same node id in both trees (a basis for linking forks later).
+3. **The source file is kept verbatim** as chunks (blobs), and nodes point to their line. Export is then
+   byte-identical, and survives Claude Code deleting old sessions. Cost: the store is about the size of
+   `~/.claude/projects` plus ~25 %.
+4. **A tree is a session file, not a `sessionId`.** Forks copy earlier lines, `sessionId` included, into a
+   new file, and a moved project leaves the same file under two project folders. Tree id =
+   `cc_<file stem>~<hash of project folder>`.
+5. **Most uuid-chain lines are not messages** (attachments, hook summaries, titles, request logs). They are
+   pass-through links. `compact_boundary` starts a new chain via `logicalParentUuid` and becomes a
+   compaction node; `context(n)` stops there, while the canvas still follows the full ancestry.
+6. **Parallel tool calls break "context = ancestry".** One API message is written as a chain of lines,
+   and each result hangs off the line of its own call; calls can also stream one at a time or mix both.
+   Plain ancestry then misses results (1,552 false branches in the real data, and invalid replays). The
+   importer chains every line of the message that is not an ancestor of its last line after it (calls,
+   then results). The source parent is kept in `meta.source_parent`; a fix that arrives after a live
+   import is a `meta` event with `parents`. Result: 0 false branches, the 11 real edit branches intact,
+   every replayed Anthropic request well-formed.
+7. **Logs can lack a tool result** (a call cancelled mid-batch). Replay inserts an explicit
+   `[no result recorded]` error result and records it in the transform.
+8. **The exact request is not reconstructible from message lines alone:** Claude Code injects reminders
+   and attachments. `api-request-blob` lines hold what was sent; using them is a later fidelity step.
+9. **Not yet checked on real data:** the ChatGPT importer (tested on a hand-made export with an edit
+   branch, a code tool call and missing timestamps).
+
+## 12. Findings from building milestone 2 (2026-12-06)
+
+On the same data: 90 trees, 999 cards.
+
+1. **A card is a turn**: a user prompt and everything up to the next prompt, split at branch points;
+   a compaction boundary and its summary are one card. Collapsing whole linear runs into one node (§4.2)
+   would make a 200-turn session a single card; that belongs to semantic zoom later.
+2. **Rows are depth, not time.** A turn sits one row below its parent, so a branch starts beside the
+   turn after its branch point (§4.1). Time order is timeline mode's job (§4.5).
+3. **The main lane follows the child with the most descendants,** not the earliest. Otherwise every
+   "API Error: computer went to sleep" stub kept the lane and pushed the real conversation one lane
+   right each time (4 lanes → 2 in one session).
+4. **Card ids are `tree/first-node`**: node ids repeat across trees by design (§11.2), and the
+   duplicates made the layout loop. The layout also guards against repeated ids.
+5. **Rendering:** cards are DOM, culled to 1.5 screens around the view; wires and dots are one SVG
+   with zero size and `overflow: visible` (a world-sized SVG, ~39,000 × 15,000 px, crashed the tab).
+   The view transform is written to the DOM directly; React re-renders only when the visible set or
+   zoom band changes. Measured: ~70 fps sustained while panning and zooming over all 999 cards
+   (worst frame 25–33 ms warm; 158 ms once, cold). Layout of all cards: 2 ms.
+6. **Not done yet:** semantic zoom beyond "cards drop their text when far" (no expansion into
+   individual messages), horizontal snap to the column grid (§4.4), pinning columns from the UI,
+   local-model titles (titles are the prompt's first line).
+
+## 13. Duplicate trees and sessions started by agents (2026-12-06)
+
+1. **Duplicates were copies of the same conversation.** A fork or resume writes a new session file that
+   starts with a copy of its original (2,313 shared messages in one case); a moved project leaves the same
+   file under two project folders. Node ids are deterministic, so copies are the same nodes: trees
+   sharing nodes now merge into one column, and a fork is a branch where it diverged. The primary tree
+   is the one whose root line carries its own session id (a fork's copied root keeps the original's).
+   91 trees → 84 conversations; 999 → 808 cards.
+2. **Most 1-message sessions were started by agents, not by the user:** subagents (the Agent tool,
+   `<session>/subagents/agent-<id>.jsonl`), headless `claude -p` runs (connection tests, jupyter-vybe's
+   code generation). They hang off the turn that started them as side branches with dashed wires and
+   a "↳ subagent" / "↳ claude -p" label, never taking the parent's lane:
+   - subagent: exact, the Agent call's result records the agent id (26 linked);
+   - `claude -p`: exact when a shell command running at the time contains the run's prompt (3);
+     otherwise the shortest agent-like shell call (claude, pytest, vybe, jupyter, tests) running when
+     the session began, shown as "claude -p?" (20; all landed on jupyter-vybe development turns).
+   95 columns → 38.
+3. **Left as columns:** headless runs nothing in the store was running at the time (jupyter-vybe's
+   server called them on its own, 6 on 2026-11-28), and sessions the user started.
+4. Session facts (file stem, entrypoint, cwd, root session ids, spawned agent ids) are stored as tree
+   meta at import (`meta.cc`); re-importing adds them to existing stores.

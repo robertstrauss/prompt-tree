@@ -1,0 +1,4 @@
+node_modules/
+.prompt-tree/
+.DS_Store
+packages/web/dist/
