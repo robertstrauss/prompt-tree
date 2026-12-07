@@ -416,3 +416,11 @@ span.src-el > .src-bar { top: -24px; right: auto; left: 0; }
 .ep-out pre { margin: 0; padding: 8px 10px; font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; max-height: 320px; overflow: auto; }
 .ep-preview .md table { border-collapse: collapse; }
 .ep-preview .md td, .ep-preview .md th { border: 1px solid var(--line); padding: 3px 8px; }
+
+/* ✎ on a prompt or a reply (retype it into a new branch) */
+.msg { position: relative; }
+.msg .msg-edit { position: absolute; top: -2px; right: -8px; width: 24px; height: 24px; border-radius: 6px; border: 1px solid transparent;
+  background: #fffdf8cc; color: #9a958a; display: grid; place-items: center; opacity: 0; cursor: pointer; padding: 0; }
+.msg:hover .msg-edit { opacity: 1; }
+.msg .msg-edit:hover { color: var(--accent); border-color: var(--line, #ddd8cc); background: #fff; }
+.ep-msg { padding: 4px 8px; }

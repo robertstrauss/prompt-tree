@@ -88,14 +88,14 @@ export function Composer({ draftKey, defaultModel, atEnd, dismissable, autoFocus
         <select value={model} title="Agent and model to send to"
           onChange={e => { setModel(e.target.value); save(S.current.text, e.target.value) }}>
           {list?.filter(a => a.available || a.name === agentOf(model) || a.id === 'claude-code').map(a => (
-            <optgroup key={a.id} label={a.available ? a.name : `${a.name} (${a.id === "claude-code" ? "not found on PATH" : "not running"})`}>
+            <optgroup key={a.id} label={a.available ? a.name : `${a.name} (${a.id === "claude-code" ? "not found on PATH" : a.hint ?? "not running"})`}>
               {models.filter(m => m.agent === a.name).map(m => <option key={m.id} value={m.id}>{m.label}{m.id === defaultModel ? ' · this chat' : ''}</option>)}
             </optgroup>
           ))}
           {!list && <option value={model}>{model.replace(/^claude-/, '')}</option>}
         </select>
         {error && <span className="composer-err">{error}</span>}
-        {unavailable && <span className="composer-err">{chosen!.id === 'claude-code' ? 'claude not found' : `${chosen!.name} isn't running`}</span>}
+        {unavailable && <span className="composer-err">{chosen!.id === 'claude-code' ? 'claude not found' : chosen!.hint === 'no API key' ? `${chosen!.name}: no API key` : `${chosen!.name} isn't available`}</span>}
         <span className="composer-hint">{branch ? (atEnd ? 'another model: sends as a branch' : 'sends as a new branch from here') : ''}</span>
         <button className="send" disabled={!text.trim() || busy || !!unavailable} onClick={send}
           title={branch ? 'Branch: send with only the context above (⌘↵)' : 'Send (⌘↵)'}>{branch ? BRANCH : ARROW}</button>

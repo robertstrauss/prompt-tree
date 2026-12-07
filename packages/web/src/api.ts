@@ -99,7 +99,7 @@ export function when(ts: string): string {
 
 // ---- sending prompts, drafts ------------------------------------------------------------------
 
-export interface Agent { id: string; name: string; available: boolean; models: { id: string; label: string }[] }
+export interface Agent { id: string; name: string; available: boolean; hint?: string; models: { id: string; label: string }[] }
 export async function getAgents(): Promise<Agent[]> {
   const r = await get('/api/agents')
   if (!r.ok) throw await failure(r, 'agents')

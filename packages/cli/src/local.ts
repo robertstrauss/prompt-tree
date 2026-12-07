@@ -1,31 +1,45 @@
 // Local models (SPEC §1.3 case 2, §2.2): any OpenAI-compatible endpoint on its default port (Ollama,
-// LM Studio, llama.cpp / mlx servers, or PT_OPENAI_BASE). The path to the turn is replayed as messages
+// LM Studio, llama.cpp / mlx servers, or PT_OPENAI_BASE), and keyed OpenAI-compatible APIs (OpenAI,
+// OpenRouter; keys from the environment or prompt-tree's keychain items, see keys.ts). The path to the turn is replayed as messages
 // (toOpenAI); the prompt and the reply are written to the store as new nodes under that turn, so a reply
 // is always a branch of the tree it came from, and what the replay changed is recorded on the prompt.
 import { ulid, toOpenAI, path, type Node, type Store, type Tree, type Block } from '../../core/src/mod.ts'
 import { newRun, type Run } from './agent.ts'
+import { apiKey } from './keys.ts'
 
-export interface Endpoint { id: string; name: string; base: string }
+export interface Endpoint {
+  id: string; name: string; base: string
+  /** A cloud API: its key (none: not offered), and which of its models are chat models. */
+  key?: () => string | undefined; chat?: (model: string) => boolean
+}
 export const ENDPOINTS: Endpoint[] = [
   { id: 'ollama', name: 'Ollama', base: 'http://127.0.0.1:11434/v1' },
   { id: 'lmstudio', name: 'LM Studio', base: 'http://127.0.0.1:1234/v1' },
   { id: 'llamacpp', name: 'llama.cpp / mlx', base: 'http://127.0.0.1:8080/v1' },
-  ...(process.env.PT_OPENAI_BASE ? [{ id: 'custom', name: 'OpenAI-compatible', base: process.env.PT_OPENAI_BASE.replace(/\/$/, '') }] : []),
+  ...(process.env.PT_OPENAI_BASE ? [{ id: 'custom', name: 'OpenAI-compatible', base: process.env.PT_OPENAI_BASE.replace(/\/$/, ''),
+    key: () => apiKey('custom', 'PT_OPENAI_KEY') ?? '' }] : []),
+  { id: 'openai', name: 'OpenAI API', base: 'https://api.openai.com/v1', key: () => apiKey('openai', 'OPENAI_API_KEY'),
+    chat: m => /^(gpt-|o\d|chatgpt-)/.test(m) && !/(audio|realtime|tts|transcribe|image|search)/.test(m) },
+  { id: 'openrouter', name: 'OpenRouter', base: 'https://openrouter.ai/api/v1', key: () => apiKey('openrouter', 'OPENROUTER_API_KEY') },
 ]
+const auth = (e: Endpoint): Record<string, string> => { const k = e.key?.(); return k ? { authorization: `Bearer ${k}` } : {} }
 
-export interface LocalAgent { id: string; name: string; available: boolean; models: { id: string; label: string }[] }
+export interface LocalAgent { id: string; name: string; available: boolean; hint?: string; models: { id: string; label: string }[] }
 let cache: { at: number; list: LocalAgent[] } | null = null
 
 /** What each endpoint serves now (cached for 10 s). Models are `<endpoint>/<model>`. */
 export async function discover(): Promise<LocalAgent[]> {
   if (cache && Date.now() - cache.at < 10_000) return cache.list
   const list = await Promise.all(ENDPOINTS.map(async e => {
+    const hint = e.key ? 'no API key' : 'not running'
+    if (e.key && e.key() === undefined) return { id: e.id, name: e.name, available: false, hint, models: [] }
     try {
-      const r = await fetch(`${e.base}/models`, { signal: AbortSignal.timeout(800) })
+      const r = await fetch(`${e.base}/models`, { headers: auth(e), signal: AbortSignal.timeout(e.key ? 4000 : 800) })
+      if (!r.ok) throw new Error(String(r.status))
       const j = await r.json() as { data?: { id: string }[] }
-      const models = (j.data ?? []).map(m => m.id).filter(m => !/embed/i.test(m)).sort().map(m => ({ id: `${e.id}/${m}`, label: m }))
+      const models = (j.data ?? []).map(m => m.id).filter(m => !/embed/i.test(m) && (e.chat?.(m) ?? true)).sort().map(m => ({ id: `${e.id}/${m}`, label: m }))
       return { id: e.id, name: e.name, available: true, models }
-    } catch { return { id: e.id, name: e.name, available: false, models: [] } }
+    } catch (x) { return { id: e.id, name: e.name, available: false, hint: e.key ? `key not accepted or unreachable (${(x as Error).message})` : hint, models: [] } }
   }))
   cache = { at: Date.now(), list }
   return list
@@ -66,7 +80,7 @@ export function startLocalRun(r: LocalReq): Run {
     let text = '', thinking = '', usage: unknown
     try {
       const res = await fetch(`${ep.base}/chat/completions`, {
-        method: 'POST', headers: { 'content-type': 'application/json' },
+        method: 'POST', headers: { 'content-type': 'application/json', ...auth(ep) },
         body: JSON.stringify({ model: name, messages, stream: true, stream_options: { include_usage: true } }),
       })
       if (!res.ok || !res.body) throw new Error(`${ep.name}: ${res.status} ${(await res.text().catch(() => '')).slice(0, 300)}`)

@@ -22,7 +22,7 @@ export interface Turn {
   tools: number
   kind: 'prompt' | 'reply' | 'compact' | 'root'
   /** Set on the first turn of a session another agent started: how it was linked to its parent turn. */
-  spawn?: 'agent' | 'cli' | 'cli?'
+  spawn?: 'agent' | 'cli' | 'cli?' | 'seed'
   /** A side question asked about a passage of the turn above (SPEC §3.1); dismissed: no longer shown
    *  beside the chat, but still a branch. */
   sticky?: { quote: string; dismissed?: boolean }
@@ -32,6 +32,19 @@ export interface Turn {
 export const stickyPrompt = (quote: string, question: string) => `${quote.trim().split('\n').map(l => `> ${l}`).join('\n')}\n\n${question}`
 /** The question of a sticky note's prompt (the quote taken off). */
 export const stickyQuestion = (md: string) => md.replace(/^(?:>[^\n]*\n)+\n?/, '').trim()
+
+/** Claude Code continuing a conversation it did not write (§1.3 case 3): a new session whose first
+ *  prompt is the conversation so far as a transcript, then the prompt. */
+export const SEED_OPEN = '<prior-conversation>', SEED_CLOSE = '</prior-conversation>'
+export const seedPrompt = (transcript: string, prompt: string) =>
+  `${SEED_OPEN}\nThe conversation so far, from another model or edited by the user. Continue from it.\n\n${transcript.trim()}\n${SEED_CLOSE}\n\n${prompt}`
+/** A seeded prompt split into the transcript it carried and the prompt itself (no seed: just the prompt). */
+export function splitSeed(md: string): { seed?: string; prompt: string } {
+  if (!md.startsWith(SEED_OPEN)) return { prompt: md }
+  const end = md.lastIndexOf(SEED_CLOSE)
+  if (end < 0) return { prompt: md }
+  return { seed: md.slice(SEED_OPEN.length, end).trim(), prompt: md.slice(end + SEED_CLOSE.length).trim() }
+}
 
 export type Visual =
   | { k: 'image'; node: NodeId; blob: BlobRef; mime?: string }
@@ -141,10 +154,11 @@ function textOf(n: Node): string {
 
 /** Strip harness noise (system reminders, command wrappers) and fold to one line. */
 export function oneLine(s: string, max: number): string {
-  s = s.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, ' ')
+  s = s.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, ' ').replace(/^<prior-conversation>[\s\S]*<\/prior-conversation>/, ' ')
     .replace(/<(command-name|command-message|command-args|local-command-stdout)>([\s\S]*?)<\/\1>/g, (_, tag, v) => tag === 'command-name' ? v : tag === 'command-args' ? v : ' ')
     .replace(/<[^>]{1,40}>/g, ' ')
     .replace(/^#{1,6}\s+/gm, '')                       // markdown heading marks
+    .replace(/(\*\*|__)(?=\S)([^\n]*?\S)\1/g, '$2').replace(/(^|[\s(])[*_](?=\S)([^*_\n]*?\S)[*_](?=$|[\s).,;:!?])/g, '$1$2')   // emphasis marks
     .replace(/\s+/g, ' ').trim()
   return s.length > max ? s.slice(0, max - 1) + '…' : s
 }

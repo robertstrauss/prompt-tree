@@ -5,7 +5,7 @@ every model lives in one **append-only, timestamped DAG**. It is shown as neat, 
 on a zoomable canvas. You can search it, prune it to what's relevant, and zoom straight into any
 node to keep chatting from it.
 
-Status: draft spec, 2026-12-05; milestones 1–2 built 2026-12-06 (see §11–12); ideas for later in §14. Items marked **(verify)** are assumptions to check before building.
+Status: draft spec, 2026-12-05; milestones 1–2 built 2026-12-06 (see §11–12), milestone 3 on 2026-12-07 (notes in §1.3, §2.2, §2.3); ideas for later in §14. Items marked **(verify)** are assumptions to check before building.
 
 ---
 
@@ -90,6 +90,12 @@ interface RunSpec { runtime: 'python' | 'pyodide' | 'js' | 'shell' | 'wolfram' |
 3. **Seeded prompt** for agents that can't take a message list (CLI agents without a resume for foreign
    history): the path is rendered as a compact transcript in the first prompt. The node is flagged
    `replayed: 'seeded'`.
+   - *Built (Claude Code):* sending with Claude from a turn Claude Code did not write (a local model's or
+     API reply, an edit) starts `claude -p --session-id <new>` in the session's folder, the first prompt
+     being `<prior-conversation>` + `transcript(path)` + `</prior-conversation>` + the prompt. Instead of a
+     node flag, the new session's tree gets `meta.seeded_from: {tree, node}`, and the forest links its
+     first turn to that turn (`spawn: 'seed'`, "↳ Claude Code" on the card). The chat shows the
+     transcript folded; titles leave it out.
 
 Cache `context(n)` keyed by node id. Because the store is append-only, a node's ancestry never changes.
 
@@ -140,6 +146,14 @@ connecting the rest:
   tokens. ACP adapters built on the Agent SDK are a grey area for subscription logins **(verify)**, so
   the subscription path is the plain binary (`claude -p --output-format stream-json`, `--resume`).
   ChatGPT logins are fine through Codex or "Sign in with ChatGPT" **(verify current terms)**.
+- *Built (M3):* the Anthropic API (`anthropic/<model>`, the official SDK, streamed, adaptive thinking
+  shown summarised, server-side refusal fallback on, tool calls from Claude Code replayed with their
+  tools declared and `tool_choice: none`), and OpenAI and OpenRouter (`openai/…`, `openrouter/…`,
+  keyed `chat/completions`). Keys: an environment variable (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
+  `OPENROUTER_API_KEY`), an `ant auth login` profile for Anthropic, or prompt-tree's own keychain item,
+  `security add-generic-password -s prompt-tree -a <anthropic|openai|openrouter> -w`. Only those items
+  are read. The connections screen itself is not built: the model dropdown shows each provider, with
+  "no API key" when there is none.
 
 ### 2.3 Editing turns
 
@@ -148,6 +162,9 @@ connecting the rest:
   branch from it. The original stays put.
 - For agents that keep their own history (CLI agents), editing an earlier turn forks: native fork-resume
   where the agent supports it, otherwise a seeded replay of the edited path. The UI shows which happened.
+- *Built:* ✎ on a prompt puts its text in the "branch here" composer where it was sent (above it), so
+  sending makes the new branch with any model; ✎ on a reply opens it in the editor pane (§2.4) as
+  Markdown, saved as a sibling. Claude Code continues from an edited reply through a seeded prompt (§1.3).
 - **Compaction is a branch too.** "Compact from here" makes a node whose content replaces its ancestors'
   context with a summary. Its context is just that node, but it still links to the full path. A
   turn-picker lets you tick which turns are kept verbatim, summarised or dropped. The choice is saved in

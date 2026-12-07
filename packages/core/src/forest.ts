@@ -118,7 +118,9 @@ export function graph(trees: Tree[]): Graph {
     const root = rootTurn.get(g)
     if (!root) continue
     let link: string | undefined, how: GraphTurn['spawn']
-    if (f.subagent) {
+    const seeded = t.meta.seeded_from as { tree: string; node: NodeId } | undefined
+    if (seeded) { link = turnAt(seeded.tree, seeded.node); how = 'seed' }
+    else if (f.subagent) {
       for (const o of trees) {
         const at = (o.meta.cc as SessionFacts | undefined)?.agents?.[f.subagent]
         if (!at || groupOf.get(o.info.id) === g) continue

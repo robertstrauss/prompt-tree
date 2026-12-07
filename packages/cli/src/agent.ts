@@ -1,10 +1,11 @@
 // Sending a prompt (SPEC §1.3 case 1, §2.2): through the plain `claude` binary only, resuming the
 // session the turn came from. Continuing at the end of a session appends to it; branching (from an
 // earlier turn, or with another model) copies the session's lines up to that turn into a new session
-// file and resumes that, so the original stays as it was and the importer sees a fork.
+// file and resumes that, so the original stays as it was and the importer sees a fork. A turn Claude
+// Code did not write (a local model's, an edit) is continued in a new session seeded with a transcript.
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, delimiter, dirname, join } from 'node:path'
 
@@ -113,6 +114,61 @@ export function startRun(r: SendReq, sync: (file: string) => string | undefined)
     let turn: string | undefined
     try { turn = sync(s.file) } catch { /* reported below */ }
     run.finish({ code, turn, error: e ? e.message : code ? err.trim().split('\n').slice(-6).join('\n') || `exit ${code}` : undefined })
+  }
+  child.on('error', e => finish(null, e))
+  child.on('close', code => finish(code))
+  return run
+}
+
+// ---- seeded: Claude Code continuing a conversation it did not write (§1.3 case 3) -----------------
+
+const projectsDir = () => join(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude'), 'projects')
+/** Where `claude` writes session `id` run in `cwd` (its project folder is the path with every other
+ *  character made a dash); failing that, wherever a file of that name turns up. */
+export function sessionFile(id: string, cwd: string): string | undefined {
+  const guess = join(projectsDir(), cwd.replace(/[^a-zA-Z0-9]/g, '-'), `${id}.jsonl`)
+  if (existsSync(guess)) return guess
+  try {
+    for (const d of readdirSync(projectsDir())) { const f = join(projectsDir(), d, `${id}.jsonl`); if (existsSync(f)) return f }
+  } catch { /* no projects folder yet */ }
+  return undefined
+}
+
+export interface SeedReq { prompt: string; cwd?: string; model: string }
+
+/** A new `claude -p` session (a known id) whose first prompt is `prompt` (the transcript, then the
+ *  user's prompt). `found(file)` is called once its session file exists, before each sync. */
+export function startSeededRun(r: SeedReq, sync: (file: string) => string | undefined, found: (file: string) => void): Run {
+  if (!CLAUDE_MODELS.some(m => m.id === r.model) && !/^claude-[\w.-]+$/.test(r.model)) throw new Error('unknown model')
+  const sessionId = randomUUID()
+  const cwd = r.cwd && existsSync(r.cwd) ? r.cwd : homedir()
+  const run = newRun(''), emit = run.emit
+  emit(JSON.stringify({ type: 'pt_start', branch: true, seeded: true }))
+  const child = spawn(bin(), ['-p', '--session-id', sessionId, '--model', r.model, '--output-format', 'stream-json', '--verbose'],
+    { cwd, stdio: ['pipe', 'pipe', 'pipe'], env: process.env })
+  child.stdin.end(r.prompt)
+  let buf = '', err = '', file: string | undefined
+  const step = () => {
+    if (!file) { file = sessionFile(sessionId, cwd); if (!file) return undefined; run.file = file; found(file) }
+    return sync(file)
+  }
+  child.stdout.setEncoding('utf8')
+  child.stdout.on('data', (d: string) => {
+    buf += d
+    let i
+    while ((i = buf.indexOf('\n')) >= 0) { const l = buf.slice(0, i).trim(); buf = buf.slice(i + 1); if (l) emit(l) }
+  })
+  child.stderr.setEncoding('utf8')
+  child.stderr.on('data', (d: string) => { err = (err + d).slice(-4000) })
+  const tick = setInterval(() => { try { step() } catch { /* mid-write */ } }, 1500)
+  const finish = (code: number | null, e?: Error) => {
+    if (run.done) return
+    clearInterval(tick)
+    if (buf.trim()) emit(buf.trim())
+    let turn: string | undefined
+    try { turn = step() } catch { /* reported below */ }
+    const why = e ? e.message : code ? err.trim().split('\n').slice(-6).join('\n') || `exit ${code}` : !file ? 'the session file did not appear' : undefined
+    run.finish({ code, turn, error: why })
   }
   child.on('error', e => finish(null, e))
   child.on('close', code => finish(code))

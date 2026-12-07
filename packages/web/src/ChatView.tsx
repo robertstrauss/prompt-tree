@@ -9,7 +9,7 @@ import { blobUrl, getPath, modelBadge, runEvents, sendPrompt, setSticky, when, t
 import { Composer } from './Composer.tsx'
 import { drafts, useDrafts } from './drafts.ts'
 import type { Block } from '../../core/src/types.ts'
-import { oneLine } from '../../core/src/turns.ts'
+import { oneLine, splitSeed } from '../../core/src/turns.ts'
 import { Md } from './md.tsx'
 import { EditCtx, Src, imageFormat, type EditOpen } from './Source.tsx'
 import { EditorPane } from './EditorPane.tsx'
@@ -43,6 +43,9 @@ const modelOf = (b: { nodes: PathNode[] }) => b.nodes.findLast(n => n.actor?.mod
 
 interface Bubble { key: string; turn?: Turn; nodes: PathNode[] }
 const EditOpener = createContext<((e: EditOpen) => void) | null>(null)
+/** Retyping a message (SPEC §2.3): a prompt goes back into a composer where it was sent (a new branch
+ *  when sent); a reply opens in the editor pane, saved as a sibling. */
+const PromptEditor = createContext<((index: number, text: string) => void) | null>(null)
 const hash = (s: string) => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return (h >>> 0).toString(36) }
 const lerp = (a: DOMRect, b: DOMRect, e: number) =>
   new DOMRect(a.x + (b.x - a.x) * e, a.y + (b.y - a.y) * e, a.width + (b.width - a.width) * e, a.height + (b.height - a.height) * e)
@@ -268,6 +271,14 @@ export function ChatView({ turn, focus, from, mode, title, turnsById, kids, sett
   const kept = useMemo(() => shown.flatMap((b, k) => (b.turn ? kids.get(b.turn.id) ?? [] : [])
     .filter(t => t.sticky && !t.sticky.dismissed).map(t => ({ t, index: first + k }))), [shown, kids, first])
   const [editing, setEditing] = useState<EditOpen | null>(null)
+  const editPrompt = (index: number, text: string) => {
+    if (index < 1 || pending) return
+    const prev = bubbles[index - 1], key = prev.turn?.id ?? prev.key
+    const had = drafts.get(key)?.text.trim()
+    drafts.save(key, key, had && had !== text ? `${had}\n\n${text}` : text, modelOf(bubbles[index]) ?? modelOf(prev) ?? '')
+    setOpened(o => new Set(o).add(key))
+    setTimeout(() => content.current?.querySelector(`.composer-slot.mid[data-after="${index - 1}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 60)
+  }
   const [ask, setAsk] = useState<{ index: number; quote: string; x: number; y: number } | null>(null)
   const openNote = (index: number, quote: string, y?: number) => {
     const b = bubbles[index], turnKey = b.turn?.id ?? b.key
@@ -386,7 +397,7 @@ export function ChatView({ turn, focus, from, mode, title, turnsById, kids, sett
       <div ref={scroller} className="chat-scroll">
         <div ref={content} className="chat-content" onMouseUp={onMouseUp}>
           <svg className="chat-wires under" width={1} height={1}>{under}</svg>
-          <EditOpener.Provider value={setEditing}>
+          <EditOpener.Provider value={setEditing}><PromptEditor.Provider value={editPrompt}>
           <div ref={col} className="chat-col">
             <div className="chat-bar">
               <span className="chat-title">{title ?? turn.title}</span>
@@ -432,7 +443,7 @@ export function ChatView({ turn, focus, from, mode, title, turnsById, kids, sett
                 onSend={(t, m, br) => send(lastIdx, t, m, br)} />
             </div>}
           </div>
-          </EditOpener.Provider>
+          </PromptEditor.Provider></EditOpener.Provider>
           <svg className="chat-wires" width={1} height={1}>{wires}</svg>
           {labels}
           {ask && <button className="ask-btn" style={{ left: Math.min(ask.x, colRight - 40), top: ask.y - 34 }} title="Ask about this passage (⌘⇧K)"
@@ -533,7 +544,7 @@ function TurnBubble({ b, index, current, focus, live, leaving, fold, onFold, onB
       </div>
       {items.map(it => it.type === 'steps'
         ? <Steps key={it.nodes[0].id} nodes={it.nodes} open={it.nodes.some(n => n.id === focus)} live={live} />
-        : <Message key={it.node.id} node={it.node} live={live} />)}
+        : <Message key={it.node.id} node={it.node} live={live} index={index} />)}
       {onBranch && <button className="branch-here" title="branch here" onClick={e => { e.stopPropagation(); onBranch() }}>{MSG}</button>}
     </div>
   )
@@ -559,12 +570,31 @@ function group(nodes: PathNode[]): Item[] {
   return out
 }
 
-function Message({ node, live }: { node: PathNode; live: boolean }) {
+const PEN = <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round"><path d="M10.5 2.5l3 3-8 8H2.5v-3z" /></svg>
+
+/** ✎ on a prompt or a reply. A prompt can only be retyped where something came before it. */
+function EditMsg({ node, index }: { node: PathNode; index: number }) {
+  const prompt = useContext(PromptEditor), open = useContext(EditOpener)
+  const texts = node.content.map((b, i) => ({ b, i })).filter(x => x.b.t === 'text') as { b: { t: 'text'; md: string }; i: number }[]
+  if (!texts.length || !node.tree) return null
+  if (node.role === 'user') {
+    if (!prompt || index < 1) return null
+    const text = texts.map(x => stripReminders(splitSeed(x.b.md).prompt)).filter(Boolean).join('\n\n')
+    return <button className="msg-edit" title="Edit this prompt: it opens where it was sent, and sending it makes a new branch" onClick={e => { e.stopPropagation(); prompt(index, text) }}>{PEN}</button>
+  }
+  if (node.role !== 'assistant' || !open) return null
+  const big = texts.reduce((a, x) => (x.b.md.length > a.b.md.length ? x : a))
+  return <button className="msg-edit" title="Edit this reply: saving makes a new branch with your version" onClick={e => {
+    e.stopPropagation(); open({ tree: node.tree!, node: node.id, block: big.i, kind: 'message', source: big.b.md })
+  }}>{PEN}</button>
+}
+
+function Message({ node, live, index }: { node: PathNode; live: boolean; index: number }) {
   if (node.kind === 'note') return <div className="divider" data-node={node.id}><span>context compacted · {when(node.ts)}</span></div>
   if (node.meta?.compact_summary) {
     return <details className="summary" data-node={node.id}><summary>summary of the earlier conversation</summary><Blocks blocks={node.content} node={node} live={live} /></details>
   }
-  return <div className={`msg ${node.role}`} data-node={node.id}><Blocks blocks={node.content} node={node} live={live} /></div>
+  return <div className={`msg ${node.role}`} data-node={node.id}><Blocks blocks={node.content} node={node} live={live} /><EditMsg node={node} index={index} /></div>
 }
 
 function Steps({ nodes, open, live }: { nodes: PathNode[]; open: boolean; live: boolean }) {
@@ -595,7 +625,12 @@ function BlockView(p: { b: Block; i: number; node: PathNode; live: boolean }) {
 
 function BlockBody({ b, i, node, live }: { b: Block; i: number; node: PathNode; live: boolean }) {
   switch (b.t) {
-    case 'text': return live ? <Md text={b.md} /> : <div className="plain">{stripReminders(b.md)}</div>
+    case 'text': {
+      const { seed, prompt } = splitSeed(b.md)
+      const body = live ? <Md text={prompt} /> : <div className="plain">{stripReminders(prompt)}</div>
+      if (!seed) return body
+      return <><details className="summary seed"><summary>the conversation so far, given to Claude Code with this prompt</summary><div className="plain">{seed}</div></details>{body}</>
+    }
     case 'image': return <Src kind="image" source="" formats={[imageFormat(blobUrl(b.blob, b.mime))]}><VisualView v={{ k: 'image', node: node.id, blob: b.blob, mime: b.mime }} tree="" /></Src>
     case 'code': return <Src kind="code" lang={b.lang} source={b.src}><pre className="code"><code>{b.src}</code></pre></Src>
     case 'thinking': return b.text ? <details className="think"><summary>thinking</summary><div className="pre">{b.text}</div></details> : <div className="think">thinking (redacted)</div>

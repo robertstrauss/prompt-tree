@@ -1,6 +1,6 @@
 // The editor pane (SPEC §2.4): an element's source beside a live preview. Code can be run where its
 // session worked; the source can be handed to an external editor (a watched file). Saving makes a
-// child of the message holding the edited version, a new branch; the original is never changed.
+// sibling of the message holding the edited version, a new branch; the original is never changed.
 import { useEffect, useRef, useState } from 'react'
 import katex from 'katex'
 import type { EditorView } from '@codemirror/view'
@@ -10,7 +10,7 @@ import { openExternal, readExternal, runCode, saveEdit, type RunOut } from './ap
 import type { EditOpen } from './Source.tsx'
 
 const RUNNABLE = /^(python|py|js|javascript|sh|bash|shell|zsh)$/i
-const NAME: Record<string, string> = { math: 'Equation', 'inline-math': 'Equation', table: 'Table', code: 'Code', widget: 'Widget' }
+const NAME: Record<string, string> = { math: 'Equation', 'inline-math': 'Equation', table: 'Table', code: 'Code', widget: 'Widget', message: 'Reply' }
 
 function Preview({ e, text }: { e: EditOpen; text: string }) {
   const math = useRef<HTMLDivElement>(null)
@@ -20,6 +20,7 @@ function Preview({ e, text }: { e: EditOpen; text: string }) {
   }, [text, e.kind])
   if (e.kind === 'math' || e.kind === 'inline-math') return <div className="ep-math" ref={math} />
   if (e.kind === 'table') return <Md text={text} plain />
+  if (e.kind === 'message') return <div className="ep-msg"><Md text={text} /></div>
   if (e.kind === 'widget') return <iframe className="ep-widget" sandbox="allow-scripts" srcDoc={text} title="widget preview" />
   return <pre className="ep-code"><code>{text}</code></pre>
 }
@@ -47,7 +48,7 @@ export function EditorPane({ e, onClose, onSaved }: { e: EditOpen; onClose: () =
   const saveRef = useRef(save); saveRef.current = save
 
   useEffect(() => {
-    const v = createEditor(host.current!, { doc: e.source, plain: true, onChange: setText, onSubmit: () => saveRef.current() })
+    const v = createEditor(host.current!, { doc: e.source, plain: e.kind !== 'message', onChange: setText, onSubmit: () => saveRef.current() })
     view.current = v
     requestAnimationFrame(() => v.focus())
     return () => v.destroy()

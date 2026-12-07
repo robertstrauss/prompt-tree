@@ -13,11 +13,12 @@ import type { DirNode } from './dirtree.ts'
 
 export const LANE_W = 560, CARD_W = CARD.w, DOT_X = 12, CARD_X = 28, GAP = 14, INDENT = 34
 const Z_MIN = 0.04, Z_MAX = 2.2, TOP = -110   // TOP: world y above the column headers       // past Z_MAX, zooming in on a card enters it
-const SPAWN_LABEL = { agent: '↳ subagent', cli: '↳ claude -p', 'cli?': '↳ claude -p?' } as const
+const SPAWN_LABEL = { agent: '↳ subagent', cli: '↳ claude -p', 'cli?': '↳ claude -p?', seed: '↳ Claude Code' } as const
 export const SPAWN_TITLE = {
   agent: 'a subagent started by the Agent tool call in the turn above',
   cli: 'a headless run started by a shell command (containing its prompt) in the turn above',
   'cli?': 'a headless run, linked by time: started while a shell command in the turn above was running',
+  seed: 'Claude Code continuing the turn above (from another model, or edited): its session began with that conversation as a transcript',
 } as const
 const FAR = 0.3                       // below this zoom, cards drop their text
 

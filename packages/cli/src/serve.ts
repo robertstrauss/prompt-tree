@@ -7,8 +7,9 @@ import { fileURLToPath } from 'node:url'
 import * as gitx from './git.ts'
 import * as agent from './agent.ts'
 import * as local from './local.ts'
+import * as anthropic from './anthropic.ts'
 import * as edit from './edit.ts'
-import { Index, Store, ancestry, claudeCode, graph, type Graph, type Tree } from '../../core/src/mod.ts'
+import { Index, Store, ancestry, claudeCode, graph, path, seedPrompt, transcript, type Graph, type Tree } from '../../core/src/mod.ts'
 
 const WEB = fileURLToPath(new URL('../../web/dist/', import.meta.url))
 const MIME: Record<string, string> = {
@@ -92,13 +93,25 @@ export function serve(store: Store, port = 4777) {
           if (p === '/api/send' && req.method === 'POST') {
             const tree = conv(String(b.tree))
             const n = tree.nodes.get(String(b.node))
-            if (local.isLocal(String(b.model))) {            // a local model: replay the path, write the reply here
+            const api = anthropic.isAnthropic(String(b.model))
+            if (api || local.isLocal(String(b.model))) {      // a local model or an API: replay the path, write the reply here
               if (!n) throw new Error('that turn is not in the store')
-              const run = local.startLocalRun({ store, tree: String(b.tree), conv: tree, anchor: n.id, text: String(b.text ?? ''), model: String(b.model),
+              const run = (api ? anthropic.startAnthropicRun : local.startLocalRun)({ store, tree: String(b.tree), conv: tree, anchor: n.id, text: String(b.text ?? ''), model: String(b.model),
                 turnOf: (t, id) => { get(t); return currentGraph().turnAt(t, id) } })
               return json(res, { run: run.id })
             }
-            if (n?.source?.adapter === 'prompt-tree') throw new Error('Claude Code can only continue its own sessions: this turn was made by a local model')
+            if (n?.source?.adapter === 'prompt-tree') {         // not Claude Code's: a new session, seeded with the conversation
+              const tid = String(b.tree), cwd = (n.meta?.cwd as string | undefined) ?? path(tree, n.id).findLast(x => x.meta?.cwd)?.meta?.cwd as string | undefined
+                ?? currentGraph().trees.find(t => t.id === tid || t.merged.includes(tid))?.cwd
+              const prompt = seedPrompt(transcript(path(tree, n.id)), String(b.text ?? ''))
+              if (!String(b.text ?? '').trim()) throw new Error('empty prompt')
+              const run = agent.startSeededRun({ prompt, cwd, model: String(b.model ?? '') }, sync, file => {
+                claudeCode.importClaudeCode(store, file)
+                const id = claudeCode.treeIdFor(file)
+                if (!get(id).tree.meta.seeded_from) { store.append(id, [{ e: 'meta', id, ts: new Date().toISOString(), set: { seeded_from: { tree: tid, node: n.id } } }]); get(id) }
+              })
+              return json(res, { run: run.id })
+            }
             if (!n?.source?.uri || !n.source.anchor || !existsSync(n.source.uri)) throw new Error('that turn has no Claude Code session file to resume')
             const run = agent.startRun({ file: n.source.uri, anchor: n.source.anchor, cwd: n.meta?.cwd as string | undefined,
               text: String(b.text ?? ''), model: String(b.model ?? ''), branch: !!b.branch }, sync)
@@ -117,7 +130,7 @@ export function serve(store: Store, port = 4777) {
               set: { sticky: { quote, ...(b.dismissed ?? was?.dismissed ? { dismissed: true } : {}) } } }])
             return json(res, { ok: true })
           }
-          if (p === '/api/edit' && req.method === 'POST') {    // an element's source edited: a child node (§2.4)
+          if (p === '/api/edit' && req.method === 'POST') {    // an element's source edited: a sibling node (§2.4)
             const tid = String(b.tree), n = get(tid).tree.nodes.get(String(b.node))
             if (!n) throw new Error('that message is not in the store')
             const e = edit.editedNode(n, { block: Number(b.block), from: String(b.from ?? ''), to: String(b.to ?? ''), run: b.run })
@@ -142,7 +155,7 @@ export function serve(store: Store, port = 4777) {
     }
     try {
       if (p === '/api/agents') {
-        local.discover().then(ls => json(res, { agents: [{ id: 'claude-code', name: 'Claude Code', available: agent.claudeAvailable(), models: agent.CLAUDE_MODELS }, ...ls] }))
+        local.discover().then(ls => json(res, { agents: [{ id: 'claude-code', name: 'Claude Code', available: agent.claudeAvailable(), models: agent.CLAUDE_MODELS }, anthropic.agentInfo(), ...ls] }))
         return
       }
       if (p === '/api/drafts') return json(res, drafts.list())

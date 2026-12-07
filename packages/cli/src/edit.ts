@@ -73,7 +73,7 @@ export function runCode(lang: string, src: string, cwd?: string): Promise<RunRes
 
 // ---- an external editor, through a watched temporary file -----------------------------------------
 
-const EXT: Record<string, string> = { math: 'tex', 'inline-math': 'tex', table: 'md', widget: 'html', python: 'py', py: 'py', js: 'js', javascript: 'js', sh: 'sh', bash: 'sh', zsh: 'sh' }
+const EXT: Record<string, string> = { math: 'tex', 'inline-math': 'tex', table: 'md', message: 'md', widget: 'html', python: 'py', py: 'py', js: 'js', javascript: 'js', sh: 'sh', bash: 'sh', zsh: 'sh' }
 export class ExternalEdits {
   private dir: string
   private files = new Map<string, string>()
