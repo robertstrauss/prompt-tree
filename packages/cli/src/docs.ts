@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
-import { ulid, type Event, type Node, type Store } from '../../core/src/mod.ts'
+import { markdown, ulid, type Event, type Node, type Store } from '../../core/src/mod.ts'
 
 export interface DocFile { path: string; name: string; size: number; mtime: string; tree: string; pages?: number }
 
@@ -30,6 +30,35 @@ export function zoteroStorage(): string | null {
   dirs.push(join(h, 'Zotero'))
   const d = dirs.find(d => existsSync(join(d, 'zotero.sqlite')) && existsSync(join(d, 'storage')))
   return d ? join(d, 'storage') : null
+}
+
+/** Markdown notebooks under `root` (files with timestamped headings): imported, or brought up to
+ *  date when they changed since. Returns how many trees changed. */
+const seenMd = new Map<string, number>()
+export function syncNotebooks(store: Store, root: string, max = 400, depth = 5): number {
+  let changed = 0, n = 0
+  const walk = (d: string, left: number) => {
+    let es
+    try { es = readdirSync(d, { withFileTypes: true }) } catch { return }
+    for (const e of es) {
+      if (n >= max || e.name.startsWith('.')) continue
+      const p = join(d, e.name)
+      if (e.isDirectory()) { if (left > 0 && !SKIP.has(e.name)) walk(p, left - 1) }
+      else if (e.isFile() && /\.md$/i.test(e.name)) {
+        try {
+          const m = statSync(p).mtimeMs
+          if (seenMd.get(p) === m) continue
+          seenMd.set(p, m)
+          if (statSync(p).size > 4_000_000) continue
+          const r = markdown.importMarkdown(store, p)
+          if (r.sections) n++
+          if (r.changed) changed++
+        } catch { /* unreadable */ }
+      }
+    }
+  }
+  walk(root, depth)
+  return changed
 }
 
 /** PDFs under `root` (at most `max`, `depth` folders down; hidden and build folders skipped), newest first. */

@@ -2,8 +2,9 @@
 // pt — prompt-tree command line (SPEC milestone 1): import, ls, show, context, export, search.
 import { writeFileSync } from 'node:fs'
 import { parseArgs } from 'node:util'
+import { resolve } from 'node:path'
 import {
-  Store, Index, claudeCode, chatgpt, codex, path, transcript, toAnthropic, toOpenAI, exportTree, preview,
+  Store, Index, claudeCode, chatgpt, codex, markdown, path, transcript, toAnthropic, toOpenAI, exportTree, preview,
   type Tree, type Node,
 } from '../../core/src/mod.ts'
 import { serve } from './serve.ts'
@@ -12,6 +13,7 @@ const HELP = `pt — prompt-tree
 
   pt import claude-code [file …]     Claude Code sessions (default: all of ~/.claude/projects); re-run to pick up new turns
   pt import chatgpt <conversations.json>
+  pt import markdown <file.md …>     markdown notebooks: each timestamped heading (## 2026-12-05 14:30 Title) a node
   pt import codex [file …]           Codex CLI sessions (default: all of ~/.codex/sessions); re-run to pick up new turns
   pt ls [-n 30]                      trees, most recent first
   pt show <tree|node> [--full]       a tree's branches, or one node
@@ -84,7 +86,12 @@ function main() {
         }
         index()
         console.log(`codex: ${list.length} sessions read, ${added} new nodes in ${trees} trees`)
-      } else die(`unknown source ${kind ?? ''} (claude-code | chatgpt | codex)`)
+      } else if (kind === 'markdown' || kind === 'md') {
+        if (!files.length) die('give one or more .md files')
+        const rs = files.map(f => markdown.importMarkdown(store, resolve(f)))
+        index()
+        console.log(`markdown: ${rs.filter(r => r.sections).length} notebooks, ${rs.reduce((s, r) => s + r.sections, 0)} timestamped sections`)
+      } else die(`unknown source ${kind ?? ''} (claude-code | chatgpt | codex | markdown)`)
       return
     }
     case 'ls': {

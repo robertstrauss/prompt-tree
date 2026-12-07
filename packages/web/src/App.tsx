@@ -130,7 +130,9 @@ export function App() {
     if (!docs || !root) return
     let live = true
     ;(async () => {
-      const todo = (await listDocs(root).catch(() => [])).filter(d => !d.pages).slice(0, 80)
+      const { docs: found, changed } = await listDocs(root).catch(() => ({ docs: [], changed: 0 }))
+      if (changed && live) await getGraph().then(setG, () => {})
+      const todo = found.filter(d => !d.pages).slice(0, 80)
       for (let i = 0; i < todo.length && live; i++) {
         setReading({ done: i, total: todo.length, name: todo[i].name })
         try { const { title, pages, ars } = await pageTexts(todo[i].path); if (pages.length) await importDoc(todo[i].path, pages, title, ars) }

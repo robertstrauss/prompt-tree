@@ -179,10 +179,12 @@ export async function readExternal(id: string): Promise<{ text: string; mtime: n
 
 // ---- documents (PDFs under the workspace) --------------------------------------------------------
 export interface DocFile { path: string; name: string; size: number; mtime: string; tree: string; pages?: number }
-export async function listDocs(root: string): Promise<DocFile[]> {
+/** The PDFs under a folder; its markdown notebooks are read on the server meanwhile (`changed`: trees that changed). */
+export async function listDocs(root: string): Promise<{ docs: DocFile[]; changed: number }> {
   const r = await fetch(`/api/docs?root=${encodeURIComponent(root)}`)
   if (!r.ok) throw new Error(`docs: ${r.status}`)
-  return (await r.json()).docs
+  const j = await r.json()
+  return { docs: j.docs, changed: j.changed ?? 0 }
 }
 export const pdfUrl = (path: string) => `/api/pdf?path=${encodeURIComponent(path)}`
 export const importDoc = (path: string, pages: string[], title?: string, ars?: number[]): Promise<{ tree: string; added: number }> =>

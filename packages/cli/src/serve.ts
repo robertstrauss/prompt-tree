@@ -12,7 +12,7 @@ import * as edit from './edit.ts'
 import * as modes from './modes.ts'
 import * as docs from './docs.ts'
 import { Embeddings, embedModel, fuse } from './embed.ts'
-import { Index, Store, ancestry, ulid, claudeCode, graph, path, seedPrompt, transcript, type Event, type Graph, type Node, type Tree } from '../../core/src/mod.ts'
+import { Index, Store, ancestry, ulid, claudeCode, markdown, graph, path, seedPrompt, transcript, type Event, type Graph, type Node, type Tree } from '../../core/src/mod.ts'
 
 const WEB = fileURLToPath(new URL('../../web/dist/', import.meta.url))
 const MIME: Record<string, string> = {
@@ -105,6 +105,24 @@ export function serve(store: Store, port = 4777) {
             const api = anthropic.isAnthropic(String(b.model))
             if (modes.isMode(String(b.model))) {              // the editor (a note) or the shell (a command run here)
               if (!n) throw new Error('that turn is not in the store')
+              // a note after a notebook's last section: a new timestamped section at the end of the file
+              const file = n.source?.adapter === markdown.ADAPTER ? n.source.uri : null
+              if (b.model === modes.EDITOR && file && n.meta?.md_key === markdown.sections(readFileSync(file, 'utf8')).at(-1)?.key) {
+                const text = String(b.text ?? '').trim()
+                if (!text) throw new Error('empty note')
+                const d = new Date(), p2 = (x: number) => String(x).padStart(2, '0')
+                const stamp = `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}`
+                // a heading of its own, or a short first line followed by more, titles the section
+                const h = text.match(/^#{1,6}\s+(.*)(?:\n([\s\S]*))?$/) ?? text.match(/^([^\n]{1,80})\n([\s\S]+)$/)
+                const key = n.meta!.md_key as string
+                markdown.insertSection(file, key, h ? `## ${stamp} ${h[1]}\n${h[2] ?? ''}` : `## ${stamp}\n${text}`)
+                const r = markdown.importMarkdown(store, file)
+                const secs = markdown.sections(readFileSync(file, 'utf8')), next = secs[secs.findIndex(x => x.key === key) + 1]
+                const last = [...get(r.tree).tree.nodes.values()].find(x => x.source?.adapter === markdown.ADAPTER && x.meta?.md_key === next?.key)
+                const run = agent.newRun('')
+                run.finish({ code: 0, turn: last ? currentGraph().turnAt(r.tree, last.id) : undefined })
+                return json(res, { run: run.id })
+              }
               const r = { store, tree: String(b.tree), anchor: n.id, text: String(b.text ?? ''), cwd: cwdAt(String(b.tree), tree, n.id),
                 turnOf: (t: string, id: string) => { get(t); return currentGraph().turnAt(t, id) } }
               return json(res, { run: (b.model === modes.SHELL ? modes.startShell(r) : modes.startNote(r)).id })
@@ -194,6 +212,14 @@ export function serve(store: Store, port = 4777) {
             const tid = String(b.tree), n = get(tid).tree.nodes.get(String(b.node))
             if (!n) throw new Error('that node is not in the store')
             if (!mine(n)) throw new Error('only notes and commands are rewritten in place')
+            if (n.source?.adapter === markdown.ADAPTER && typeof n.meta?.md_key === 'string') {   // a notebook's section: the file first
+              const was = (n.content.find(x => x.t === 'text') as { md: string } | undefined)?.md ?? ''
+              const md = typeof b.from === 'string' && b.from !== was ? was.replace(String(b.from), String(b.to ?? '')) : String(b.to ?? '')
+              markdown.writeSection(n.source.uri, n.meta.md_key, md)
+              markdown.importMarkdown(store, n.source.uri)
+              get(tid)
+              return json(res, { ok: true })
+            }
             const to = String(b.to ?? '')
             if (!to.trim() && typeof b.from !== 'string') throw new Error('empty')
             let content = n.content, set: Record<string, unknown> = {}
@@ -220,6 +246,16 @@ export function serve(store: Store, port = 4777) {
             const tid = String(b.tree), n = get(tid).tree.nodes.get(String(b.node))
             if (!b.undo && !n) throw new Error('that node is not in the store')
             if (n && !mine(n)) throw new Error('only notes, commands and pasted nodes are deleted')
+            const sec = n ?? (b.undo ? store.readEvents(tid).events.find(e => e.e === 'node' && e.node.id === String(b.node)) as { node: Node } | undefined : undefined)?.node
+            if (sec?.source?.adapter === markdown.ADAPTER && typeof sec.meta?.md_key === 'string') {   // a notebook's section: in the file
+              if (b.undo) {
+                const parent = sec.parents[0] ? get(tid).tree.nodes.get(sec.parents[0]) : undefined
+                markdown.insertSection(sec.source.uri, (parent?.meta?.md_key as string | undefined) ?? null, (sec.content.find(x => x.t === 'text') as { md: string } | undefined)?.md ?? '')
+              } else markdown.writeSection(sec.source.uri, sec.meta.md_key, null)
+              markdown.importMarkdown(store, sec.source.uri)
+              get(tid)
+              return json(res, { ok: true })
+            }
             store.append(tid, [{ e: 'meta', id: String(b.node), ts: new Date().toISOString(), set: { deleted: b.undo ? null : true } }])
             get(tid)
             return json(res, { ok: true })
@@ -266,7 +302,8 @@ export function serve(store: Store, port = 4777) {
       if (xm) return json(res, externals.read(xm[1]))
       if (p === '/api/docs') {                       // the PDFs under a folder (the documents view)
         const q = url.searchParams.get('root') || homedir()
-        return json(res, { docs: docs.listDocs(store, resolve(q)) })
+        const changed = docs.syncNotebooks(store, resolve(q))     // and its markdown notebooks, read here
+        return json(res, { docs: docs.listDocs(store, resolve(q)), changed })
       }
       if (p === '/api/zotero') return json(res, { storage: docs.zoteroStorage() })   // its PDFs, as a documents root
       if (p === '/api/pdf') {                        // a PDF's bytes, for the browser to draw (PDFs only)
