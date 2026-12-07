@@ -5,7 +5,7 @@ every model lives in one **append-only, timestamped DAG**. It is shown as neat, 
 on a zoomable canvas. You can search it, prune it to what's relevant, and zoom straight into any
 node to keep chatting from it.
 
-Status: draft spec, 2026-12-05; milestones 1–2 built 2026-12-06 (see §11–12). Items marked **(verify)** are assumptions to check before building.
+Status: draft spec, 2026-12-05; milestones 1–2 built 2026-12-06 (see §11–12); ideas for later in §14. Items marked **(verify)** are assumptions to check before building.
 
 ---
 
@@ -536,3 +536,56 @@ On the same data: 90 trees, 999 cards.
    server called them on its own, 6 on 2026-11-28), and sessions the user started.
 4. Session facts (file stem, entrypoint, cwd, root session ids, spawned agent ids) are stored as tree
    meta at import (`meta.cc`); re-importing adds them to existing stores.
+
+---
+
+## 14. Later: ideas to build (added 2026-12-07)
+
+Not scheduled. Open questions are marked **TODO**.
+
+### 14.1 Papers and manuscripts
+
+The same canvas over a library of documents instead of agent chats, running on a library of connected
+resources such as a Zotero library.
+
+- **Nodes are pages, or section headings and subheadings.** Each manuscript is a column.
+- **Citations are wires.** A citation is a branch wire from the citing node to the cited manuscript.
+- **Citations not in the library** end in a placeholder leaf, **[not found in library]**. Clicking it
+  opens a search pane: Google Scholar in an iframe, or a search of our own on some backend. That search
+  reads the full citation from the bibliography section and looks it up automatically. One click adds
+  the result to the library, and the leaf becomes the connected node.
+- **In a large library, cited works are brought close** to the central, focused manuscript.
+  **TODO:** decide how "central" is determined without moving the paper being read off the screen.
+  Perhaps keep a static layout, optimised so that neighbours sit close together.
+- **Sticky notes (§3.1)** either open an agent chat or are a plain annotation by the user.
+  - An agent chat is given the paper and the selection as context, plus tools to open referenced papers.
+  - **TODO:** decide between two buttons with their own shortcuts, or a "plain editor" entry in the model
+    selector.
+
+### 14.2 Summaries by an agent
+
+- **A setting connects a local model, or a subscription agent, to summarise nodes** instead of titling
+  them with their first line. It extends §4.2 and §10.3.
+- Summaries are saved (in `derived`, keyed by node id), so they cost nothing to show again.
+- Summaries are searchable, alongside the nodes' own text (§4.3).
+
+### 14.3 Notebooks as trees (Jupyter, marimo)
+
+A notebook generalised from a linear list of cells to an arbitrary tree. **All branches share one
+kernel.**
+
+- **Explored on the canvas:** a cell can be inserted between two nodes, or started as a branch.
+- **The user sets the structure.** The main lines and branches are where the user put them. Data
+  dependencies between cells are drawn as dashed lines but don't decide the layout. This is unlike
+  marimo's graph view, which is laid out from the dependencies.
+
+### 14.4 Moving nodes between branches
+
+- **Fully editable trees:** a node can be dragged from one branch to another. These are Jupyter
+  notebooks, the general markdown or manuscript editor, and local-model chats whose context can be
+  rewritten.
+- **Trees that can't be edited:** nodes can only be dragged *out*, which copies them or starts a new
+  tree from that node, never *in*. These are a saved PDF in the library, or a remote chat whose context
+  can't be rewritten.
+- This breaks §4.1's "nodes can't be dragged" for editable trees only. The layout stays deterministic;
+  a drag changes the tree, not the positions.
