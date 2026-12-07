@@ -41,6 +41,7 @@ export function visualH(v: GraphTurn['visuals'][number], width: number = CARD.w)
       return Math.min(full, 12 + 30 + lines * 18)
     }
     case 'file': return 12 + 34
+    case 'page': return 12 + Math.round((width - 30) * (v.ar ?? 1.294))   // the page's own shape, at the card's width
     default: return full
   }
 }

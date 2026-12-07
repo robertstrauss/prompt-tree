@@ -20,15 +20,17 @@ export function getDoc(path: string) {
 }
 
 /** Each page's text, in reading order (lines kept). */
-export async function pageTexts(path: string): Promise<{ title?: string; pages: string[] }> {
+export async function pageTexts(path: string): Promise<{ title?: string; pages: string[]; ars: number[] }> {
   const doc = await getDoc(path)
-  const pages: string[] = []
+  const pages: string[] = [], ars: number[] = []
   for (let i = 1; i <= doc.numPages; i++) {
-    const tc = await (await doc.getPage(i)).getTextContent()
+    const pg = await doc.getPage(i), v = pg.getViewport({ scale: 1 })
+    ars.push(v.height / v.width)                     // a slide is wide, a manuscript page tall: cards follow
+    const tc = await pg.getTextContent()
     pages.push(tc.items.map(it => ('str' in it ? it.str + (it.hasEOL ? '\n' : '') : '')).join('').replace(/[ \t]+\n/g, '\n').trim())
   }
   const info = (await doc.getMetadata().catch(() => null))?.info as { Title?: string } | undefined
-  return { title: info?.Title?.trim() || undefined, pages }
+  return { title: info?.Title?.trim() || undefined, pages, ars }
 }
 
 // thumbnails: two at a time, newest request first (the ones on screen now)
@@ -36,7 +38,7 @@ const thumbs = new Map<string, Promise<string>>()
 const queue: (() => void)[] = []
 let busy = 0
 const next = () => { while (busy < 2 && queue.length) { busy++; queue.pop()!() } }
-export function thumb(path: string, page: number, width = 360): Promise<string> {
+export function thumb(path: string, page: number, width = 640): Promise<string> {
   const k = `${path}#${page}@${width}`
   let t = thumbs.get(k)
   if (!t) {

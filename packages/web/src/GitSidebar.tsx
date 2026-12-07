@@ -87,11 +87,14 @@ export function GitSidebar({ api, timeline, repos, home, repo, pinned, commits, 
   const top0 = host.current?.getBoundingClientRect().top ?? 0
   const sy = (y: number) => (timeline && v ? (y - v.y) * v.z + (v.top - top0) : y - offset + 58)
   const rowH = timeline && v ? Math.max(GIT_ROW * v.z, 8) : CARD_H
-  const yOf = (sha: string) => {
-    const p = L.l.placed.get(sha)!
-    if (!timeline) return p.y
-    return api.current?.timeY(L.byId.get(sha)!.ts) ?? p.y
+  // timeline: each commit level with its time; commits close in time are pushed apart to a row each
+  const spread = new Map<string, number>()
+  if (timeline) {
+    const ys = [...L.l.placed.keys()].map(sha => ({ sha, y: api.current?.timeY(L.byId.get(sha)!.ts) ?? L.l.placed.get(sha)!.y })).sort((a, b) => a.y - b.y)
+    let floor = -Infinity
+    for (const { sha, y } of ys) { const z = Math.max(y, floor); spread.set(sha, z); floor = z + rowH / (v?.z || 1) }
   }
+  const yOf = (sha: string) => (timeline ? spread.get(sha)! : L.l.placed.get(sha)!.y)
 
   const onWheel = (e: React.WheelEvent) => {
     if (e.ctrlKey || e.metaKey) return

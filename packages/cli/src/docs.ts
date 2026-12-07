@@ -37,7 +37,7 @@ export function listDocs(store: Store, root: string, max = 400, depth = 5): DocF
 }
 
 /** Store a PDF's pages (their text, in order) as a tree; a no-op when it is already there with as many pages. */
-export function importDoc(store: Store, path: string, texts: string[], title?: string): { tree: string; added: number } {
+export function importDoc(store: Store, path: string, texts: string[], title?: string, ars?: number[]): { tree: string; added: number } {
   const tree = docTreeId(path)
   const st = statSync(path)
   const had = store.hasTree(tree) ? store.load(tree) : null
@@ -53,7 +53,7 @@ export function importDoc(store: Store, path: string, texts: string[], title?: s
     const ts = new Date(t0 + i).toISOString()
     const node: Node = {
       id: ids[i], parents: i ? [ids[i - 1]] : [], ts, kind: 'message', role: 'user', actor: { provider: 'user', agent: 'editor' },
-      content: [{ t: 'page', path, page: i + 1, of: texts.length }, { t: 'text', md: text.trim() }],
+      content: [{ t: 'page', path, page: i + 1, of: texts.length, ...(ars?.[i] ? { ar: Math.round(ars[i] * 1000) / 1000 } : {}) }, { t: 'text', md: text.trim() }],
       source: { adapter: 'pdf', uri: path, anchor: `page=${i + 1}` },
     }
     events.push({ e: 'node', node })

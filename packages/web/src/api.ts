@@ -180,5 +180,5 @@ export async function listDocs(root: string): Promise<DocFile[]> {
   return (await r.json()).docs
 }
 export const pdfUrl = (path: string) => `/api/pdf?path=${encodeURIComponent(path)}`
-export const importDoc = (path: string, pages: string[], title?: string): Promise<{ tree: string; added: number }> =>
-  write('POST', '/api/doc', { path, pages, title })
+export const importDoc = (path: string, pages: string[], title?: string, ars?: number[]): Promise<{ tree: string; added: number }> =>
+  write('POST', '/api/doc', { path, pages, title, ars })

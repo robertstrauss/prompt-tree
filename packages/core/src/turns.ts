@@ -55,7 +55,7 @@ export type Visual =
   | { k: 'widget'; node: NodeId; i: number; title: string }
   | { k: 'file'; node: NodeId; name: string; blob: BlobRef }
   | { k: 'eq'; node: NodeId; tex: string }
-  | { k: 'page'; node: NodeId; path: string; page: number }
+  | { k: 'page'; node: NodeId; path: string; page: number; ar?: number }
 
 /** Tools whose images are the agent looking (screenshots), not output worth previewing. */
 const LOOKING = /screenshot|computer|browser|preview_|zoom|simulator|read_page|navigate/i
@@ -128,7 +128,7 @@ function build(tree: Tree, ns: Node[]): Turn {
       } else if (b.t === 'tool_result') walkImages(n, b.content, toolName.get(b.for) ?? '?')
       else if (b.t === 'code' && b.outputs) walkImages(n, b.outputs)
       else if (b.t === 'file') visuals.push({ k: 'file', node: n.id, name: b.name, blob: b.blob })
-      else if (b.t === 'page') visuals.push({ k: 'page', node: n.id, path: b.path, page: b.page })
+      else if (b.t === 'page') visuals.push({ k: 'page', node: n.id, path: b.path, page: b.page, ...(b.ar ? { ar: b.ar } : {}) })
     }
   }
   for (const n of ns) {

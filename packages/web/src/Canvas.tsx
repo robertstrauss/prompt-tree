@@ -647,7 +647,7 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
   const ghosts = ends.filter(id => shown.has(id)).map(id => {
     const p = P(id), t = byId.get(id)
     if (!p || !t || (t.kind as string) === 'draft' || (t.state !== 'normal' && t.state !== 'hit')) return null
-    return <div key={`g${id}`} className="ghostcard" style={{ left: p.x + CARD_X, top: p.y + p.h + GAP }}
+    return <div key={`g${id}`} className="ghostcard" style={{ left: p.x + CARD_X, top: p.y + p.h + GAP, width: CARD_W }}
       title="Continue this chat" onClick={e => { e.stopPropagation(); onOpen(t, { mode: 'full', focus: t.last, compose: true, from: (e.currentTarget as HTMLElement).getBoundingClientRect() }) }}>
       <span>Continue…</span></div>
   })

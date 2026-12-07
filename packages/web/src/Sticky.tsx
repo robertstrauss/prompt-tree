@@ -58,13 +58,15 @@ export function anchorY(bubble: HTMLElement, quote: string): number {
 }
 
 /** Highlight passages for good (CSS custom highlights: no change to the DOM), by kind. */
-export function highlight(parts: { el: HTMLElement; quote: string; kind: NoteKind }[]) {
+export function highlight(parts: { el: HTMLElement; quote: string; kind: NoteKind; id?: string }[]): Map<string, Range> {
+  const out = new Map<string, Range>()
   const H = (globalThis as any).Highlight, reg = (CSS as any).highlights
-  if (!H || !reg) return
+  if (!H || !reg) return out
   const by: Record<NoteKind, Range[]> = { ask: [], note: [] }
-  for (const p of parts) { const r = rangeOf(p.el, p.quote); if (r) by[p.kind].push(r) }
+  for (const p of parts) { const r = rangeOf(p.el, p.quote); if (r) { by[p.kind].push(r); if (p.id) out.set(p.id, r) } }
   reg.set('pt-ask', new H(...by.ask))
   reg.set('pt-note', new H(...by.note))
+  return out
 }
 
 /** "N lines selected": what an agent asked about a passage will receive with the question. */

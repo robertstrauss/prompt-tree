@@ -86,6 +86,17 @@ export function App() {
   const [q, setQ] = useState('')
   const [hits, setHits] = useState<{ q: string; list: SearchHit[]; semantic?: Semantic } | null>(null)
   const [hitAt, setHitAt] = useState(-1)
+  const [findStep, setFindStep] = useState(0)        // Enter in the search box while a chat is open full screen
+  const [zen, setZen] = useState(false)               // full screen only: chrome slides away, no wires
+  const [chatTime, setChatTime] = useState<CanvasApi | null>(null)   // a chat's times, for the git sidebar in timeline mode
+  const chatTimeRef = useMemo(() => ({ current: chatTime }), [chatTime])
+  const [peek, setPeek] = useState(false)             // zen: the mouse is at the top, the chrome is back
+  useEffect(() => {
+    if (!zen) { setPeek(false); return }
+    const m = (e: MouseEvent) => setPeek(p => (e.clientY < (p ? 64 : 28)))
+    addEventListener('mousemove', m)
+    return () => removeEventListener('mousemove', m)
+  }, [zen])
   const canvas = useRef<CanvasApi | null>(null)
   // git sidebar: repositories, the one shown (followed or pinned), its commits, an open diff
   const [repos, setRepos] = useState<Repo[]>([])
@@ -115,7 +126,7 @@ export function App() {
       const todo = (await listDocs(root).catch(() => [])).filter(d => !d.pages).slice(0, 80)
       for (let i = 0; i < todo.length && live; i++) {
         setReading({ done: i, total: todo.length, name: todo[i].name })
-        try { const { title, pages } = await pageTexts(todo[i].path); if (pages.length) await importDoc(todo[i].path, pages, title) }
+        try { const { title, pages, ars } = await pageTexts(todo[i].path); if (pages.length) await importDoc(todo[i].path, pages, title, ars) }
         catch { /* unreadable (encrypted, damaged): skipped */ }
         if (live && (i % 4 === 3 || i === todo.length - 1)) await getGraph().then(setG, () => {})
       }
@@ -244,7 +255,11 @@ export function App() {
     (window as any).__ptOpen = (id: string, mode: 'full' | 'half' = 'full') => { const t = turnsById.get(id); if (t) onOpen(t, { mode, from: canvas.current?.rectOf(id) ?? undefined }) }
   }, [turnsById, onOpen])
 
+  const inChat = open?.mode === 'full'
+  const chatHits = inChat && hits ? hits.list.filter(h => turnsById.get(h.id)?.group === open!.turn.group) : null
+  const find = useMemo(() => (inChat && hits ? { q: hits.q, ids: new Set(hits.list.map(h => h.id)), step: findStep } : undefined), [inChat, hits, findStep])
   const jump = (d: number) => {
+    if (open?.mode === 'full') { setFindStep(s => s + d); return }
     const list = (hits?.list ?? []).filter(h => shownIds.has(h.id))
     if (!list.length) return
     const i = (hitAt + d + list.length) % list.length
@@ -257,31 +272,34 @@ export function App() {
   const conversations = new Set(items.map(t => t.group)).size
   const chat = open && (
     <ChatView key={open.key} turn={open.turn} focus={open.focus} from={open.from} mode={open.mode} compose={open.compose} title={g.trees.find(t => t.id === open.turn.group)?.title} turnsById={turnsById} kids={kids}
-      settings={settings} onOpen={onOpen} zoomCanvas={zoomCanvas} onLeave={onLeave} onClosed={onClosed} onSent={onSent} onRefresh={onRefresh} />
+      settings={settings} onOpen={onOpen} zoomCanvas={zoomCanvas} onLeave={onLeave} onClosed={onClosed} onSent={onSent} onRefresh={onRefresh} find={find} zen={zen && inChat} onTimeApi={setChatTime} />
   )
   return (
-    <div className={`app${open?.mode === 'half' ? ' split' : ''}${gitOn ? ' git' : ''}`}>
+    <div className={`app${open?.mode === 'half' ? ' split' : ''}${gitOn ? ' git' : ''}${zen && inChat ? ` zen${peek ? ' peek' : ''}` : ''}`}>
       {open?.mode === 'half' && chat}
       <div className="stage">
         <div className="hud">
           <div className="searchbox">
             <span className="glass">⌕</span>
-            <input value={q} placeholder={docs ? "Search documents" : "Search all chats"} spellCheck={false}
+            <input value={q} placeholder={inChat ? "Search this chat" : docs ? "Search documents" : "Search all chats"} spellCheck={false}
               onChange={e => setQ(e.target.value)}
               onKeyDown={e => {
                 if (e.key === 'Escape') { setQ(''); (e.target as HTMLInputElement).blur() }
                 if (e.key === 'Enter') jump(e.shiftKey ? -1 : 1)
               }} />
-            {hits && <span className="count" title={semanticNote(hits.semantic)}>{hits.list.length ? `${hitAt >= 0 ? `${hitAt + 1} / ` : ''}${hits.list.length} turns` : 'no matches'}
+            {hits && <span className="count" title={semanticNote(hits.semantic)}>{chatHits ? (chatHits.length ? `${chatHits.length} turns` : 'no matches') : hits.list.length ? `${hitAt >= 0 ? `${hitAt + 1} / ` : ''}${hits.list.length} turns` : 'no matches'}
               <span className={`sem${hits.semantic && !hits.semantic.error ? ' on' : ''}`}>{hits.semantic ? (hits.semantic.error ? '≈ !' : hits.semantic.done < hits.semantic.total ? `≈ ${Math.floor(100 * hits.semantic.done / hits.semantic.total)} %` : '≈') : ''}</span></span>}
             {q && <button className="clear" title="Clear (Esc)" onClick={() => setQ('')}>×</button>}
           </div>
-          <select className="viewpick" value={view} onChange={e => setView(e.target.value as 'chats' | 'documents')} title="Chats, or documents (the PDFs under the workspace)">
+          {!inChat && <select className="viewpick" value={view} onChange={e => setView(e.target.value as 'chats' | 'documents')} title="Chats, or documents (the PDFs under the workspace)">
             <option value="chats">Chats</option><option value="documents">Documents</option>
-          </select>
-          <span className="stats">{reading ? `reading ${reading.name} (${reading.done + 1} / ${reading.total}) · ` : ''}{conversations} {docs ? 'documents' : 'conversations'} · {items.filter(t => (t.kind as string) !== 'draft').length} turns</span>
+          </select>}
+          {!inChat && <span className="stats">{reading ? `reading ${reading.name} (${reading.done + 1} / ${reading.total}) · ` : ''}{conversations} {docs ? 'documents' : 'conversations'} · {items.filter(t => (t.kind as string) !== 'draft').length} turns</span>}
         </div>
         <div className="corner">
+          {inChat && <button className={`round${zen ? ' on' : ''}`} title="zen mode" onClick={() => setZen(z => !z)}>
+            <svg viewBox="0 0 24 24" width="18" height="18" className="zen-ic"><circle cx="12" cy="12" r="9" strokeWidth="2.2" /><circle cx="12" cy="12" r="5.6" strokeWidth="1.4" /><circle cx="12" cy="12" r="2.4" strokeWidth=".8" /></svg>
+          </button>}
           <button className={`round${settings.gitSidebar ? ' on' : ''}`} title="Git history" onClick={() => set('gitSidebar', !settings.gitSidebar)}>
             <svg viewBox="0 0 24 24" width="18" height="18"><circle cx="7" cy="5.5" r="2" /><circle cx="7" cy="18.5" r="2" /><circle cx="17" cy="8.5" r="2" /><path d="M7 7.5v9M17 10.5c0 4-10 2.5-10 6" /></svg>
           </button>
@@ -326,7 +344,7 @@ export function App() {
         {diff && <DiffView sha={diff.sha} text={diff.text} onClose={() => setDiff(null)} />}
       </div>
       {gitOn && (
-        <GitSidebar api={canvas} timeline={settings.timeline} repos={shownRepos} home={home} repo={repo.root} pinned={repo.pinned} commits={commits} error={gitErr}
+        <GitSidebar api={inChat && chatTime ? chatTimeRef : canvas} timeline={settings.timeline} repos={shownRepos} home={home} repo={repo.root} pinned={repo.pinned} commits={commits} error={gitErr}
           turnsById={turnsById} groupTitle={gid => g.trees.find(t => t.id === gid)?.title ?? gid} selected={diff?.sha ?? null}
           onRepo={onRepo} onCommit={openDiff} onTurn={id => focusShown(id)} onClose={() => set('gitSidebar', false)} />
       )}

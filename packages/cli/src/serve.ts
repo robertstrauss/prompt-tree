@@ -153,7 +153,8 @@ export function serve(store: Store, port = 4777) {
             if (!/\.pdf$/i.test(file) || !existsSync(file)) throw new Error(`no PDF at ${file}`)
             const texts = Array.isArray(b.pages) ? b.pages.map((x: unknown) => String(x ?? '')) : []
             if (!texts.length || texts.length > 5000) throw new Error('give the pages\' text')
-            const r = docs.importDoc(store, file, texts, b.title ? String(b.title) : undefined)
+            const ars = Array.isArray(b.ars) ? b.ars.map((x: unknown) => Number(x) || 0) : undefined
+            const r = docs.importDoc(store, file, texts, b.title ? String(b.title) : undefined, ars)
             return json(res, r)
           }
           if (p === '/api/mkdir' && req.method === 'POST') {    // a new folder (and its parents) for a new chat
