@@ -192,6 +192,8 @@ button:hover { background: #f0eee9; }
           background: #fff; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-shadow: 0 2px 8px rgba(0,0,0,.06); }
 .blabel .glyph { color: var(--muted); }
 .blabel.spawn { border-style: dashed; border-color: #b9b1e6; color: #4b3fa8; }
+.blabel.right { transform: none; max-width: 260px; }
+.chatview.half .blabel.right, .chatview.half .blabel.right:hover { transform: none; justify-content: flex-start; }
 .chatview.half .blabel { max-width: 30px; padding: 0 8px; justify-content: flex-end; z-index: 3; transition: max-width .15s; }
 .chatview.half .blabel:hover { max-width: 320px; transform: translateX(-30px); }
 .plain { font-size: 14px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; margin: .4em 0; }
@@ -437,7 +439,6 @@ span.src-el > .src-bar { top: -24px; right: auto; left: 0; }
 .sticky-q .md p, .sticky-a .md p { margin: 4px 0; }
 .sticky-a { border-top: 1px solid #efe4b4; margin-top: 6px; padding-top: 4px; }
 .rail.dim { opacity: .12; }
-.rail.dim .rail-list { pointer-events: none; }
 
 /* the editor pane (§2.4): source beside a live preview */
 .ep-back { position: fixed; inset: 0; z-index: 60; background: rgba(29,29,31,.28); display: grid; place-items: center; animation: rise .15s ease-out; }
@@ -468,10 +469,30 @@ span.src-el > .src-bar { top: -24px; right: auto; left: 0; }
 
 /* ✎ on a prompt or a reply (retype it into a new branch) */
 .msg { position: relative; }
-.msg .msg-edit { position: absolute; top: -2px; right: -8px; width: 24px; height: 24px; border-radius: 6px; border: 1px solid transparent;
+/* ✎ and ⋯ at a message's top right, on hover */
+.msg-tools { position: absolute; top: -2px; right: -8px; display: flex; gap: 2px; z-index: 4; }
+.msg .msg-edit, .msg .msg-more { width: 24px; height: 24px; border-radius: 6px; border: 1px solid transparent;
   background: #fffdf8cc; color: #9a958a; display: grid; place-items: center; opacity: 0; cursor: pointer; padding: 0; }
-.msg:hover .msg-edit { opacity: 1; }
-.msg .msg-edit:hover { color: var(--accent); border-color: var(--line, #ddd8cc); background: #fff; }
+.msg.page .msg-tools { top: 6px; right: 6px; }
+.msg:hover .msg-edit, .msg:hover .msg-more, .node-menu.open .msg-more { opacity: 1; }
+.msg .msg-edit:hover, .msg .msg-more:hover { color: var(--accent); border-color: var(--line, #ddd8cc); background: #fff; }
+.node-menu { position: relative; }
+.node-menu .menu { position: absolute; right: 0; top: 28px; z-index: 20; min-width: 190px; display: flex; flex-direction: column; padding: 4px;
+  background: #fff; border: 1px solid var(--line, #ddd8cc); border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,.12); }
+.node-menu .menu button { text-align: left; border: 0; background: none; font: inherit; font-size: 13px; padding: 6px 10px; border-radius: 6px; cursor: pointer; color: var(--ink); }
+.node-menu .menu button:hover { background: #f3f1ec; }
+.node-menu .menu button.danger { color: #b3261e; }
+/* deleted, for 5 s: undo */
+.msg.deleted { color: var(--muted); font-style: italic; padding: 4px 0; }
+.msg.deleted button { border: 0; background: none; color: var(--accent); font: inherit; font-style: normal; cursor: pointer; padding: 0 2px; text-decoration: underline; }
+/* a pasted copy: a wire off its top to where it came from */
+.bubble:has(> .reflink) { margin-top: 40px; }
+.reflink { position: absolute; z-index: 2; top: -34px; left: 18px; border: 0; background: none; padding: 0 0 0 10px; font: inherit; font-size: 12px; color: var(--muted); cursor: pointer; }
+.reflink::before { content: ''; position: absolute; left: 3px; top: 8px; height: 30px; width: 0; border-left: 1.5px solid #c9c5bb; }
+.reflink::after { content: ''; position: absolute; left: 0; top: 4px; width: 5px; height: 5px; border-radius: 50%; background: #c9c5bb; }
+.reflink:hover { color: var(--accent); text-decoration: underline; }
+/* an unsent sticky note, left: a dashed ghost (like a draft between turns) */
+.sticky:not(.made):not(:focus-within):has(.composer.has-text) { background: rgba(255,255,255,.6); border: 1.5px dashed #c9c5bb; box-shadow: none; }
 .ep-msg { padding: 4px 8px; }
 
 .searchbox .count .sem { margin-left: 5px; color: #b9b4a8; }

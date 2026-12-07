@@ -17,18 +17,19 @@ export interface ModeReq {
   tree: string                 // the store tree to write into
   anchor?: string              // the node to write under (none: a new tree's root)
   text: string
+  content?: Node['content']    // a note: its blocks as they are (a copy of another node), instead of `text`
   cwd?: string                 // the shell's folder
   turnOf: (tree: string, node: string) => string | undefined
 }
 
 /** The editor: the text becomes a note, at once. */
 export function startNote(r: ModeReq): Run {
-  if (!r.text.trim()) throw new Error('empty note')
+  if (!r.content?.length && !r.text.trim()) throw new Error('empty note')
   const run = newRun('')
   const ts = new Date().toISOString()
   const node: Node = {
     id: ulid(ts), parents: r.anchor ? [r.anchor] : [], ts, kind: 'message', role: 'user', actor: { provider: 'user', agent: EDITOR },
-    content: [{ t: 'text', md: r.text }], source: { adapter: 'prompt-tree', uri: EDITOR }, ...(r.cwd ? { meta: { cwd: r.cwd } } : {}),
+    content: r.content?.length ? r.content : [{ t: 'text', md: r.text }], source: { adapter: 'prompt-tree', uri: EDITOR }, ...(r.cwd ? { meta: { cwd: r.cwd } } : {}),
   }
   r.store.append(r.tree, [{ e: 'node', node }])
   run.finish({ code: 0, turn: r.turnOf(r.tree, node.id) })

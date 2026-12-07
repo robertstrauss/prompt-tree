@@ -240,3 +240,20 @@ test('claude code: a compaction an older import left without a parent is re-link
   assert.deepEqual(byAnchor(t, 'c1').parents, [byAnchor(t, 'm6').id])
   assert.equal(claudeCode.repairCompactions(store).length, 0)
 })
+
+test('a note rewritten in place; a deleted node goes and its children move up to its parent', async () => {
+  const { buildTree } = await import('../src/mod.ts')
+  const n = (id: string, parents: string[], md: string) => ({ e: 'node' as const, node: { id, parents, ts: `2026-01-01T00:00:0${id.length}Z`, kind: 'message' as const, role: 'user' as const,
+    actor: { provider: 'user', agent: 'editor' }, content: [{ t: 'text' as const, md }] } })
+  const ts = '2026-01-02T00:00:00Z'
+  const t = buildTree([n('a', [], 'one'), n('bb', ['a'], 'two'), n('ccc', ['bb'], 'three'),
+    { e: 'meta', id: 'a', ts, set: { content: [{ t: 'text', md: 'ONE' }] } },
+    { e: 'meta', id: 'bb', ts, set: { deleted: true } }], 't')
+  assert.deepEqual(t.nodes.get('a')!.content, [{ t: 'text', md: 'ONE' }])
+  assert.equal(t.nodes.get('a')!.meta?.content, undefined)
+  assert.equal(t.nodes.has('bb'), false)
+  assert.deepEqual(t.nodes.get('ccc')!.parents, ['a'])
+  assert.deepEqual(t.children.get('a'), ['ccc'])
+  const back = buildTree([n('a', [], 'one'), n('bb', ['a'], 'two'), { e: 'meta', id: 'bb', ts, set: { deleted: true } }, { e: 'meta', id: 'bb', ts, set: { deleted: null } }], 't')
+  assert.equal(back.nodes.has('bb'), true)
+})

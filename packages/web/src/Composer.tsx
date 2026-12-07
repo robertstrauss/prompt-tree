@@ -25,6 +25,10 @@ const BRANCH = <svg viewBox="0 0 16 16" width="15" height="15" fill="none" strok
   <circle cx="4.5" cy="3.5" r="1.6" /><circle cx="4.5" cy="12.5" r="1.6" /><circle cx="11.5" cy="5.5" r="1.6" />
   <path d="M4.5 5.1v5.8M11.5 7.1c0 2.6-2.2 3.2-4.6 3.6-1.1.2-2 .7-2.4 1.3" /></svg>
 
+/** Save (a floppy disk): what the editor's send does. */
+export const SAVE = <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round">
+  <path d="M2.5 2.5h9l2 2v9h-11z" /><path d="M5 2.5v3.5h5.5V2.5" /><rect x="4.5" y="9" width="7" height="4.5" /></svg>
+
 export interface ComposerProps {
   draftKey: string            // the turn it follows
   defaultModel?: string       // the model of that turn
@@ -153,7 +157,7 @@ export function Composer({ draftKey, defaultModel, atEnd, dismissable, autoFocus
         {unavailable && <span className="composer-err">{chosen!.id === 'claude-code' ? 'claude not found' : chosen!.hint === 'no API key' ? `${chosen!.name}: no API key` : `${chosen!.name} isn't available`}</span>}
         <span className="composer-hint">{shell ? 'runs in this chat\'s folder' : model === EDITOR ? 'saves a note, sends nothing' : also.length ? `sends to ${also.length + 1} models, a branch each` : branch ? (atEnd ? 'another model: sends as a branch' : 'sends as a new branch from here') : ''}</span>
         <button className="send" disabled={!text.trim() || busy || !!unavailable} onClick={send}
-          title={shell ? 'Run (⌘↵)' : model === EDITOR ? 'Save the note (⌘↵)' : branch ? 'Branch: send with only the context above (⌘↵)' : 'Send (⌘↵)'}>{shell ? '↵' : branch ? BRANCH : ARROW}</button>
+          title={shell ? 'Run (⌘↵)' : model === EDITOR ? 'Save the note (⌘↵)' : branch ? 'Branch: send with only the context above (⌘↵)' : 'Send (⌘↵)'}>{shell ? '↵' : model === EDITOR ? SAVE : branch ? BRANCH : ARROW}</button>
       </div>
     </div>
   )

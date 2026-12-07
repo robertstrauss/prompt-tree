@@ -6,7 +6,7 @@ import katex from 'katex'
 import type { EditorView } from '@codemirror/view'
 import { createEditor } from './editor.ts'
 import { Md } from './md.tsx'
-import { openExternal, readExternal, runCode, saveEdit, type RunOut } from './api.ts'
+import { openExternal, readExternal, rewriteNode, runCode, saveEdit, type RunOut } from './api.ts'
 import type { EditOpen } from './Source.tsx'
 
 const RUNNABLE = /^(python|py|js|javascript|sh|bash|shell|zsh)$/i
@@ -40,6 +40,7 @@ export function EditorPane({ e, onClose, onSaved }: { e: EditOpen; onClose: () =
     if (T.current === e.source) { setErr('Nothing changed.'); return }
     setSaving(true); setErr(null)
     try {
+      if (e.rewrite) { await rewriteNode({ tree: e.tree, node: e.node, block: e.block, from: e.source, to: T.current }); onSaved(); return }
       const r = run?.r && run.for === T.current ? run.r : undefined          // a run of exactly what is saved
       const out = await saveEdit({ tree: e.tree, node: e.node, block: e.block, from: e.source, to: T.current, run: r })
       onSaved(out.turn)
@@ -82,12 +83,12 @@ export function EditorPane({ e, onClose, onSaved }: { e: EditOpen; onClose: () =
       <div className="ep" onClick={ev => ev.stopPropagation()} onPointerDown={ev => ev.stopPropagation()}>
         <div className="ep-head">
           <b>{NAME[e.kind] ?? 'Source'}</b>{e.lang && <span className="ep-lang">{e.lang}</span>}
-          <span className="ep-note">Saving makes a new branch with this edit; the original stays.</span>
+          <span className="ep-note">{e.rewrite ? (e.kind === 'code' ? 'Saving rewrites this command and runs it again.' : 'Saving rewrites this note.') : 'Saving makes a new branch with this edit; the original stays.'}</span>
           {runnable && <button onClick={doRun} disabled={run?.busy} title="Run it where its session worked">{run?.busy ? 'Running…' : '▶ Run'}</button>}
           <button onClick={() => openExternal({ text: T.current, kind: e.kind, lang: e.lang }).then(r => setExt({ id: r.id }), x => setErr((x as Error).message))}
             title="Open in your default text editor; saving there updates this">External editor</button>
           <button onClick={onClose}>Cancel</button>
-          <button className="primary" onClick={save} disabled={saving || text === e.source} title="Save as a new branch (⌘↵)">{saving ? 'Saving…' : 'Save as branch'}</button>
+          <button className="primary" onClick={save} disabled={saving || text === e.source} title={e.rewrite ? 'Save (⌘↵)' : 'Save as a new branch (⌘↵)'}>{saving ? 'Saving…' : e.rewrite ? 'Save' : 'Save as branch'}</button>
         </div>
         {ext && <div className="ep-ext">Editing in an external editor{ext.file ? `: ${ext.file}` : ''}. Saves there show here.</div>}
         {err && <div className="ep-err">{err}</div>}

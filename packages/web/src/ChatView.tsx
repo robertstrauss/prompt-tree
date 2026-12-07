@@ -5,8 +5,8 @@
 // screen. Entering zooms the canvas into the card until it is the column; leaving (click the
 // background, pinch out, Esc, ✕) zooms back out from the turn on screen.
 import { Fragment, createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { blobUrl, getPath, modelBadge, runEvents, sendPrompt, setSticky, when, type PathNode, type Turn } from './api.ts'
-import { Composer } from './Composer.tsx'
+import { blobUrl, deleteNode, getPath, insertNode, modelBadge, newChat, runEvents, sendPrompt, setSticky, when, type PathNode, type Turn } from './api.ts'
+import { Composer, EDITOR } from './Composer.tsx'
 import { drafts, useDrafts } from './drafts.ts'
 import type { Block } from '../../core/src/types.ts'
 import { oneLine, splitSeed } from '../../core/src/turns.ts'
@@ -48,7 +48,27 @@ interface Props {
   zen?: boolean
   /** Timeline: where times are in this chat (the git sidebar's rows follow it, as they follow the canvas). */
   onTimeApi?: (api: CanvasApi | null) => void
+  /** a document: its pages are a sequence a note can be inserted into */
+  doc?: boolean
 }
+
+/** What the user wrote (a note, a command, something pasted) is theirs to rewrite or delete in place. */
+export const mine = (n: PathNode) => n.actor?.agent === 'editor' || n.actor?.agent === 'shell' || !!n.meta?.ref
+/** A node's text, for the clipboard. */
+const textOf = (n: PathNode) => n.content.flatMap(b => (b.t === 'text' ? [b.md] : b.t === 'code' ? [b.src] : [])).join('\n\n')
+type Ref = { tree: string; node: string; turn?: string }
+const CLIP = 'pt.clip'
+/** What a node's ⋯ menu does, and the nodes being deleted (each can be undone for 5 seconds). */
+interface NodeOps {
+  newFrom: (n: PathNode) => void
+  copyRef: (n: PathNode, turn?: string) => void
+  copyContent: (n: PathNode) => void
+  del: (n: PathNode) => void
+  undo: (id: string) => void
+  deleting: Set<string>
+  openRef: (r: Ref) => void
+}
+const Ops = createContext<NodeOps | null>(null)
 
 /** A prompt on its way: what was sent, and the reply as it streams in. */
 interface Reply { model: string; out: string[]; tools: string[]; error?: string; done?: boolean; turn?: string }
@@ -69,7 +89,7 @@ const hash = (s: string) => { let h = 5381; for (let i = 0; i < s.length; i++) h
 const lerp = (a: DOMRect, b: DOMRect, e: number) =>
   new DOMRect(a.x + (b.x - a.x) * e, a.y + (b.y - a.y) * e, a.width + (b.width - a.width) * e, a.height + (b.height - a.height) * e)
 
-export function ChatView({ turn, focus, from, mode, compose, title, turnsById, kids, settings, onOpen, zoomCanvas, onLeave, onClosed, onSent, onRefresh, find, zen, onTimeApi }: Props) {
+export function ChatView({ turn, focus, from, mode, compose, title, turnsById, kids, settings, onOpen, zoomCanvas, onLeave, onClosed, onSent, onRefresh, find, zen, onTimeApi, doc }: Props) {
   const [nodes, setNodes] = useState<PathNode[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
@@ -152,6 +172,17 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
         }
       }))
     })
+  }
+
+  /** A document: a note typed after a page goes in between it and the next page (not a branch). */
+  const insert = async (i: number, text: string) => {
+    const b = bubbles[i], key = b.turn?.id ?? b.key, after = b.nodes.at(-1)!, next = bubbles[i + 1]?.nodes[0]
+    try {
+      await insertNode({ tree: after.tree, after: after.id, before: next?.id, text })
+      drafts.remove(key)
+      setOpened(o => { const n = new Set(o); n.delete(key); return n })
+      await reload()
+    } catch (e) { setError((e as Error).message) }
   }
 
   // opened to continue it: the end's prompt in view (its field takes the focus itself)
@@ -402,6 +433,83 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
     openNote(s.index, s.quote, s.rect.top - c.getBoundingClientRect().top, kind)
     return true
   }
+  // ---- a node's ⋯ menu: a new note from it, copy it (linked, or its content), delete it -------------
+  /** after a node changed in place: the graph, and this path again */
+  const reload = async () => { await onRefresh(); setAttempt(a => a + 1) }
+  const [deleting, setDeleting] = useState<Map<string, number>>(new Map())
+  const deletingRef = useRef(deleting); deletingRef.current = deleting
+  const ops: NodeOps = {
+    newFrom: async n => {
+      try {
+        const run = await newChat({ cwd: '', text: textOf(n), model: EDITOR, content: n.content, doc, from: { tree: n.tree, node: n.id } })
+        runEvents(run, e => { if (e.type === 'pt_done' && e.turn) onSent(e.turn) })
+      } catch (e) { setError((e as Error).message) }
+    },
+    copyRef: (n, t) => {
+      const text = textOf(n)
+      localStorage.setItem(CLIP, JSON.stringify({ text, content: n.content, ref: { tree: n.tree, node: n.id, turn: t } }))
+      navigator.clipboard?.writeText(text).catch(() => {})
+    },
+    copyContent: n => { localStorage.removeItem(CLIP); navigator.clipboard?.writeText(textOf(n)).catch(() => {}) },
+    del: n => {
+      const t = window.setTimeout(async () => {
+        try { await deleteNode({ tree: n.tree, node: n.id }); await reload() } catch (e) { setError((e as Error).message) }
+        setDeleting(d => { const m = new Map(d); m.delete(n.id); return m })
+      }, 5000)
+      setDeleting(d => new Map(d).set(n.id, t))
+    },
+    undo: id => {
+      clearTimeout(deletingRef.current.get(id))
+      setDeleting(d => { const m = new Map(d); m.delete(id); return m })
+    },
+    deleting: new Set(deleting.keys()),
+    openRef: r => {
+      const i = bubbles.findIndex(b => b.nodes.some(n => n.id === r.node && n.tree === r.tree))
+      if (i >= 0) return jumpTo(i)
+      const t = (r.turn && turnsById.get(r.turn)) || [...turnsById.values()].find(x => (x.tree === r.tree || x.group === r.tree) && x.first === r.node)
+      if (t) onOpen(t, { mode, focus: r.node })
+      else setError('the node this was copied from is not in the store any more')
+    },
+  }
+  const opsRef = useRef(ops); opsRef.current = ops
+  // ⌘Z / ctrl-Z while a node is being deleted: it stays
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => {
+      const last = [...deletingRef.current.keys()].at(-1)
+      if (!last || !(e.metaKey || e.ctrlKey) || e.shiftKey || e.code !== 'KeyZ' || (e.target as HTMLElement)?.closest?.('input, textarea, .cm-editor')) return
+      e.preventDefault(); opsRef.current.undo(last)
+    }
+    addEventListener('keydown', k)
+    return () => removeEventListener('keydown', k)
+  }, [])
+  // pasting a node copied with its link (⋯ → copy (hyperlinked)): below the turn on screen. In a document or
+  // among notes it goes in between; after an agent's turn it is a branch (the end: it continues the chat)
+  const pasteRef = useRef<(clip: { content: Block[]; ref: Ref }) => void>(() => {})
+  pasteRef.current = async clip => {
+    const i = cur.i, b = bubbles[i], next = bubbles[i + 1]
+    if (!b || pending) return
+    const after = b.nodes.at(-1)!, first = next?.nodes[0]
+    const between = !!first && (doc || mine(after) || mine(first))
+    try {
+      const r = await insertNode({ tree: after.tree, after: after.id, before: between ? first.id : undefined, content: clip.content, ref: clip.ref })
+      if (!next && r.turn) onSent(r.turn)
+      else await reload()
+    } catch (e) { setError((e as Error).message) }
+  }
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      if ((e.target as HTMLElement)?.closest?.('input, textarea, .cm-editor, [contenteditable="true"]')) return
+      let clip: { text: string; content: Block[]; ref: Ref } | null = null
+      try { clip = JSON.parse(localStorage.getItem(CLIP) ?? 'null') } catch { /* none */ }
+      const text = e.clipboardData?.getData('text/plain') ?? ''
+      if (!clip?.ref || (text && text !== clip.text)) return          // something else was copied since
+      e.preventDefault()
+      pasteRef.current(clip)
+    }
+    addEventListener('paste', onPaste)
+    return () => removeEventListener('paste', onPaste)
+  }, [])
+
   const onMouseUp = () => requestAnimationFrame(() => {
     const s = selected(), c = content.current
     if (!s || !c) { setAsk(null); return }
@@ -427,7 +535,8 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
       const cr = col.current ? Math.round(col.current.getBoundingClientRect().right - o.left) : 0
       setColRight(prev => (prev === cr ? prev : cr))
       // notes: level with their passage, stacked without overlapping
-      const want = [...c.querySelectorAll<HTMLElement>('.sticky[data-id]')].map(e => {
+      const want = [...c.querySelectorAll<HTMLElement>('.sticky[data-id], .blabel.right[data-id]')].map(e => {
+        if (e.classList.contains('blabel')) return { id: e.dataset.id!, anchor: Number(e.dataset.cy), h: e.offsetHeight }
         const b = c.querySelector<HTMLElement>(`.bubble[data-index="${e.dataset.index}"]`)
         const anchor = b ? anchorY(b, e.dataset.quote ?? '') - o.top : 0
         return { id: e.dataset.id!, anchor: Math.round(anchor), h: e.offsetHeight }
@@ -441,7 +550,7 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
     ro.observe(c)
     c.querySelectorAll('.sticky').forEach(e => ro.observe(e))
     return () => ro.disconnect()
-  }, [shown, notes, kept, opened, allDrafts])
+  }, [shown, notes, kept, opened, allDrafts, kids])
 
   // ---- timeline for the git sidebar: a time's y is between the rules of the turns around it ----------
   const marksRef = useRef(marks); marksRef.current = marks
@@ -487,13 +596,28 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
   // the models of this chat, in the title (not on each turn)
   const models = [...new Map(bubbles.flatMap(b => b.nodes).flatMap(n => { const x = modelBadge(n.actor?.model && n.actor.model !== '<synthetic>' ? n.actor.model : undefined); return x ? [[x.label, x] as const] : [] })).values()]
   const spineX = (marks[0]?.left ?? 0) - 26
+  const sizes = new Map<string, number>()
+  const size = (t: Turn): number => {
+    let n = sizes.get(t.id)
+    if (n === undefined) { sizes.set(t.id, 0); n = 1 + (kids.get(t.id) ?? []).reduce((a, k) => a + size(k), 0); sizes.set(t.id, n) }
+    return n
+  }
+  const rank = (a: Turn, b: Turn) => +!!a.spawn - +!!b.spawn || size(b) - size(a) || (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : a.id < b.id ? -1 : 1)
   const wires: React.ReactNode[] = [], labels: React.ReactNode[] = []
+  const right: { k: Turn; m: (typeof marks)[number] }[] = []
   if (marks.length) {
     wires.push(<path key="spine" className="spine" d={`M${spineX},${marks[0].cy}V${marks.at(-1)!.cy}`} />)
     marks.forEach((m, i) => {
       wires.push(<circle key={`d${i}`} className={`dot ${m.hue}`} cx={spineX} cy={m.cy} r={6} />)
       const branches = (m.id ? kids.get(m.id) ?? [] : []).filter(k => !onPath.has(k.id) && (settings.subagents || !k.spawn) && !(k.sticky && !k.sticky.dismissed))
-      branches.forEach((k, j) => {
+      // the line this view branched off from (older than the turn it continues with) stays on the left;
+      // branches made from this view go to the right, with the notes
+      // ranked as the canvas ranks a fork's children (the one with most descendants carries on its lane;
+      // ties: the earliest): the ones ranked before this view's are what it branched off
+      const next = bubbles[m.index + 1]?.turn
+      const from = (k: Turn) => !!next && rank(k, next) < 0
+      for (const k of branches.filter(k => !from(k))) right.push({ k, m })
+      branches.filter(from).forEach((k, j) => {
         // beside the canvas there is little room left of the spine: a short wire to a glyph chip that
         // shows its title on hover
         const half = mode === 'half'
@@ -523,7 +647,17 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
     const a = noteAt.find(x => x.id === id)
     return { left: noteX, top: a?.top ?? (y ?? 0) - 14, visibility: a || y !== undefined ? 'visible' : 'hidden' }
   }
+  for (const { k, m } of right) {
+    const a = noteAt.find(x => x.id === k.id), y = (a?.top ?? m.cy - 14) + 14
+    under.push(<path key={`r${k.id}`} className={`wire${k.spawn ? ' spawn' : ' branch'}`} d={`M${spineX},${m.cy}C${spineX + 80},${m.cy} ${noteX - 140},${y} ${noteX},${y}`} />)
+    labels.push(
+      <button key={`b${k.id}`} className={`blabel right${k.spawn ? ' spawn' : ''}`} data-id={k.id} data-cy={m.cy} style={place(k.id, m.cy)}
+        title={k.spawn ? SPAWN_TITLE[k.spawn] : 'a branch from this turn: open it'} onClick={() => onOpen(k, { mode, focus: k.first })}>
+        <span className="glyph">{k.spawn ? '↲' : '⑂'}</span>{k.title.slice(0, 70) || '(empty)'}
+      </button>)
+  }
   for (const na of noteAt) {
+    if (right.some(r => r.k.id === na.id)) continue
     const idx = [...notes.map(n => ({ id: n.key, index: n.index })), ...kept.map(k => ({ id: k.t.id, index: k.index }))].find(n => n.id === na.id)?.index
     const m = marks.find(x => x.index === idx)
     if (!m) continue
@@ -540,7 +674,7 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
         <div ref={content} className="chat-content" onMouseUp={onMouseUp}>
           {rules.map(r => <div key={r.key} className="trule" style={{ top: r.y }}><span>{when(r.ts)}</span></div>)}
           <svg className="chat-wires under" width={1} height={1}>{under}</svg>
-          <EditOpener.Provider value={setEditing}><PromptEditor.Provider value={editPrompt}>
+          <Ops.Provider value={ops}><EditOpener.Provider value={setEditing}><PromptEditor.Provider value={editPrompt}>
           <div ref={col} className="chat-col">
             <div className="chat-bar">
               <span className="chat-title">{title ?? turn.title}</span>
@@ -560,14 +694,14 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
               const midDraft = i < lastIdx && !pending && (opened.has(key) || !!allDrafts[key])
               return (
                 <Fragment key={b.key}>
-                  <TurnBubble b={b} index={i} current={i === targetIdx} focus={target} live={live.has(b.key)}
+                  <TurnBubble b={b} index={i} current={i === targetIdx} focus={target} live={live.has(b.key)} doc={doc}
                     leaving={!!pending && i > pending.after && cut === null}
                     fold={fold} onFold={() => setStart(fold === 'folded' ? compactBefore(i - 1) : i)}
                     onBranch={i < lastIdx && !pending ? () => setOpened(o => new Set(o).add(key)) : undefined}
                     miss={!!findIdx && !findIdx.includes(i) && !reveal.has(i)} onReveal={() => setReveal(r => new Set(r).add(i))} />
                   {midDraft && <div className="composer-slot mid" data-after={i}>
-                    <Composer draftKey={key} defaultModel={modelOf(b)} atEnd={false} dismissable autoFocus={opened.has(key)}
-                      onSend={(t, m, br) => send(i, t, m, br)}
+                    <Composer draftKey={key} defaultModel={doc ? EDITOR : modelOf(b)} atEnd={false} dismissable autoFocus={opened.has(key)}
+                      onSend={(t, m, br) => (doc && m.length === 1 && m[0] === EDITOR ? insert(i, t) : send(i, t, m, br))}
                       onDismiss={() => setOpened(o => { const n = new Set(o); n.delete(key); return n })} />
                   </div>}
                 </Fragment>
@@ -589,7 +723,7 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
                 onSend={(t, m, br) => send(lastIdx, t, m, br)} />
             </div>}
           </div>
-          </PromptEditor.Provider></EditOpener.Provider>
+          </PromptEditor.Provider></EditOpener.Provider></Ops.Provider>
           <svg className="chat-wires" width={1} height={1}>{wires}</svg>
           {labels}
           {ask && <span className="ask-btn" style={{ left: Math.min(ask.x, colRight - 60), top: ask.y - 34 }} onMouseDown={e => e.preventDefault()}>
@@ -607,13 +741,14 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
           {kept.map(({ t, index }) => (
             <StickyNote key={t.id} id={t.id} index={index} quote={t.sticky!.quote} kind={t.sticky!.kind} style={place(t.id)} made={t}
               onExpand={() => onOpen(t, { mode, focus: t.first })}
+              onEdited={reload}
               onClose={async () => { await setSticky(t.id, { dismissed: true }); await onRefresh() }} />
           ))}
         </div>
       </div>
       {editing && <EditorPane e={editing} onClose={() => setEditing(null)}
-        onSaved={turn => { setEditing(null); if (turn) onSent(turn); else onRefresh() }} />}
-      {mode === 'full' && bubbles.length > 0 && <Rail dim={notes.length + kept.length > 0} zen={zen} settings={settings} bubbles={bubbles} cur={cur} first={first} onJump={jumpTo} />}
+        onSaved={turn => { setEditing(null); if (turn) onSent(turn); else reload() }} />}
+      {mode === 'full' && bubbles.length > 0 && <Rail zen={zen} settings={settings} bubbles={bubbles} cur={cur} first={first} onJump={jumpTo} />}
     </div>
   )
 }
@@ -678,8 +813,17 @@ function Rail({ bubbles, cur, first, onJump, dim, zen, settings }: { bubbles: Bu
 const MSG = <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round">
   <path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z" /></svg>
 
-function TurnBubble({ b, index, current, focus, live, leaving, fold, onFold, onBranch, miss, onReveal }: {
+/** A pasted copy: a wire off its top to "(show in context)", which goes to where it was copied from. */
+function RefLink({ r }: { r: Ref }) {
+  const ops = useContext(Ops)
+  return <button className="reflink" title="Where this was copied from" onClick={e => { e.stopPropagation(); ops?.openRef(r) }}>(show in context)</button>
+}
+
+const PLUS = <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"><path d="M8 3v10M3 8h10" /></svg>
+
+function TurnBubble({ b, index, current, focus, live, leaving, fold, onFold, onBranch, miss, onReveal, doc }: {
   b: Bubble; index: number; current: boolean; focus: string; live: boolean; leaving: boolean; fold?: 'folded' | 'expanded'; onFold: () => void
+  doc?: boolean
   onBranch?: () => void
   /** filtered out by the chat's search: a thin line (its title on hover) */
   miss?: boolean; onReveal?: () => void
@@ -698,14 +842,16 @@ function TurnBubble({ b, index, current, focus, live, leaving, fold, onFold, onB
   </div>
   const render = (it: Item) => it.type === 'steps'
     ? <Steps key={it.nodes[0].id} nodes={it.nodes} open={it.nodes.some(n => n.id === focus)} live={live} />
-    : <Message key={it.node.id} node={it.node} live={live} index={index} />
+    : <Message key={it.node.id} node={it.node} live={live} index={index} turn={t?.id} />
+  const ref = b.nodes.find(n => n.meta?.ref)?.meta?.ref as Ref | undefined
   const lone = !split && items.length === 1 && first.type === 'msg' && first.node.role === 'user' && first.node.kind === 'message'
   return (
     <div className={`bubble${current ? ' current' : ''}${t?.kind === 'compact' ? ' compact' : ''}${leaving ? ' leaving' : ''}${miss ? ' miss' : ''}`}
       data-turn={t?.id} data-hue={badge?.hue} data-key={b.key} data-index={index} title={miss ? t?.title : undefined} onClick={miss ? onReveal : undefined}>
+      {ref && <RefLink r={ref} />}
       {split && <div className="bpart prompt">{head}{render(first)}</div>}
       <div className={`bpart${page ? ' page' : lone ? ' prompt' : ''}`}>{!split && head}{(split ? items.slice(1) : items).map(render)}</div>
-      {onBranch && <button className="branch-here" title="branch here" onClick={e => { e.stopPropagation(); onBranch() }}>{MSG}</button>}
+      {onBranch && <button className="branch-here" title={doc ? 'insert editor' : 'branch here'} onClick={e => { e.stopPropagation(); onBranch() }}>{doc ? PLUS : MSG}</button>}
     </div>
   )
 }
@@ -736,7 +882,19 @@ const PEN = <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="
 function EditMsg({ node, index }: { node: PathNode; index: number }) {
   const prompt = useContext(PromptEditor), open = useContext(EditOpener)
   const texts = node.content.map((b, i) => ({ b, i })).filter(x => x.b.t === 'text') as { b: { t: 'text'; md: string }; i: number }[]
-  if (!texts.length || !node.tree) return null
+  if (!node.tree) return null
+  if (mine(node) && open) {                         // a note or a command: rewritten in place
+    const code = node.content.findIndex(b => b.t === 'code')
+    const at = node.actor?.agent === 'shell' && code >= 0 ? code : texts[0]?.i
+    if (at === undefined) return null
+    const b = node.content[at]
+    return <button className="msg-edit" title={b.t === 'code' ? 'Edit this command: it runs again' : 'Edit this note'} onClick={e => {
+      e.stopPropagation()
+      open(b.t === 'code' ? { tree: node.tree!, node: node.id, block: at, kind: 'code', lang: 'sh', source: b.src, rewrite: true }
+        : { tree: node.tree!, node: node.id, block: at, kind: 'message', source: (b as { md: string }).md, rewrite: true })
+    }}>{PEN}</button>
+  }
+  if (!texts.length) return null
   if (node.role === 'user') {
     if (!prompt || index < 1) return null
     const text = texts.map(x => stripReminders(splitSeed(x.b.md).prompt)).filter(Boolean).join('\n\n')
@@ -749,14 +907,48 @@ function EditMsg({ node, index }: { node: PathNode; index: number }) {
   }}>{PEN}</button>
 }
 
-function Message({ node, live, index }: { node: PathNode; live: boolean; index: number }) {
+const DOTS = <svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor"><circle cx="3.5" cy="8" r="1.3" /><circle cx="8" cy="8" r="1.3" /><circle cx="12.5" cy="8" r="1.3" /></svg>
+
+/** ⋯ on a node: a new note from it, copy it (linked, to paste under another turn; or its content), delete it. */
+function NodeMenu({ node, turn }: { node: PathNode; turn?: string }) {
+  const ops = useContext(Ops)
+  const [open, setOpen] = useState(false)
+  const box = useRef<HTMLSpanElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const close = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false) }
+    addEventListener('pointerdown', close, true)
+    return () => removeEventListener('pointerdown', close, true)
+  }, [open])
+  if (!ops || !node.tree) return null
+  const act = (f: () => void) => (e: React.MouseEvent) => { e.stopPropagation(); setOpen(false); f() }
+  return (
+    <span ref={box} className={`node-menu${open ? ' open' : ''}`} onClick={e => e.stopPropagation()}>
+      <button className="msg-more" title="More" onClick={() => setOpen(o => !o)}>{DOTS}</button>
+      {open && <div className="menu">
+        <button onClick={act(() => ops.newFrom(node))} title="A new note holding a copy of this">New from this node</button>
+        <button onClick={act(() => ops.copyRef(node, turn))} title="Paste (⌘V) under the turn on screen in any chat: it shows this node, linked to where it came from">Copy (hyperlinked)</button>
+        <button onClick={act(() => ops.copyContent(node))} title="Just its text">Copy (content only)</button>
+        {mine(node) && <button className="danger" onClick={act(() => ops.del(node))}>Delete</button>}
+      </div>}
+    </span>
+  )
+}
+
+function Message({ node, live, index, turn }: { node: PathNode; live: boolean; index: number; turn?: string }) {
+  const ops = useContext(Ops)
+  if (ops?.deleting.has(node.id)) {
+    return <div className="msg deleted" data-node={node.id}>Deleted. <button onClick={e => { e.stopPropagation(); ops.undo(node.id) }} title="Undo (⌘Z)">Undo?</button></div>
+  }
+  const ref = node.meta?.ref as Ref | undefined
+  const tools = <span className="msg-tools"><EditMsg node={node} index={index} /><NodeMenu node={node} turn={turn} /></span>
   if (node.kind === 'note') return <div className="divider" data-node={node.id}><span>context compacted · {when(node.ts)}</span></div>
   if (node.meta?.compact_summary) {
     return <details className="summary" data-node={node.id}><summary>summary of the earlier conversation</summary><Blocks blocks={node.content} node={node} live={live} /></details>
   }
   const page = node.content.find(b => b.t === 'page')
-  if (page) return <div className="msg page" data-node={node.id}><PdfPage path={page.path} page={page.page} /></div>
-  return <div className={`msg ${node.role}${node.actor?.agent === 'shell' ? ' shell' : node.actor?.agent === 'editor' ? ' note' : ''}`} data-node={node.id}><Blocks blocks={node.content} node={node} live={live} /><EditMsg node={node} index={index} /></div>
+  if (page) return <div className={`msg page${ref ? ' ref' : ''}`} data-node={node.id}><PdfPage path={page.path} page={page.page} />{tools}</div>
+  return <div className={`msg ${node.role}${node.actor?.agent === 'shell' ? ' shell' : node.actor?.agent === 'editor' ? ' note' : ''}${ref ? ' ref' : ''}`} data-node={node.id}><Blocks blocks={node.content} node={node} live={live} />{tools}</div>
 }
 
 function Steps({ nodes, open, live }: { nodes: PathNode[]; open: boolean; live: boolean }) {
@@ -781,7 +973,8 @@ const stripReminders = (s: string) => s.replace(/<system-reminder>[\s\S]*?<\/sys
 function BlockView(p: { b: Block; i: number; node: PathNode; live: boolean }) {
   const open = useContext(EditOpener)
   const { node, i } = p
-  const ctx = useMemo(() => (open && node.tree ? { at: { tree: node.tree, node: node.id, block: i }, open } : null), [open, node.tree, node.id, i])
+  // in a note or a command, an element edited (an equation, a table) rewrites it in place
+  const ctx = useMemo(() => (open && node.tree ? { at: { tree: node.tree, node: node.id, block: i }, open: mine(node) ? (e: EditOpen) => open({ ...e, rewrite: true }) : open } : null), [open, node.tree, node.id, i])  // eslint-disable-line react-hooks/exhaustive-deps
   return <EditCtx.Provider value={ctx}><BlockBody {...p} /></EditCtx.Provider>
 }
 

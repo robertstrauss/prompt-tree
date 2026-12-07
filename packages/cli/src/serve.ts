@@ -12,7 +12,7 @@ import * as edit from './edit.ts'
 import * as modes from './modes.ts'
 import * as docs from './docs.ts'
 import { Embeddings, embedModel, fuse } from './embed.ts'
-import { Index, Store, ancestry, ulid, claudeCode, graph, path, seedPrompt, transcript, type Graph, type Tree } from '../../core/src/mod.ts'
+import { Index, Store, ancestry, ulid, claudeCode, graph, path, seedPrompt, transcript, type Event, type Graph, type Node, type Tree } from '../../core/src/mod.ts'
 
 const WEB = fileURLToPath(new URL('../../web/dist/', import.meta.url))
 const MIME: Record<string, string> = {
@@ -133,9 +133,11 @@ export function serve(store: Store, port = 4777) {
           }
           if (p === '/api/new' && req.method === 'POST') {      // a new chat in a folder: an agent, a model, a note or a command
             const model = String(b.model ?? ''), text = String(b.text ?? '')
-            const cwd = String(b.cwd ?? '') || homedir()
+            const from = b.from && typeof b.from === 'object' ? b.from as { tree: string; node: string } : undefined   // a copy of a node: where it was
+            const cwd = String(b.cwd ?? '') || (from && store.hasTree(from.tree) ? cwdAt(from.tree, get(from.tree).tree, from.node) : '') || homedir()
             if (!existsSync(cwd)) throw new Error(`no folder ${cwd}`)
-            if (!text.trim()) throw new Error('empty prompt')
+            const content = model === modes.EDITOR && Array.isArray(b.content) && b.content.length ? b.content as Node['content'] : undefined
+            if (!text.trim() && !content) throw new Error('empty prompt')
             const turnOf = (t: string, id: string) => { get(t); return currentGraph().turnAt(t, id) }
             if (!modes.isMode(model) && !anthropic.isAnthropic(model) && !local.isLocal(model)) {   // Claude Code: a new session there
               const run = agent.startSeededRun({ prompt: text, cwd, model }, sync, file => { claudeCode.importClaudeCode(store, file) })
@@ -143,7 +145,7 @@ export function serve(store: Store, port = 4777) {
             }
             const ts = new Date().toISOString(), tid = `pt_${ulid(ts)}`
             store.append(tid, [{ e: 'tree', tree: { id: tid, adapter: 'prompt-tree', created: ts } }, { e: 'meta', id: tid, ts, set: { cwd, ...(b.doc ? { doc: true } : {}) } }])
-            const r = { store, tree: tid, text, cwd, turnOf }
+            const r = { store, tree: tid, text, content, cwd, turnOf }
             const run = modes.isMode(model) ? (model === modes.SHELL ? modes.startShell(r) : modes.startNote(r))
               : (anthropic.isAnthropic(model) ? anthropic.startAnthropicRun : local.startLocalRun)({ ...r, conv: get(tid).tree, model })
             return json(res, { run: run.id })
@@ -184,6 +186,60 @@ export function serve(store: Store, port = 4777) {
             store.append(tid, [{ e: 'node', node: e }])
             get(tid)
             return json(res, { node: e.id, turn: currentGraph().turnAt(tid, e.id) })
+          }
+          // what the user wrote (a note, a command, something pasted) is theirs to rewrite or delete in place;
+          // an agent's turn is only ever copied (/api/edit)
+          const mine = (n: Node) => n.actor?.agent === 'editor' || n.actor?.agent === 'shell' || !!n.meta?.ref
+          if (p === '/api/rewrite' && req.method === 'POST') {   // a note or a command rewritten (a command runs again)
+            const tid = String(b.tree), n = get(tid).tree.nodes.get(String(b.node))
+            if (!n) throw new Error('that node is not in the store')
+            if (!mine(n)) throw new Error('only notes and commands are rewritten in place')
+            const to = String(b.to ?? '')
+            if (!to.trim() && typeof b.from !== 'string') throw new Error('empty')
+            let content = n.content, set: Record<string, unknown> = {}
+            const code = n.content.findIndex(x => x.t === 'code')
+            if (n.actor?.agent === 'shell' && code >= 0) {
+              const cwd = cwdAt(tid, get(tid).tree, n.id)
+              const r = await edit.runCode('sh', to, cwd)
+              content = n.content.map((x, i) => (i === code && x.t === 'code' ? { ...x, src: to, outputs: [{ t: 'text', md: r.out }] } : x))
+              set = { exit: r.code }
+            } else {
+              // the whole text, or (an element of it edited: an equation, a table) the part that was `from`
+              const i = typeof b.block === 'number' && n.content[b.block]?.t === 'text' ? b.block : n.content.findIndex(x => x.t === 'text')
+              const was = i >= 0 ? (n.content[i] as { md: string }).md : ''
+              const from = typeof b.from === 'string' && b.from !== was ? b.from : null
+              if (from !== null && !was.includes(from)) throw new Error('that text is not in the note any more')
+              const md = from !== null ? was.replace(from, to) : to
+              content = i >= 0 ? n.content.map((x, k) => (k === i ? { t: 'text', md } : x)) : [...n.content, { t: 'text', md }]
+            }
+            store.append(tid, [{ e: 'meta', id: n.id, ts: new Date().toISOString(), set: { ...set, content } }])
+            get(tid)
+            return json(res, { ok: true })
+          }
+          if (p === '/api/delete' && req.method === 'POST') {    // deleted (or, `undo`, restored): its children move up to its parent
+            const tid = String(b.tree), n = get(tid).tree.nodes.get(String(b.node))
+            if (!b.undo && !n) throw new Error('that node is not in the store')
+            if (n && !mine(n)) throw new Error('only notes, commands and pasted nodes are deleted')
+            store.append(tid, [{ e: 'meta', id: String(b.node), ts: new Date().toISOString(), set: { deleted: b.undo ? null : true } }])
+            get(tid)
+            return json(res, { ok: true })
+          }
+          if (p === '/api/insert' && req.method === 'POST') {    // a note (typed, or pasted: a copy of a node, linked to it) after a node,
+            const tid = String(b.tree), t = get(tid).tree             // before `before` (its child, which moves under the new node), or a branch
+            const after = t.nodes.get(String(b.after))
+            if (!after) throw new Error('that node is not in the store')
+            const content = Array.isArray(b.content) ? b.content as Node['content'] : [{ t: 'text' as const, md: String(b.text ?? '') }]
+            if (!content.length) throw new Error('empty')
+            const ref = b.ref && typeof b.ref === 'object' ? b.ref as Record<string, string> : undefined
+            const ts = new Date().toISOString()
+            const node: Node = { id: ulid(ts), parents: [after.id], ts, kind: 'message', role: 'user', actor: { provider: 'user', agent: 'editor' }, content,
+              source: { adapter: 'prompt-tree', uri: 'editor' }, meta: { cwd: cwdAt(tid, t, after.id), ...(ref ? { ref: { tree: ref.tree, node: ref.node, turn: ref.turn } } : {}) } }
+            const events: Event[] = [{ e: 'node', node }]
+            const before = b.before ? t.nodes.get(String(b.before)) : undefined
+            if (before && before.parents.includes(after.id)) events.push({ e: 'meta', id: before.id, ts, set: { parents: before.parents.map(x => (x === after.id ? node.id : x)) } })
+            store.append(tid, events)
+            get(tid)
+            return json(res, { node: node.id, turn: currentGraph().turnAt(tid, node.id) })
           }
           if (p === '/api/run-code' && req.method === 'POST') {
             const t = b.tree && store.hasTree(String(b.tree)) ? get(String(b.tree)).tree : undefined   // run where the session worked

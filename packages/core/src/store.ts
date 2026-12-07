@@ -90,7 +90,15 @@ export function buildTree(events: Event[], id: TreeId): Tree {
       // the one structural override: an importer correcting a parent link it got before all lines were in
       const n = t.nodes.get(ev.id)
       if (n && Array.isArray(ev.set.parents)) { n.parents = ev.set.parents as NodeId[]; delete n.meta!.parents }
+      // a note or a command rewritten in place (only what the user wrote: an agent's reply is never changed)
+      if (n && Array.isArray(ev.set.content)) { n.content = ev.set.content as Node['content']; delete n.meta!.content; n.meta!.rewritten = ev.ts }
     }
+  }
+  // deleted nodes (a meta `deleted: true`) go; their children hang from their parents instead
+  for (const n of [...t.nodes.values()]) {
+    if (!n.meta?.deleted) continue
+    t.nodes.delete(n.id)
+    for (const c of t.nodes.values()) if (c.parents.includes(n.id)) c.parents = [...new Set(c.parents.flatMap(p => (p === n.id ? n.parents : [p])))]
   }
   for (const n of t.nodes.values()) {
     const ps = n.parents.filter(p => t.nodes.has(p))

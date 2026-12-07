@@ -11,7 +11,8 @@ const LABEL: Record<Kind, string> = { math: 'LaTeX', 'inline-math': 'LaTeX', tab
 
 /** Where an element's source lives (a message's block), so it can be edited into a new branch. */
 export interface EditTarget { tree: string; node: string; block: number }
-export interface EditOpen extends EditTarget { kind: Kind; lang?: string; source: string }
+/** `rewrite`: what the user wrote (a note, a command) is changed in place; else saving makes a new branch. */
+export interface EditOpen extends EditTarget { kind: Kind; lang?: string; source: string; rewrite?: boolean }
 export const EditCtx = createContext<{ at: EditTarget; open: (e: EditOpen) => void } | null>(null)
 
 /** The element the pointer is over (for the keyboard shortcuts). */

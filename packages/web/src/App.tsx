@@ -46,7 +46,7 @@ function semanticNote(s: Semantic | undefined): string {
   return `Exact and semantic matches (${s.model}${s.done < s.total ? `, ${s.done} of ${s.total} turns embedded so far` : ''}); ≈ marks turns found by meaning only`
 }
 
-/** The settings' "new prompt sends to": the shell, the editor, or an agent's model. */
+/** The settings' "new prompts": the shell, the editor, or an agent's model. */
 function DefaultNew({ value, set }: { value: string; set: (v: string) => void }) {
   const [list, setList] = useState<Agent[]>([])
   useEffect(() => { getAgents().then(setList, () => {}) }, [])
@@ -256,6 +256,7 @@ export function App() {
   }, [turnsById, onOpen])
 
   const inChat = open?.mode === 'full'
+  const unit = (inChat ? isDoc.has(open!.turn.group) : docs) ? 'pages' : 'turns'      // what a document's turns are
   const chatHits = inChat && hits ? hits.list.filter(h => turnsById.get(h.id)?.group === open!.turn.group) : null
   const find = useMemo(() => (inChat && hits ? { q: hits.q, ids: new Set(hits.list.map(h => h.id)), step: findStep } : undefined), [inChat, hits, findStep])
   const jump = (d: number) => {
@@ -271,7 +272,7 @@ export function App() {
   if (!g) return <div className="boot">loading…</div>
   const conversations = new Set(items.map(t => t.group)).size
   const chat = open && (
-    <ChatView key={open.key} turn={open.turn} focus={open.focus} from={open.from} mode={open.mode} compose={open.compose} title={g.trees.find(t => t.id === open.turn.group)?.title} turnsById={turnsById} kids={kids}
+    <ChatView key={open.key} doc={isDoc.has(open.turn.group)} turn={open.turn} focus={open.focus} from={open.from} mode={open.mode} compose={open.compose} title={g.trees.find(t => t.id === open.turn.group)?.title} turnsById={turnsById} kids={kids}
       settings={settings} onOpen={onOpen} zoomCanvas={zoomCanvas} onLeave={onLeave} onClosed={onClosed} onSent={onSent} onRefresh={onRefresh} find={find} zen={zen && inChat} onTimeApi={setChatTime} />
   )
   return (
@@ -287,14 +288,14 @@ export function App() {
                 if (e.key === 'Escape') { setQ(''); (e.target as HTMLInputElement).blur() }
                 if (e.key === 'Enter') jump(e.shiftKey ? -1 : 1)
               }} />
-            {hits && <span className="count" title={semanticNote(hits.semantic)}>{chatHits ? (chatHits.length ? `${chatHits.length} turns` : 'no matches') : hits.list.length ? `${hitAt >= 0 ? `${hitAt + 1} / ` : ''}${hits.list.length} turns` : 'no matches'}
+            {hits && <span className="count" title={semanticNote(hits.semantic)}>{chatHits ? (chatHits.length ? `${chatHits.length} ${unit}` : 'no matches') : hits.list.length ? `${hitAt >= 0 ? `${hitAt + 1} / ` : ''}${hits.list.length} ${unit}` : 'no matches'}
               <span className={`sem${hits.semantic && !hits.semantic.error ? ' on' : ''}`}>{hits.semantic ? (hits.semantic.error ? '≈ !' : hits.semantic.done < hits.semantic.total ? `≈ ${Math.floor(100 * hits.semantic.done / hits.semantic.total)} %` : '≈') : ''}</span></span>}
             {q && <button className="clear" title="Clear (Esc)" onClick={() => setQ('')}>×</button>}
           </div>
           {!inChat && <select className="viewpick" value={view} onChange={e => setView(e.target.value as 'chats' | 'documents')} title="Chats, or documents (the PDFs under the workspace)">
             <option value="chats">Chats</option><option value="documents">Documents</option>
           </select>}
-          {!inChat && <span className="stats">{reading ? `reading ${reading.name} (${reading.done + 1} / ${reading.total}) · ` : ''}{conversations} {docs ? 'documents' : 'conversations'} · {items.filter(t => (t.kind as string) !== 'draft').length} turns</span>}
+          {!inChat && <span className="stats">{reading ? `reading ${reading.name} (${reading.done + 1} / ${reading.total}) · ` : ''}{conversations} {docs ? 'documents' : 'conversations'} · {items.filter(t => (t.kind as string) !== 'draft').length} {unit}</span>}
         </div>
         <div className="corner">
           {inChat && <button className={`round${zen ? ' on' : ''}`} title="zen mode" onClick={() => setZen(z => !z)}>
@@ -319,7 +320,7 @@ export function App() {
                 {KINDS.map(k => <label key={k.key}><input type="checkbox" checked={settings[k.key]} onChange={e => set(k.key, e.target.checked)} />{k.label}</label>)}
               </div>}
             </Fragment>)}
-            <div className="seg-row"><span className="slabel">New prompt sends to</span><DefaultNew value={settings.defaultNew} set={v => set('defaultNew', v)} /></div>
+            <div className="seg-row"><span className="slabel">New prompts</span><DefaultNew value={settings.defaultNew} set={v => set('defaultNew', v)} /></div>
             <div className="seg-row"><span className="slabel">Minimap density</span>
               <span className="seg">{([[false, 'Compact'], [true, 'Big visuals']] as const).map(([v, l]) =>
                 <button key={l} className={settings.railVisuals === v ? 'on' : ''} onClick={() => set('railVisuals', v)}>{l}</button>)}</span>

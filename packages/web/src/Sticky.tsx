@@ -5,7 +5,8 @@
 // it from beside the chat for good (the branch stays in the tree); ⤢ opens the branch.
 import { useEffect, useState } from 'react'
 import { Composer, EDITOR } from './Composer.tsx'
-import { getTurn, runEvents, sendPrompt, type Turn } from './api.ts'
+import { getTurn, rewriteNode, runEvents, sendPrompt, setSticky, type PathNode, type Turn } from './api.ts'
+import { drafts } from './drafts.ts'
 import { stickyPrompt, stickyQuestion } from '../../core/src/turns.ts'
 import { Md } from './md.tsx'
 
@@ -84,11 +85,18 @@ interface Props {
   onClose: () => void
   onMade?: (turn: string) => Promise<void>
   onExpand?: () => void
+  /** a kept note was rewritten, or its question asked again */
+  onEdited?: () => Promise<void>
 }
 
-export function StickyNote({ id, index, quote, style, kind = 'ask', defaultModel, send, made, onClose, onMade, onExpand }: Props) {
+export function StickyNote({ id, index, quote, style, kind = 'ask', defaultModel, send, made, onClose, onMade, onExpand, onEdited }: Props) {
   const [run, setRun] = useState<{ q: string; out: string; error?: string; done?: boolean } | null>(null)
   const [qa, setQa] = useState<{ q: string; a: string } | null>(null)
+  // a kept note's prompt node, and how it can be edited: a note is rewritten in place; a question to a
+  // model run from here (a local model, an API) is asked again as a new branch; Claude Code's are not edited
+  const [prompt, setPrompt] = useState<{ node: PathNode; model?: string } | null>(null)
+  const [editing, setEditing] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
   useEffect(() => {                                  // a kept note: its first question and answer
     if (!made) return
     getTurn(made.tree, made.first, made.last).then(ns => {
@@ -96,8 +104,11 @@ export function StickyNote({ id, index, quote, style, kind = 'ask', defaultModel
       const q = stickyQuestion(text(ns[0]))
       const a = ns.slice(1).filter(n => n.role === 'assistant').map(text).filter(Boolean).join('\n\n')
       setQa({ q, a })
+      const reply = ns.find(n => n.role === 'assistant' && n.actor?.model)
+      if (ns[0].actor?.agent === 'editor' || (ns[0].source?.adapter === 'prompt-tree' && reply?.source?.adapter === 'prompt-tree'))
+        setPrompt({ node: ns[0], model: ns[0].actor?.agent === 'editor' ? undefined : reply?.actor?.model })
     }, () => setQa({ q: made.title, a: made.preview }))
-  }, [made?.id, made?.last])                         // eslint-disable-line react-hooks/exhaustive-deps
+  }, [made?.id, made?.last, made?.title])                         // eslint-disable-line react-hooks/exhaustive-deps
 
   const ask = async (text: string, model: string) => {
     if (!send) return
@@ -117,16 +128,43 @@ export function StickyNote({ id, index, quote, style, kind = 'ask', defaultModel
     } catch (e) { setRun(p => p && { ...p, error: (e as Error).message, done: true }) }
   }
 
+  const editKey = `edit:${id}`
+  const startEdit = () => { drafts.save(editKey, editKey, qa?.q ?? '', prompt?.model ?? EDITOR); setErr(null); setEditing(true) }
+  const saveEdit = async (text: string, model: string) => {
+    if (!prompt) return
+    const n = prompt.node
+    try {
+      if (!prompt.model && model === EDITOR) await rewriteNode({ tree: n.tree, node: n.id, to: stickyPrompt(quote, text) })
+      else {                                         // asked again: a new branch beside the old, which leaves the chat's side
+        const r = await sendPrompt({ tree: n.tree, node: n.parents[0], text: stickyPrompt(quote, text), model, branch: true })
+        await new Promise<void>((ok, bad) => runEvents(r, e => {
+          if (e.type !== 'pt_done') return
+          if (e.error || !e.turn) return bad(new Error(e.error ?? 'no reply'))
+          Promise.all([setSticky(e.turn, { quote, kind }), setSticky(made!.id, { dismissed: true })]).then(() => ok(), bad)
+        }))
+      }
+      drafts.remove(editKey); setEditing(false)
+      await onEdited?.()
+    } catch (x) { setErr((x as Error).message) }
+  }
+
   const q = qa?.q ?? run?.q, a = qa?.a ?? run?.out
   return (
     <div className={`sticky ${kind}${made ? ' made' : ''}`} data-id={id} data-index={index} data-quote={quote} style={style}>
       <div className="sticky-head">
         <span className="sticky-glyph">{kind === 'note' ? '✎' : '🗒'}</span>
         <blockquote title={quote}>{quote}</blockquote>
+        {prompt && !editing && <button title={prompt.model ? 'Edit the question: it is asked again, as a new branch' : 'Edit this note'} onClick={startEdit}>✎</button>}
         {onExpand && <button title="Open this branch as a chat" onClick={onExpand}>⤢</button>}
         <button title={made ? 'Remove from beside the chat (the branch stays in the tree)' : 'Discard'} onClick={onClose}>×</button>
       </div>
-      {q !== undefined
+      {editing
+        ? <>
+            <Composer draftKey={editKey} defaultModel={prompt?.model ?? EDITOR} atEnd single autoFocus onSend={(t, m) => saveEdit(t, m[0])}
+              dismissable onDismiss={() => setEditing(false)} />
+            {err && <div className="err">{err}</div>}
+          </>
+        : q !== undefined
         ? <div className="sticky-body">
             <div className="sticky-q"><Md text={q} /></div>
             {a ? <div className="sticky-a"><Md text={a} /></div>

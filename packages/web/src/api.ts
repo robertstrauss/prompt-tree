@@ -1,5 +1,5 @@
 import type { GraphTurn as Turn, GraphTree } from '../../core/src/forest.ts'
-import type { Node } from '../../core/src/types.ts'
+import type { Block, Node } from '../../core/src/types.ts'
 
 export type { Turn, Node }
 export type TreeMeta = GraphTree
@@ -42,6 +42,8 @@ export function getPath(tree: string, node: string): Promise<PathNode[]> {
   } else { paths.delete(k); paths.set(k, p) }       // most recently used last
   return p
 }
+/** After a node changed in place: paths fetched before are stale. */
+export const forgetPaths = () => paths.clear()
 export const prefetchPath = (t: { tree: string; last: string }) => { getPath(t.tree, t.last).catch(() => {}) }
 
 /** One turn's nodes, first to last. */
@@ -121,7 +123,7 @@ async function write(method: string, url: string, body: unknown): Promise<any> {
 
 /** Send `text` after the node (a turn's last node) of `tree`; returns the run id. */
 /** A new chat in a folder; returns the run (its pt_done carries the new turn). */
-export async function newChat(req: { cwd: string; text: string; model: string; doc?: boolean }): Promise<string> {
+export async function newChat(req: { cwd: string; text: string; model: string; doc?: boolean; content?: Block[]; from?: { tree: string; node: string } }): Promise<string> {
   return (await write('POST', '/api/new', req)).run
 }
 export async function sendPrompt(req: { tree: string; node: string; text: string; model: string; branch: boolean }): Promise<string> {
@@ -182,3 +184,12 @@ export async function listDocs(root: string): Promise<DocFile[]> {
 export const pdfUrl = (path: string) => `/api/pdf?path=${encodeURIComponent(path)}`
 export const importDoc = (path: string, pages: string[], title?: string, ars?: number[]): Promise<{ tree: string; added: number }> =>
   write('POST', '/api/doc', { path, pages, title, ars })
+
+/** A note or a command rewritten in place (a command runs again). */
+export const rewriteNode = (r: { tree: string; node: string; to: string; block?: number; from?: string }) => write('POST', '/api/rewrite', r).finally(forgetPaths)
+/** Delete a note, a command or a pasted node (its children move up), or restore it (`undo`). */
+export const deleteNode = (r: { tree: string; node: string; undo?: boolean }) => write('POST', '/api/delete', r).finally(forgetPaths)
+/** A note after `after` (before `before`, its child, which then follows the note; else a branch): typed
+ *  text, or a pasted copy of a node with a link to where it came from. */
+export const insertNode = (r: { tree: string; after: string; before?: string; text?: string; content?: Block[]; ref?: { tree: string; node: string; turn?: string } }): Promise<{ node: string; turn?: string }> =>
+  write('POST', '/api/insert', r).finally(forgetPaths)
