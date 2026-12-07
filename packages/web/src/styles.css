@@ -335,3 +335,13 @@ button:hover { background: #f0eee9; }
                    max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .dirlabel.top button { color: var(--ink); }
 .dirlabel button:hover { background: #ebe8e1; color: var(--ink); }
+
+/* the folder tree and column titles, stuck to the top while the trees scroll beneath */
+.sticktop { position: absolute; left: 0; top: 0; width: 0; height: 0; will-change: transform; }
+.stickfade { position: absolute; pointer-events: none; opacity: 0; transition: opacity .15s;
+             background: linear-gradient(to bottom, var(--bg) 0, var(--bg) calc(100% - 46px / var(--z, 1)), rgba(246,245,242,0)); }
+.sticktop.stuck .stickfade { opacity: 1; }
+.sticktop.stuck .coldate { display: none; }
+/* a narrow canvas (the git sidebar open): the counts give way to the root path */
+@media (max-width: 1500px) { .app.git .stats { display: none; } }
+@media (max-width: 1080px) { .stats { display: none; } }

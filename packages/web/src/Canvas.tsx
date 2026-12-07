@@ -101,6 +101,8 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
 
   const host = useRef<HTMLDivElement>(null)
   const layer = useRef<HTMLDivElement>(null)
+  const stick = useRef<HTMLDivElement>(null)       // the folder tree and column titles, kept at the top
+  const fade = useRef<HTMLDivElement>(null)
   const view = useRef<View>({ x: -40, y: -110, z: 0.7 })
   const [visible, setVisible] = useState<string[]>([])
   const [band, setBand] = useState<Band>('mid')
@@ -166,7 +168,7 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
     if (out && !settle.current) settle.current = requestAnimationFrame(() => { settle.current = 0; apply() })
     const v = view.current
     el.style.transform = `translate(${-v.x * v.z}px, ${-v.y * v.z}px) scale(${v.z})`
-    el.style.setProperty('--hs', String(hsOf(v.z)))   // headers stay legible
+    el.style.setProperty('--hs', String(hsOf(v.z))); el.style.setProperty('--z', String(v.z))   // headers stay legible
     if (S.current.dotGrid) {
       let g = 24
       while (g * v.z < 14) g *= 4
@@ -175,10 +177,27 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
       h.style.backgroundPosition = `${-((v.x * v.z) % sz) - sz / 2}px ${-((v.y * v.z) % sz) - sz / 2}px`
     }
     if (!frame.current) frame.current = requestAnimationFrame(() => { frame.current = 0; cull() })
+    stickTop()
     placeDirs()
     for (const f of listeners) f()
   }
   const listeners = useMemo(() => new Set<() => void>(), [])
+  // the folder tree and the titles stay at the top of the screen (below the search bar) once the
+  // canvas is panned down past them, tighter (no dates), the trees fading out beneath them
+  const stickTop = () => {
+    const st = stick.current, fd = fade.current
+    if (!st || !fd) return
+    const v = view.current, hs = hsOf(v.z), D = dirsRef.current
+    const top = -HEAD_H - hs * (D ? dirTop(D.height) : HEAD_H + 16)     // world y of the block's top
+    const pad = 58 / v.z
+    const shift = Math.max(0, v.y + pad - top)
+    st.style.transform = shift ? `translateY(${shift}px)` : ''
+    st.classList.toggle('stuck', shift > 0)
+    const W = (host.current?.clientWidth ?? 2000) / v.z                // only as wide as the screen (a world-wide layer is costly)
+    fd.style.left = `${v.x - W * 0.25}px`; fd.style.width = `${W * 1.5}px`
+    fd.style.top = `${top - pad}px`
+    fd.style.height = `${-HEAD_H - (top - pad) + 46 / v.z}px`
+  }
   // folder labels: over the middle of what they hold, or if that is off screen, as near it as the
   // screen allows without leaving their span
   const placeDirs = () => {
@@ -192,7 +211,7 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
       else d.style.left = `${x}px`
     }
   }
-  useLayoutEffect(placeDirs)
+  useLayoutEffect(() => { stickTop(); placeDirs() })
   const tlTimer = useRef(0)
   const cull = () => {
     const v = view.current, h = host.current, L = LR.current
@@ -608,9 +627,12 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
             {timeLines?.lines}{wires}{dots}
           </svg>
           {timeLines?.labels}
-          {dirTree}
-          {headers}
           {cards}
+          <div ref={stick} className="sticktop">
+            <div ref={fade} className="stickfade" />
+            {dirTree}
+            {headers}
+          </div>
         </div>
       </div>
       {h && hover && <Popover turn={h} rect={hover.rect} z={view.current.z} onOpen={onOpen} onLeave={() => setHover(null)} />}

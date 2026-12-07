@@ -208,7 +208,7 @@ export function App() {
       settings={settings} onOpen={onOpen} zoomCanvas={zoomCanvas} onLeave={onLeave} onClosed={onClosed} onSent={onSent} />
   )
   return (
-    <div className={`app${open?.mode === 'half' ? ' split' : ''}`}>
+    <div className={`app${open?.mode === 'half' ? ' split' : ''}${gitOn ? ' git' : ''}`}>
       {open?.mode === 'half' && chat}
       <div className="stage">
         <div className="hud">
