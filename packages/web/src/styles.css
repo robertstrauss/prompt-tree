@@ -705,7 +705,7 @@ span.src-el > .src-bar { top: -24px; right: auto; left: 0; }
 .stage { container: stage / inline-size; }
 .searchbox .glass { cursor: pointer; }
 .searchbox input { transition: width .15s; }
-@container stage (max-width: 1100px) { .searchbox input { width: 180px; } .searchbox:has(.count) input { width: 130px; } }
+@container stage (max-width: 1250px) { .searchbox input { width: 180px; } .searchbox:has(.count) input { width: 130px; } }
 @container stage (max-width: 880px) { .searchbox .count { display: none; } .searchbox:has(.count) input { width: 150px; } }
 @container stage (max-width: 720px) {
   .searchbox { padding: 4px 9px; gap: 0; }
@@ -717,3 +717,24 @@ span.src-el > .src-bar { top: -24px; right: auto; left: 0; }
   .searchbox:focus-within .clear { display: inline; }
   .hud:has(.searchbox:focus-within) { z-index: 45; }
 }
+
+/* the list sidebar (left): chats, or a file browser */
+.round.small { width: 32px; height: 32px; }
+.listbar { width: 270px; flex: none; height: 100%; display: flex; flex-direction: column; border-right: 1px solid var(--line); background: #fbfaf7; }
+.lhead { display: flex; align-items: center; gap: 8px; padding: 12px 10px 8px 14px; }
+.lhead b { font-size: 13px; }
+.lhead input { flex: 1; min-width: 0; font: inherit; font-size: 12.5px; border: 1px solid var(--line); border-radius: 12px; padding: 3px 9px; background: #fff; color: var(--ink); outline: 0; }
+.lhead button { border: 0; background: none; color: var(--muted); font-size: 16px; padding: 0 4px; }
+.lpath { padding: 0 14px 6px; font: 11.5px ui-monospace, Menlo, monospace; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+.lscroll { flex: 1; overflow-y: auto; padding: 0 6px 20px; }
+.lrow { display: flex; flex-direction: column; align-items: stretch; width: 100%; text-align: left; border: 0; background: none; border-radius: 7px; padding: 6px 8px; gap: 1px; }
+.lrow:hover { background: #f0eee9; }
+.lrow.on { background: var(--ink); color: #fff; }
+.lrow.on .lm { color: rgba(255,255,255,.7); }
+.lrow.dir, .lrow.file { flex-direction: row; align-items: center; gap: 7px; padding: 4px 8px; }
+.lrow.off { color: var(--muted); cursor: default; }
+.lrow.off:hover { background: none; }
+.lt { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lm { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lic { width: 14px; flex: none; text-align: center; color: var(--muted); font-size: 12px; }
+.lnone { color: var(--muted); font-size: 12.5px; padding: 8px 10px; }

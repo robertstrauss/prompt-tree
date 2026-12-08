@@ -318,10 +318,17 @@ export function serve(store: Store, port = 4777) {
       if (p === '/api/dirs') {                       // the folder picker: a folder's subfolders (names only)
         const q = url.searchParams.get('path') || homedir()
         const dir = resolve(isAbsolute(q) ? q : join(homedir(), q.replace(/^~\/?/, '')))
-        let dirs: string[] = []
-        try { dirs = readdirSync(dir, { withFileTypes: true }).filter(d => d.isDirectory() && !d.name.startsWith('.')).map(d => d.name).sort((a, b) => a.localeCompare(b)) }
+        let dirs: string[] = [], ents: import('node:fs').Dirent[] = []
+        try { ents = readdirSync(dir, { withFileTypes: true }).filter(d => !d.name.startsWith('.')); dirs = ents.filter(d => d.isDirectory()).map(d => d.name).sort((a, b) => a.localeCompare(b)) }
         catch (e) { return json(res, { error: `cannot read ${dir}: ${(e as NodeJS.ErrnoException).code ?? e}` }, 400) }
-        return json(res, { path: dir, parent: dirname(dir) === dir ? null : dirname(dir), home: homedir(), dirs })
+        // with files=1 (the file browser), its files too, each with the tree it opens as (PDFs, notebooks)
+        const files = url.searchParams.get('files') ? ents.filter(d => d.isFile()).map(d => {
+          const f = join(dir, d.name), tree = /\.pdf$/i.test(d.name) ? docs.docTreeId(f) : /\.md$/i.test(d.name) ? markdown.treeIdFor(f) : undefined
+          let st: { size: number; mtime: Date } | undefined
+          try { st = statSync(f) } catch { /* gone */ }
+          return { name: d.name, size: st?.size ?? 0, mtime: st?.mtime.toISOString() ?? '', ...(tree && store.hasTree(tree) ? { tree } : {}) }
+        }).sort((a, b) => a.name.localeCompare(b.name)) : undefined
+        return json(res, { path: dir, parent: dirname(dir) === dir ? null : dirname(dir), home: homedir(), dirs, ...(files ? { files } : {}) })
       }
       const rm = p.match(/^\/api\/run\/([\w-]+)$/)
       if (rm) {                                       // a run's events (server-sent), from the start

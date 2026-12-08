@@ -11,6 +11,7 @@ import { useDrafts } from './drafts.ts'
 import { oneLine } from '../../core/src/turns.ts'
 import { commonDir, dirTree, within } from './dirtree.ts'
 import { RootPicker, tilde } from './RootPicker.tsx'
+import { ListSidebar } from './ListSidebar.tsx'
 import { Connections } from './Connections.tsx'
 import { NewChat } from './NewChat.tsx'
 
@@ -213,6 +214,9 @@ export function App() {
   }, [g, settings.guessedLinks])
 
   const gRef = useRef(g); gRef.current = g
+  // the list sidebar (left): the workspace's chats, or its files
+  const [listOn, setListOn] = useState(() => localStorage.getItem('pt.list') === '1')
+  const toggleList = () => setListOn(v => { localStorage.setItem('pt.list', v ? '0' : '1'); return !v })
   const onOpen = useCallback((turn: Turn, o: OpenOpts) => {
     if ((turn.kind as string) === 'draft') {         // a draft's ghost card: its chat, at the draft
       const p = gRef.current?.turns.find(t => t.id === turn.parent)
@@ -267,6 +271,13 @@ export function App() {
   }, [turnsById, onOpen])
 
   const inChat = open?.mode === 'full'
+  /** From the list: a chat at its latest turn, a document at its first page. */
+  const openGroup = (group: string) => {
+    const ts = (g?.turns ?? []).filter(t => t.group === group)
+    if (!ts.length) return
+    const t = ts.reduce((a, b) => (isDoc.has(group) ? (b.ts < a.ts ? b : a) : (b.last_ts > a.last_ts ? b : a)))
+    onOpen(t, { mode: 'full', from: canvas.current?.rectOf(shownFor(t.id) ?? t.id) ?? undefined })
+  }
   const unit = (inChat ? isDoc.has(open!.turn.group) : docs) ? 'pages' : 'turns'      // what a document's turns are
   const chatHits = inChat && hits ? hits.list.filter(h => turnsById.get(h.id)?.group === open!.turn.group) : null
   const find = useMemo(() => (inChat && hits ? { q: hits.q, ids: new Set(hits.list.map(h => h.id)), step: findStep } : undefined), [inChat, hits, findStep])
@@ -288,9 +299,14 @@ export function App() {
   )
   return (
     <div className={`app${open?.mode === 'half' ? ' split' : ''}${gitOn ? ' git' : ''}${zen && inChat ? ` zen${peek ? ' peek' : ''}` : ''}`}>
+      {listOn && <ListSidebar docs={docs} root={root} home={home} items={items} trees={g.trees} openGroup={open?.turn.group}
+        onOpen={openGroup} onClose={toggleList} />}
       {open?.mode === 'half' && chat}
       <div className="stage">
         <div className="hud">
+          <button className={`round small${listOn ? ' on' : ''}`} title={docs ? 'Files' : 'All chats in the workspace'} onClick={toggleList}>
+            <svg viewBox="0 0 24 24" width="17" height="17"><path d="M8.5 6.5h11M8.5 12h11M8.5 17.5h11" /><circle cx="4.6" cy="6.5" r=".9" /><circle cx="4.6" cy="12" r=".9" /><circle cx="4.6" cy="17.5" r=".9" /></svg>
+          </button>
           <div className={`searchbox${q ? ' has-q' : ''}`}>
             <span className="glass" title="Search" onMouseDown={e => { e.preventDefault(); (e.currentTarget.nextElementSibling as HTMLInputElement)?.focus() }}>⌕</span>
             <input value={q} placeholder={inChat ? "Search this chat" : docs ? "Search documents" : "Search all chats"} spellCheck={false}
