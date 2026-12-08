@@ -4,7 +4,6 @@ import { ChatView } from './ChatView.tsx'
 import { DiffView, GitSidebar } from './GitSidebar.tsx'
 import { getDirs, getGraph, getLog, getRepos, getShow, search as searchApi, getAgents, type Agent, type SearchHit, type Semantic, type Commit, type Graph, type Repo, type Turn, listDocs, importDoc } from './api.ts'
 import { pageTexts } from './pdf.tsx'
-import { layoutOf, useLayoutVersion, want } from './pagework.ts'
 import { CARD, prepare, type Item, type Search } from './prepare.ts'
 import { KINDS, LABELS, useSettings } from './settings.ts'
 import { setDark } from './dark.ts'
@@ -194,18 +193,11 @@ export function App() {
   const search: Search | null = useMemo(() => (hits ? { hits: new Map(hits.list.map(h => [h.id, h.snip])) } : null), [hits])
 
   const allDrafts = useDrafts()
-  const layoutV = useLayoutVersion()     // documents: pages' layouts found so far (their cards' previews)
-  // which pages to read: those of the cards near the screen, in the canvas's order (nearest first)
-  const itemsRef = useRef<Item[]>([])
-  const onNear = useCallback((ids: string[]) => {
-    const byId = new Map(itemsRef.current.map(t => [t.id, t]))
-    const list: { path: string; page: number; pri: number }[] = []
-    ids.forEach((id, i) => { const pv = byId.get(id)?.visuals.find(v => v.k === 'page'); if (pv && pv.k === 'page') list.push({ path: pv.path, page: pv.page, pri: i }) })
-    want(list)
-  }, [])
-  useEffect(() => { if (!docs) want([]) }, [docs])
+  // (cards of documents' pages show the page itself. Cutting out its figures, tables and equations
+  // instead — prepare(…, layoutOf) with Canvas onNear → pagework.want — is kept but off: it was slow on
+  // screen and looked worse than the page.)
   const items = useMemo(() => {
-    const base = g ? prepare(g.turns.filter(t => isDoc.has(t.group) === docs && (!root || inRoot(t.group))), g.trees, settings, expanded, search, docs ? layoutOf : undefined) : []
+    const base = g ? prepare(g.turns.filter(t => isDoc.has(t.group) === docs && (!root || inRoot(t.group))), g.trees, settings, expanded, search) : []
     // drafts: a ghost card under the turn each was begun after
     const byId = new Map(base.map(t => [t.id, t]))
     const ghosts = Object.values(allDrafts).flatMap(d => {
@@ -214,10 +206,8 @@ export function App() {
       return [{ ...p, id: `draft:${d.key}`, parent: p.id, kind: 'draft' as Item['kind'], ts: d.updated, last_ts: d.updated, title: oneLine(d.text, 140) || '(draft)',
                 preview: '', models: [d.model], visuals: [], vis: [], images: [], tools: 0, spawn: undefined, fold: undefined, h: CARD.line, gap: undefined, state: 'normal' as const }]
     })
-    const all = ghosts.length ? [...base, ...ghosts] : base
-    itemsRef.current = all
-    return all
-  }, [g, settings, expanded, search, allDrafts, root, inRoot, isDoc, docs, layoutV])  // eslint-disable-line react-hooks/exhaustive-deps
+    return ghosts.length ? [...base, ...ghosts] : base
+  }, [g, settings, expanded, search, allDrafts, root, inRoot, isDoc, docs])
   const dirs = useMemo(() => {
     if (!root || !g) return undefined
     const last = new Map<string, string>()
@@ -227,6 +217,7 @@ export function App() {
   const shownRepos = useMemo(() => repos.filter(r => r.groups.some(inRoot)), [repos, inRoot])
   const shownIds = useMemo(() => new Set(items.map(t => t.id)), [items])
   const turnsById = useMemo(() => new Map((g?.turns ?? []).map(t => [t.id, t])), [g])
+  const titleOf = useMemo(() => { const m = new Map((g?.trees ?? []).map(t => [t.id, t.title])); return (id: string) => m.get(id) ?? undefined }, [g])
   const kids = useMemo(() => {
     const m = new Map<string, Turn[]>()
     for (const t of g?.turns ?? []) {
@@ -332,13 +323,13 @@ export function App() {
   if (!g) return <div className="boot">loading…</div>
   const conversations = new Set(items.map(t => t.group)).size
   const chat = open && (
-    <ChatView key={open.key} doc={isDoc.has(open.turn.group)} turn={open.turn} focus={open.focus} from={open.from} mode={open.mode} compose={open.compose} title={g.trees.find(t => t.id === open.turn.group)?.title} turnsById={turnsById} kids={kids}
+    <ChatView key={open.key} doc={isDoc.has(open.turn.group)} turn={open.turn} focus={open.focus} from={open.from} mode={open.mode} compose={open.compose} title={g.trees.find(t => t.id === open.turn.group)?.title} turnsById={turnsById} kids={kids} titleOf={titleOf}
       settings={settings} onOpen={onOpen} zoomCanvas={zoomCanvas} onLeave={onLeave} onClosed={onClosed} onSent={onSent} onRefresh={onRefresh} find={find} zen={zen && inChat} onTimeApi={setChatTime}
       onSplit={splitFrom(false)} noEsc={split} />
   )
   const sideChat = split && side && (
     <div className="sidepane">
-      <ChatView key={side.key} doc={isDoc.has(side.turn.group)} turn={side.turn} focus={side.focus} mode="half" title={g.trees.find(t => t.id === side.turn.group)?.title} turnsById={turnsById} kids={kids}
+      <ChatView key={side.key} doc={isDoc.has(side.turn.group)} turn={side.turn} focus={side.focus} mode="half" title={g.trees.find(t => t.id === side.turn.group)?.title} turnsById={turnsById} kids={kids} titleOf={titleOf}
         settings={settings} zoomCanvas={zoomCanvas} onLeave={() => {}} onClosed={() => setSide(null)} onRefresh={onRefresh}
         onOpen={(t, o) => (o.mode === 'full' ? (setSide(null), onOpen(t, o)) : setSide({ ...o, turn: t, key: ++openKey.current }))}
         onSent={turnId => getGraph().then(ng => { setG(ng); const t = ng.turns.find(x => x.id === turnId); if (t) setSide(o => o && { ...o, turn: t, focus: t.last, key: ++openKey.current }) }, () => {})}
@@ -419,7 +410,7 @@ export function App() {
           </div>
         )}
         <Canvas scope={`${view}:${root}`} items={items} extraStamps={gitStamps} commitsByTurn={commitsByTurn} onCommit={openDiff} trees={g.trees} settings={settings} selected={open?.turn.id} entered={entered} api={canvas}
-          onOpen={openFromOutside} onFold={onFold} dirs={dirs} onDir={pickRoot} cites={cites} onNear={docs ? onNear : undefined} />
+          onOpen={openFromOutside} onFold={onFold} dirs={dirs} onDir={pickRoot} cites={cites} />
         {sideChat}
         {!open || open.mode !== 'full' ? <RootPicker root={root} home={home} docs={docs} cwds={[...cwdOf.values()]} onPick={pickRoot} onNew={setNewIn} /> : null}
         {newIn !== null && (!open || open.mode !== 'full') && <NewChat key={newIn + view} dir={newIn} home={home} doc={docs} onClose={() => setNewIn(null)}

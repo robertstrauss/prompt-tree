@@ -12,6 +12,7 @@ import { Md } from './md.tsx'
 import katex from 'katex'
 import { PdfThumb } from './pdf.tsx'
 import { useCrop } from './pagework.ts'
+import { splitSeed, stickyQuestion } from '../../core/src/turns.ts'
 import type { DirNode } from './dirtree.ts'
 
 export const LANE_W = 560, CARD_W = CARD.w, DOT_X = 12, CARD_X = 28, GAP = 14, INDENT = 34
@@ -931,7 +932,8 @@ function Popover({ turn, rect, z, onOpen, onLeave }: { turn: Item; rect: DOMRect
   const bx0 = right ? Math.min(rect.right - 4, left) : left + PW, bx1 = right ? left : Math.max(rect.left + 4, left + PW)
   const bridge = bx1 > bx0 && <div className="pop-bridge" onClick={e => e.stopPropagation()} style={{ left: (bx0 - left) / s, width: (bx1 - bx0) / s, top: (y0 - top) / s, height: (y1 - y0) / s }} />
   const badge = modelBadge(turn.models[0])
-  const prompt = nodes?.[0]?.role === 'user' ? text(nodes[0]) : ''
+  // (a seeded prompt: the user's own words, not the context it carried)
+  const raw = nodes?.[0]?.role === 'user' ? text(nodes[0]) : '', prompt = splitSeed(raw).seed ? stickyQuestion(raw) : raw
   const answers = (nodes ?? []).slice(prompt ? 1 : 0).filter(n => n.role === 'assistant').map(text).filter(Boolean)
   const open = (e: React.MouseEvent, o: Partial<OpenOpts> = {}) => {
     e.stopPropagation()

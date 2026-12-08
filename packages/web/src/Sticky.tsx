@@ -186,8 +186,8 @@ export function StickyNote({ id, index, quote, style, kind = 'ask', defaultModel
         : q !== undefined
         ? <div className="sticky-body">
             <div className="sticky-q"><Md text={q} /></div>
-            {a ? <div className="sticky-a"><Md text={a} /></div>
-              : run?.error || kind === 'note' ? null : <div className="typing"><span /><span /><span /></div>}
+            {a && <div className="sticky-a"><Md text={a} /></div>}
+            {kind !== 'note' && !run?.error && (run ? !run.done : !a) && <div className="typing" title="thinking"><span /><span /><span /></div>}
             {run?.error && <div className="err">{run.error}</div>}
           </div>
         : <>

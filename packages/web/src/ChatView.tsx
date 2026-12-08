@@ -9,7 +9,7 @@ import { blobUrl, deleteNode, getGraph, getPath, insertNode, modelBadge, newChat
 import { Composer, EDITOR } from './Composer.tsx'
 import { drafts, useDrafts } from './drafts.ts'
 import type { Block } from '../../core/src/types.ts'
-import { oneLine, splitSeed } from '../../core/src/turns.ts'
+import { oneLine, seedInfo, splitSeed, stickyQuote } from '../../core/src/turns.ts'
 import { Md } from './md.tsx'
 import { EditCtx, Src, imageFormat, type EditOpen } from './Source.tsx'
 import { EditorPane } from './EditorPane.tsx'
@@ -63,6 +63,8 @@ interface Props {
   onSplit?: (t: Turn, focus?: string, here?: string) => void
   /** another chat is beside this one and takes Esc first */
   noEsc?: boolean
+  /** a conversation's title (for the wire back from a fork) */
+  titleOf?: (group: string) => string | undefined
 }
 
 /** What the user wrote (a note, a command, something pasted) is theirs to rewrite or delete in place. */
@@ -106,7 +108,7 @@ const hash = (s: string) => { let h = 5381; for (let i = 0; i < s.length; i++) h
 const lerp = (a: DOMRect, b: DOMRect, e: number) =>
   new DOMRect(a.x + (b.x - a.x) * e, a.y + (b.y - a.y) * e, a.width + (b.width - a.width) * e, a.height + (b.height - a.height) * e)
 
-export function ChatView({ turn, focus, from, mode, compose, title, turnsById, kids, settings, onOpen, zoomCanvas, onLeave, onClosed, onSent, onRefresh, find, zen, onTimeApi, doc, onSplit, noEsc }: Props) {
+export function ChatView({ turn, focus, from, mode, compose, title, turnsById, kids, settings, onOpen, zoomCanvas, onLeave, onClosed, onSent, onRefresh, find, zen, onTimeApi, doc, onSplit, noEsc, titleOf }: Props) {
   const [nodes, setNodes] = useState<PathNode[] | null>(null)
   const nodesRef = useRef(nodes); nodesRef.current = nodes
   const [error, setError] = useState<string | null>(null)
@@ -140,7 +142,28 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
   const targetIdx = Math.max(0, bubbles.findIndex(b => b.nodes.some(n => n.id === target)))
   const compactBefore = (i: number) => { for (let j = Math.min(i, bubbles.length - 1); j > 0; j--) if (bubbles[j].turn?.kind === 'compact') return j; return 0 }
   const [start, setStart] = useState<number | null>(null)
-  const first = settings.expandCompacted ? 0 : start ?? compactBefore(targetIdx)
+  // a fork (SPEC §2.1): shown from where it leaves the main line, not with the context above it, which
+  // a wire at its top leads back to. The main line (at each turn, the continuation with the most below
+  // it, as the path's own way down picks; the next page, in a document) shows it all.
+  const fork = useMemo(() => {
+    const sizes = new Map<string, number>()
+    const size = (t: Turn): number => {
+      let n = sizes.get(t.id)
+      if (n === undefined) { sizes.set(t.id, 0); n = 1 + (kids.get(t.id) ?? []).reduce((a, k) => a + size(k), 0); sizes.set(t.id, n) }
+      return n
+    }
+    for (let i = Math.min(targetIdx, bubbles.length - 1); i >= 0; i--) {
+      const t = bubbles[i].turn
+      if (!t?.parent) continue
+      if (i === 0 || bubbles[i - 1].turn?.id !== t.parent) return { at: i, parent: t.parent }   // from another conversation
+      const sibs = (kids.get(t.parent) ?? []).filter(x => !x.spawn)
+      const main = sibs.reduce<Turn | undefined>((a, x) => (!a || size(x) > size(a) || (size(x) === size(a) && x.ts < a.ts) ? x : a), undefined)
+      if (main && main.id !== t.id) return { at: i, parent: t.parent }
+    }
+    return null
+  }, [bubbles, kids, targetIdx])
+  const forkAt = fork?.at ?? 0
+  const first = Math.max(forkAt, settings.expandCompacted ? 0 : start ?? compactBefore(targetIdx))
   // sending from an earlier turn: the turns below it go (animated), the new branch grows in their place
   const [pending, setPending] = useState<Pending | null>(null)
   const [cut, setCut] = useState<number | null>(null)
@@ -225,7 +248,9 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
     const el = content.current?.querySelector(`[data-node="${target}"]`) as HTMLElement | null
     const b = el?.closest('.bubble') as HTMLElement | null
     if (!b) return
-    const at = el!.closest('details') ? b : el!
+    // (a fork opened at its start: the wire back above it in view too)
+    const ff = targetIdx === first ? content.current?.querySelector('.fork-from') as HTMLElement | null : null
+    const at = ff ?? (el!.closest('details') ? b : el!)
     scrollTo(at, 90)
     // held there while what is above it renders (rich bubbles, images, equations change its height),
     // until the reader scrolls or a few seconds pass
@@ -244,6 +269,7 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
   }, [nodes, target]) // eslint-disable-line react-hooks/exhaustive-deps
   const jumpTo = (i: number) => {
     i = Math.max(0, Math.min(bubbles.length - 1, i))
+    if (i < forkAt) return                          // above a fork's start: its context is elsewhere
     if (i < first) { pendingJump.current = i; setStart(compactBefore(i)); return }
     const el = content.current?.querySelector(`.bubble[data-index="${i}"]`) as HTMLElement | null
     if (el) scrollTo(el, 70)
@@ -869,6 +895,8 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
             {mode === 'full' && W ? <div className="chat-bar-space" style={{ height: 50 / Math.max(zMin, zoom.z) }} /> : bar}
             {error && <div className="err">{error} <button onClick={() => setAttempt(a => a + 1)}>Retry</button></div>}
             {!nodes && !error && <div className="loading">loading…</div>}
+            {fork && first === forkAt && <ForkFrom parent={turnsById.get(fork.parent)} titleOf={titleOf}
+              onOpen={p => onOpen(p, { mode, focus: p.first })} onSplit={onSplit && (p => onSplit(p, p.first))} />}
             {shown.map((b, k) => {
               const i = first + k
               const fold: 'folded' | 'expanded' | undefined = b.turn?.kind === 'compact' && i > 0 && !settings.expandCompacted
@@ -937,14 +965,14 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
       </div>
       {editing && <EditorPane e={editing} onClose={() => setEditing(null)}
         onSaved={turn => { setEditing(null); if (turn) onSent(turn); else reload() }} />}
-      {mode === 'full' && bubbles.length > 0 && <Rail over={overRail} zen={zen} settings={settings} bubbles={bubbles} cur={cur} first={first} onJump={jumpTo} />}
+      {mode === 'full' && bubbles.length > 0 && <Rail over={overRail} zen={zen} settings={settings} bubbles={bubbles} cur={cur} first={first} from={forkAt} onJump={jumpTo} />}
     </div>
   )
 }
 
 /** The prompt rail: every turn of this chat (compacted ones too) as a small card, centred on the turn
  *  on screen. A wheel over it steps turn by turn, faster as you scroll faster; a click jumps there. */
-function Rail({ bubbles, cur, first, onJump, dim, zen, over, settings }: { bubbles: Bubble[]; cur: { i: number; f: number }; first: number; onJump: (i: number) => void; dim?: boolean; zen?: boolean; over?: boolean; settings: Settings }) {
+function Rail({ bubbles, cur, first, from = 0, onJump, dim, zen, over, settings }: { bubbles: Bubble[]; cur: { i: number; f: number }; first: number; from?: number; onJump: (i: number) => void; dim?: boolean; zen?: boolean; over?: boolean; settings: Settings }) {
   const box = useRef<HTMLDivElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const [shift, setShift] = useState(0)
@@ -980,12 +1008,12 @@ function Rail({ bubbles, cur, first, onJump, dim, zen, over, settings }: { bubbl
     const b = box.current, l = list.current
     if (!b || !l) return
     const items = l.children as HTMLCollectionOf<HTMLElement>
-    const a = items[cur.i], n = items[cur.i + 1]
+    const a = items[cur.i - from], n = items[cur.i - from + 1]
     if (!a) return
     const c = a.offsetTop + a.offsetHeight / 2 + (n ? (n.offsetTop - a.offsetTop) * cur.f : 0)
     const H = b.clientHeight, LH = l.scrollHeight
     setShift(LH <= H ? 0 : Math.round(Math.max(H - LH - 12, Math.min(0, H / 2 - c))))   // whole pixels: thin lines stay crisp
-  }, [cur, bubbles])
+  }, [cur, bubbles, from])
   const acc = useRef(0)
   const onWheel = (e: React.WheelEvent) => {
     if (e.ctrlKey || e.metaKey) return
@@ -995,7 +1023,7 @@ function Rail({ bubbles, cur, first, onJump, dim, zen, over, settings }: { bubbl
     acc.current -= n * 28
     // fast wheels step from where the last step went, not from the scroll that has yet to catch up
     const now = performance.now(), base = now - aim.current.t < 500 ? aim.current.i : cur.i
-    const i = Math.max(0, Math.min(bubbles.length - 1, base + n))
+    const i = Math.max(from, Math.min(bubbles.length - 1, base + n))
     aim.current = { i, t: now }
     onJump(i)
   }
@@ -1004,6 +1032,7 @@ function Rail({ bubbles, cur, first, onJump, dim, zen, over, settings }: { bubbl
     <div ref={box} className={`rail${dim && !zen ? ' dim' : ''}${zen ? ' zen' : ''}${over ? ' over' : ''}${hide && !near ? ' peek' : ''}`} onWheel={onWheel}>
       <div ref={list} className="rail-list" style={{ transform: `translateY(${shift}px)` }}>
         {bubbles.map((b, i) => {
+          if (i < from) return null                  // a fork: from where it branched (its context is elsewhere)
           const t = b.turn
           const hue = modelBadge(b.nodes.find(n => n.actor?.model && n.actor.model !== '<synthetic>')?.actor?.model)?.hue ?? 'other'
           const vis = t?.visuals ?? []
@@ -1053,8 +1082,9 @@ function TurnBubble({ b, index, current, focus, live, leaving, fold, onFold, onB
   const first = items[0]
   const page = b.nodes.some(n => n.content.some(c => c.t === 'page'))
   const split = !page && items.length > 1 && first.type === 'msg' && first.node.role === 'user' && first.node.kind === 'message'
-  const head = (t?.spawn || fold) && <div className="bubble-head">
-    {t?.spawn && <span className="spawned">{SPAWN_TITLE[t.spawn]}</span>}
+  const spawnNote = t?.spawn && t.spawn !== 'seed'
+  const head = (spawnNote || fold) && <div className="bubble-head">
+    {spawnNote && <span className="spawned">{SPAWN_TITLE[t!.spawn!]}</span>}
     {fold && <button className="foldin" onClick={onFold}>{fold === 'folded' ? '⊕ expand earlier context' : '⊖ collapse earlier context'}</button>}
   </div>
   const render = (it: Item) => it.type === 'steps'
@@ -1098,6 +1128,21 @@ function renderMd(tool: string, a: any): string | null {
     case 'run_and_show': return typeof a.code === 'string' ? fence(a.runtime === 'sh' ? 'sh' : String(a.runtime ?? 'python'), a.code) : null
   }
   return null
+}
+
+/** The top of a fork: a wire up to the turn it branched from, which opens that context (◫: beside). */
+function ForkFrom({ parent, titleOf, onOpen, onSplit }: { parent?: Turn; titleOf?: (g: string) => string | undefined; onOpen: (t: Turn) => void; onSplit?: (t: Turn) => void }) {
+  if (!parent) return null
+  const where = titleOf?.(parent.group)
+  return (
+    <div className="fork-from">
+      <button className="ff-link" title="Open the context this branched from" onClick={e => { e.stopPropagation(); onOpen(parent) }}>
+        <span className="glyph">↰</span>{where && <span className="ff-where">{where}</span>}<span className="ff-title">{parent.title || '(empty)'}</span>
+      </button>
+      {onSplit && <button className="ff-split" title="Open it beside: in the other half of the screen" onClick={e => { e.stopPropagation(); onSplit(parent) }}>◫</button>}
+      <div className="ff-wire" />
+    </div>
+  )
 }
 
 /** Runs of tool calls, tool results, thinking-only and meta nodes fold into one "steps" item,
@@ -1227,9 +1272,19 @@ function BlockBody({ b, i, node, live }: { b: Block; i: number; node: PathNode; 
   switch (b.t) {
     case 'text': {
       const { seed, prompt } = splitSeed(b.md)
-      const body = live ? <Md text={prompt} /> : <div className="plain">{stripReminders(prompt)}</div>
-      if (!seed) return body
-      return <><details className="summary seed"><summary>the conversation so far, given to Claude Code with this prompt</summary><div className="plain">{seed}</div></details>{body}</>
+      if (!seed) return live ? <Md text={prompt} /> : <div className="plain">{stripReminders(prompt)}</div>
+      // the context it was given is not shown (the wire above leads back to it): only what it was
+      const d = seedInfo(seed).doc, quote = d ? stickyQuote(b.md) : ''
+      const own = quote ? prompt.replace(/^(?:>[^\n]*\n)+\n?/, '').trim() : prompt
+      const abbr = quote.replace(/\s+/g, ' ').trim()
+      return <>
+        <div className="seed-chip" title={d ? undefined : 'The conversation above, given to the agent as a transcript with this prompt'}>
+          {d ? <><b>{d.notebook ? 'Notebook' : 'Document'}:</b> {d.title}{d.pages ? ` (${d.pages} pages)` : ''}{d.page && !quote ? ` · p. ${d.page}` : ''}
+            {quote && <><br /><b>Selection:</b> <span title={quote.slice(0, 1200)}>“{abbr.length > 140 ? `${abbr.slice(0, 140)}…` : abbr}”</span></>}</>
+            : <><b>Context:</b> the conversation above, as a transcript</>}
+        </div>
+        {live ? <Md text={own} /> : <div className="plain">{stripReminders(own)}</div>}
+      </>
     }
     case 'image': return <Src kind="image" source="" formats={[imageFormat(blobUrl(b.blob, b.mime))]}><VisualView v={{ k: 'image', node: node.id, blob: b.blob, mime: b.mime }} tree="" /></Src>
     case 'code': {

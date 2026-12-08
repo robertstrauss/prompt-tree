@@ -36,13 +36,20 @@ export interface Turn {
 /** A sticky note's prompt: the passage quoted, then the question. */
 export const stickyPrompt = (quote: string, question: string) => `${quote.trim().split('\n').map(l => `> ${l}`).join('\n')}\n\n${question}`
 /** The question of a sticky note's prompt (the quote taken off). */
-export const stickyQuestion = (md: string) => md.replace(/^(?:>[^\n]*\n)+\n?/, '').trim()
+export const stickyQuestion = (md: string) => splitSeed(md).prompt.replace(/^(?:>[^\n]*\n)+\n?/, '').trim()
+/** The passage a sticky note's prompt quotes ('' if none). */
+export const stickyQuote = (md: string) => (splitSeed(md).prompt.match(/^(?:>[^\n]*\n)+/)?.[0] ?? '').split('\n').map(l => l.replace(/^> ?/, '')).join('\n').trim()
 
 /** Claude Code continuing a conversation it did not write (§1.3 case 3): a new session whose first
  *  prompt is the conversation so far as a transcript, then the prompt. */
 export const SEED_OPEN = '<prior-conversation>', SEED_CLOSE = '</prior-conversation>'
 export const seedPrompt = (transcript: string, prompt: string, intro = 'The conversation so far, from another model or edited by the user. Continue from it.') =>
   `${SEED_OPEN}\n${intro}\n\n${transcript.trim()}\n${SEED_CLOSE}\n\n${prompt}`
+/** What a seed carried: a document (its title, pages, the page asked about), or a conversation. */
+export function seedInfo(seed: string): { doc?: { title: string; pages?: number; page?: number; notebook: boolean } } {
+  const m = seed.match(/^The (document|notebook) "([^\n]*)" \((?:[^\n]*?)(?:, (\d+) pages)?\), which the user is reading(?:; the question is about page (\d+))?/)
+  return m ? { doc: { title: m[2], notebook: m[1] === 'notebook', ...(m[3] ? { pages: +m[3] } : {}), ...(m[4] ? { page: +m[4] } : {}) } } : {}
+}
 /** A seeded prompt split into the transcript it carried and the prompt itself (no seed: just the prompt). */
 export function splitSeed(md: string): { seed?: string; prompt: string } {
   if (!md.startsWith(SEED_OPEN)) return { prompt: md }

@@ -291,6 +291,23 @@ tools. So chats made elsewhere render the same way:
 - Branch points inside a chat show as small fork markers in the margin. Hover shows the other
   branches' titles; click switches path.
 
+### 3.3 A fork shows only itself; a wire leads back to its context (rule, 2026-12-08)
+
+- **A fork's chat view starts at the turn where it leaves the main line.** The context above it (the
+  turns, or a document's pages, it was branched from) is *not* shown in it, and its minimap starts
+  there too. Its top is a **wire back**: a dashed link with the parent conversation's title and the turn
+  it branched from, which opens that context (◫ beside). This also holds for a session seeded with
+  context from elsewhere (an ask on a document, Claude Code continuing another model's turn).
+- **The main line keeps its full context**, scrollable from the first turn. The main line is, at each
+  turn, the continuation with the most below it (the path's own way down; in a document, the next page);
+  every other child is a fork, as are sticky notes and asks.
+- **Why:** with the context repeated above a fork, it is unclear which one you are in when reading the
+  upper part, and it is easy to get lost; and for a document, pages of context before a short
+  conversation make no sense when the whole document is open elsewhere.
+- **What a seed carried is one line, not its text:** a bubble "**Document:** Title (N pages).
+  **Selection:** “…”" (or "**Context:** the conversation above, as a transcript"), then the user's own
+  words. Cards and sticky notes show the question alone, never the prepended context.
+
 ---
 
 ## 4. Tree canvas

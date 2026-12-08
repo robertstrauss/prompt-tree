@@ -522,6 +522,7 @@ function docSeed(tree: Tree, n: Node, prompt: string): string | null {
   let body = all.map(x => (doc.notebook ? text(x) : `--- page ${pageOf(x)} ---\n${text(x)}`)).join('\n\n')
   if (body.length > 400_000) body = body.slice(0, 400_000) + '\n[… the rest of the document is left out]'
   const at = pageOf(n)
-  const intro = `The ${doc.notebook ? 'notebook' : 'document'} "${tree.meta.title ?? ''}" (${doc.path}), which the user is reading${at ? `; the question is about page ${at}` : ''}. Its text follows${doc.notebook ? '' : ' (extracted from the PDF; you can also read the file itself)'}.`
+  const pages = doc.notebook ? 0 : all.filter(x => pageOf(x)).length
+  const intro = `The ${doc.notebook ? 'notebook' : 'document'} "${String(tree.meta.title ?? '').replace(/\n/g, ' ')}" (${doc.path}${pages ? `, ${pages} pages` : ''}), which the user is reading${at ? `; the question is about page ${at}` : ''}. Its text follows${doc.notebook ? '' : ' (extracted from the PDF; you can also read the file itself)'}.`
   return seedPrompt(body, prompt, intro)
 }

@@ -783,3 +783,17 @@ span.src-el > .src-bar { top: -24px; right: auto; left: 0; }
 .pdfpage .eqcopy:hover { background: #f2f5fb; }
 .pdfpage .eqcopy:disabled { cursor: progress; color: var(--muted); }
 .pdfpage .eqcopy.err { color: #a33; }
+
+/* a fork's top: a wire up to the turn it branched from (its context is there, not shown here) */
+.fork-from { position: relative; display: flex; align-items: center; gap: 6px; margin: 0 0 22px; max-width: 100%; }
+.fork-from .ff-link { display: flex; align-items: baseline; gap: 7px; min-width: 0; padding: 6px 11px; border-radius: 9px; border: 1px dashed #c9c3b6;
+  background: rgba(255,255,255,.6); color: var(--muted); font-size: 12.5px; cursor: pointer; text-align: left; }
+.fork-from .ff-link:hover { border-style: solid; color: var(--ink, #222); background: #fff; }
+.fork-from .glyph { font-size: 13px; }
+.fork-from .ff-where { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 40%; flex: none; }
+.fork-from .ff-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.fork-from .ff-split { border: 1px solid var(--line); background: #fff; border-radius: 7px; padding: 3px 7px; cursor: pointer; color: var(--muted); }
+.fork-from .ff-wire { position: absolute; left: 18px; top: 100%; height: 22px; border-left: 1.5px dashed #c9c3b6; }
+/* what a fork was given besides its prompt: a document (and the passage), or the conversation above */
+.seed-chip { margin: 0 0 8px; padding: 7px 10px; border-radius: 8px; background: rgba(0,0,0,.035); border: 1px solid var(--line); font-size: 12.5px; line-height: 1.45; color: var(--muted); }
+.seed-chip b { color: inherit; font-weight: 600; }
