@@ -189,7 +189,6 @@ body.resizing iframe, body.resizing canvas { pointer-events: none; }
 .chat-bar.float { position: absolute; top: 10px; margin: 0; z-index: 7; box-sizing: border-box; }
 .chatview.phase-enter .chat-bar.float, .chatview.phase-exit .chat-bar.float { opacity: 0; transition: opacity .12s; }
 .chat-bar .badge { font-size: 10.5px; }
-.chatview.half .chat-col { width: calc(100% - 74px); min-width: 0; margin-left: 56px; }
 .chatview.half .chat-bar { top: 8px; }
 .chatview.half .chat-content { padding-top: 8px; }
 .chat-bar { position: sticky; top: 52px; z-index: 3; display: flex; gap: 8px; align-items: center; padding: 8px 12px; margin-bottom: 14px;
@@ -826,3 +825,10 @@ span.src-el > .src-bar { top: -24px; right: auto; left: 0; }
 /* split: what sat under the floating top bar now starts at the halves' top */
 .app.split .stage .newchat { top: 10px; }
 .app.split .stage .diffview, .app.split .stage .scrubber { top: 8px; }
+
+/* the spine: a narrow strip on its wire takes the wheel, a turn (a page) a step */
+.spine-hit { position: absolute; width: 18px; z-index: 2; cursor: ns-resize; }
+.spine-hit:hover { background: linear-gradient(to right, transparent 6px, rgba(47,111,222,.12) 6px, rgba(47,111,222,.12) 12px, transparent 12px); border-radius: 6px; }
+/* a sticky note's node, on its edge where the tether from the spine arrives */
+.note-dot { position: absolute; z-index: 6; width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; border-radius: 50%; background: #c4a43a; border: 2px solid var(--bg); pointer-events: none; transition: opacity .3s; }
+.chatview.zen .note-dot:not(.on) { opacity: 0; }

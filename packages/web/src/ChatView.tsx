@@ -23,6 +23,7 @@ import { PdfNav, PdfPage } from './pdf.tsx'
 const RAIL_VIS_W = 244
 /** Full screen: the column's narrowest (pinching out further leaves), the gutter left of it for the spine. */
 const MIN_COL = 380, GUTTER = 56
+const NOTE_W = 300, NOTE_GAP = 30      // a sticky note's width (styles.css .sticky) and its gap from the column
 /** Pinching out past the smallest column: this much more (in wheel delta) leaves for the tree. */
 const ESCAPE = 16
 const ZOOM_KEY = 'pt.chatZoom'
@@ -270,6 +271,7 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
     addEventListener('keydown', stop, { once: true })
     return () => { stop(); clearTimeout(t); s.removeEventListener('wheel', stop); s.removeEventListener('pointerdown', stop); removeEventListener('keydown', stop) }
   }, [nodes, target]) // eslint-disable-line react-hooks/exhaustive-deps
+  const jumpRef = useRef<(i: number) => void>(() => {}); jumpRef.current = i => jumpTo(i)
   const jumpTo = (i: number) => {
     i = Math.max(0, Math.min(bubbles.length - 1, i))
     if (i < forkAt) return                          // above a fork's start: its context is elsewhere
@@ -329,6 +331,16 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
 
   // ---- the turn on screen (for the rail and for leaving) ----------------------------------------
   const [cur, setCur] = useState({ i: targetIdx, f: 0 })
+  // the spine: a wheel over it (a narrow strip on the wire) steps turn by turn, like the minimap
+  const spineStep = useWheelStep(cur.i, forkAt, bubbles.length, i => jumpRef.current(i))
+  const spineEl = useRef<HTMLDivElement | null>(null)
+  const spineHit = (el: HTMLDivElement | null) => {
+    if (el === spineEl.current) return
+    const h = (e: WheelEvent) => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX) && spineStep(e)) { e.preventDefault(); e.stopPropagation() } }
+    spineEl.current?.removeEventListener('wheel', (spineEl.current as any).__h)
+    if (el) { el.addEventListener('wheel', h, { passive: false }); (el as any).__h = h }
+    spineEl.current = el
+  }
   useEffect(() => {
     const s = scroller.current
     if (!s) return
@@ -375,15 +387,24 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
   }, [])
   const [zoom, setZoom] = useState<{ z: number; left: number | null }>(() => ({ z: Number(localStorage.getItem(ZOOM_KEY)) || 1, left: null }))
   useEffect(() => { localStorage.setItem(ZOOM_KEY, String(Math.max(1, zoom.z))) }, [zoom.z])   // (smaller is on the way out)
+  // sticky notes beside the column: they count as part of it, for zooming out (all of a note fits on
+  // screen), panning, centring (room on the right) and where the minimap gives way
+  const [noteSide, setNoteSide] = useState(false)
+  const extra = noteSide ? NOTE_GAP + NOTE_W + 12 : 0
   const railW = (W > 900 ? (W > 1180 ? 300 : 220) : 0) / (zen ? 2 : 1)            // zen: a slimmer minimap
-  const base = Math.max(MIN_COL, Math.min(800, W - GUTTER - railW - 16))          // its width at zoom 1
-  const zMin = Math.min(1, (base + MIN_COL) / 2 / base)                          // halfway down to MIN_COL
+  const base = Math.max(Math.min(MIN_COL, W - 32), Math.min(800, W - GUTTER - railW - 16))   // its width at zoom 1 (a narrow pane: the pane)
+  const zMin = Math.max(0.3, Math.min(1, (base + MIN_COL) / 2 / base, extra ? (W - 32 - extra) / base : 1))   // halfway down to MIN_COL, or till the notes fit
   const V = base * Math.max(zMin, zoom.z)
   // centred; in a narrow window the space on the left is used, down to a narrow gutter
-  const defLeft = V + GUTTER + railW + 16 <= W ? Math.max(GUTTER, Math.min((W - V) / 2, W - railW - 16 - V)) : clampLeft((W - V) / 2, V, W)
+  // centred with its notes when both fit beside the minimap; else the column alone as before (zooming
+  // out or panning brings the notes in)
+  const E = V + extra
+  const defLeft = E + GUTTER + railW + 16 <= W ? Math.max(GUTTER, Math.min((W - E) / 2, W - railW - 16 - E))
+    : V + GUTTER + railW + 16 <= W ? Math.max(GUTTER, Math.min((W - V) / 2, W - railW - 16 - V)) : clampLeft((W - V) / 2, V, W)
   const colLeft = zoom.left ?? defLeft
-  const overRail = mode === 'full' && colLeft + V > W - railW - 8                 // reaching the minimap: it goes on top
-  const geom = useRef({ full: false, base, zMin, defLeft, W }); geom.current = { full: mode === 'full' && W > 0, base, zMin, defLeft, W }
+  const overRail = W > 0 && colLeft + E > W - railW - 8                 // reaching the minimap: it goes on top
+  // (full screen and a half of a split are the same view: everything here is for both)
+  const geom = useRef({ full: false, base, zMin, defLeft, W, extra }); geom.current = { full: W > 0, base, zMin, defLeft, W, extra }
   const zoomRef = useRef(zoom); zoomRef.current = zoom
   // During a gesture the content is only transformed (visual position = t + s·layout position), which
   // the compositor does without layout or a render; a pause commits it as a real zoom, once.
@@ -409,13 +430,13 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
   const [colH, setColH] = useState(0)
   useLayoutEffect(() => {
     const c = col.current
-    if (!c || mode !== 'full') return
+    if (!c) return
     const ro = new ResizeObserver(() => setColH(c.offsetHeight))
     ro.observe(c)
     return () => ro.disconnect()
-  }, [mode])
+  }, [])
   const zc = Math.max(zMin, zoom.z)
-  const colStyle: React.CSSProperties | undefined = mode === 'full' && W
+  const colStyle: React.CSSProperties | undefined = W
     ? { width: base, minWidth: 0, marginLeft: colLeft, transform: zc === 1 ? undefined : `scale(${zc})`, transformOrigin: '0 0', marginBottom: colH * (zc - 1) } : undefined
 
   // ---- leave: zoom out from the turn on screen ------------------------------------------------------
@@ -471,7 +492,7 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
         if (!s || !c) return
         const l = gesture.current ?? (gesture.current = { s: 1, tx: 0, ty: 0, z0: C.z, l0: C.left ?? G.defLeft, timer: 0, px: 0, py: 0 })
         l.s *= r; l.tx = vx * (1 - r) + r * l.tx - dx; l.ty = vy * (1 - r) + r * l.ty
-        l.tx = clampLeft(l.tx + l.s * l.l0, G.base * l.z0 * l.s, G.W) - l.s * l.l0
+        l.tx = clampLeft(l.tx + l.s * l.l0, G.base * l.z0 * l.s + G.extra, G.W) - l.s * l.l0
         c.style.transformOrigin = '0 0'; c.style.willChange = 'transform'
         c.style.transform = `translate(${l.tx}px,${l.ty}px) scale(${l.s})`
         const bar = barRef.current
@@ -482,7 +503,7 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
       }
       // full screen: a pinch over the column scales it (and its text), around the pointer; two fingers
       // sideways pan it once it is bigger than its smallest. Pinching out at the smallest leaves.
-      if (G.full && s && !(e.ctrlKey || e.metaKey) && Math.abs(dx) > Math.abs(dy) && Z.z > G.zMin + 1e-3 && (e.target as HTMLElement).closest?.('.chat-col')) {
+      if (G.full && s && !(e.ctrlKey || e.metaKey) && Math.abs(dx) > Math.abs(dy) && (Z.z > G.zMin + 1e-3 || G.extra > 0) && (e.target as HTMLElement).closest?.('.chat-col')) {
         e.preventDefault()
         step(1, 0, 0, dx)
         return
@@ -587,6 +608,7 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
     return () => clearTimeout(t)
   }, [notes, kept, shown, live])                    // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => { highlight([]) }, [])
+  useEffect(() => setNoteSide(notes.length + kept.length > 0), [notes.length, kept.length])
 
   const [editing, setEditing] = useState<EditOpen | null>(null)
   const editPrompt = (index: number, text: string) => {
@@ -856,8 +878,8 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
     wires.push(<path key={`slot${sl.index}`} className="wire branch pending" d={`M${spineX},${m.cy}V${y - r}Q${spineX},${y} ${spineX + r},${y}H${sl.left}`} />)
   }
   // sticky notes hang off the spine at their turn: the tether runs behind the bubble, out to the note
-  const under: React.ReactNode[] = []
-  const noteX = colRight + 30
+  const under: React.ReactNode[] = [], noteDots: React.ReactNode[] = []   // (a node on the note's edge, where its tether arrives)
+  const noteX = colRight + NOTE_GAP
   const place = (id: string, y?: number): React.CSSProperties => {
     const a = noteAt.find(x => x.id === id)
     return { left: noteX, top: a?.top ?? (y ?? 0) - 14, visibility: a || y !== undefined ? 'visible' : 'hidden' }
@@ -868,6 +890,7 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
     if (!m) continue
     const y = na.top + 20
     under.push(<path key={`n${na.id}`} className={`wire tether${hoverNote === na.id ? ' on' : ''}`} d={`M${spineX},${m.cy}C${spineX + 80},${m.cy} ${noteX - 140},${y} ${noteX},${y}`} />)
+    noteDots.push(<span key={`nd${na.id}`} className={`note-dot${hoverNote === na.id ? ' on' : ''}`} style={{ left: noteX, top: y }} />)
   }
 
   // full screen: the title bar stays at the size of the window's other controls, over the column (not in
@@ -946,6 +969,9 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
           </div>
           </PromptEditor.Provider></EditOpener.Provider></Ops.Provider></PdfNav.Provider>
           <svg className="chat-wires" width={1} height={1}>{wires}</svg>
+          {marks.length > 1 && <div ref={spineHit} className="spine-hit" title="Scroll here to step page by page (turn by turn)"
+            style={{ left: spineX - 9, top: marks[0].cy - 12, height: marks.at(-1)!.cy - marks[0].cy + 24 }} />}
+          {noteDots}
           {labels}
           {ask && <span className="ask-btn" style={{ left: Math.min(ask.x, colRight - 60), top: ask.y - 34 }} onMouseDown={e => e.preventDefault()}>
             <button title="Ask an agent about this passage (⌘⇧K)" onClick={() => openNote(ask.index, ask.quote, ask.y, 'ask')}>ask</button>
@@ -970,13 +996,33 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
       </div>
       {editing && <EditorPane e={editing} onClose={() => setEditing(null)}
         onSaved={turn => { setEditing(null); if (turn) onSent(turn); else reload() }} />}
-      {mode === 'full' && bubbles.length > 0 && <Rail over={overRail} zen={zen} settings={settings} bubbles={bubbles} cur={cur} first={first} from={forkAt} onJump={jumpTo} />}
+      {W > 0 && bubbles.length > 0 && <Rail over={overRail} zen={zen} settings={settings} bubbles={bubbles} cur={cur} first={first} from={forkAt} onJump={jumpTo} />}
     </div>
   )
 }
 
 /** The prompt rail: every turn of this chat (compacted ones too) as a small card, centred on the turn
  *  on screen. A wheel over it steps turn by turn, faster as you scroll faster; a click jumps there. */
+/** A wheel that steps between turns (the minimap, the spine): one turn per 28 px of scroll; fast wheels
+ *  step on from where the last step went, not from a scroll that has yet to catch up. */
+function useWheelStep(cur: number, from: number, count: number, onJump: (i: number) => void) {
+  const acc = useRef(0), aim = useRef({ i: 0, t: 0 })
+  const live = useRef({ cur, from, count, onJump }); live.current = { cur, from, count, onJump }
+  return useMemo(() => Object.assign((e: { deltaY: number; deltaMode: number; ctrlKey: boolean; metaKey: boolean }) => {
+    if (e.ctrlKey || e.metaKey) return false
+    const L = live.current
+    acc.current += e.deltaY * (e.deltaMode ? 16 : 1)
+    const n = Math.trunc(acc.current / 28)
+    if (!n) return true
+    acc.current -= n * 28
+    const now = performance.now(), base = now - aim.current.t < 500 ? aim.current.i : L.cur
+    const i = Math.max(L.from, Math.min(L.count - 1, base + n))
+    aim.current = { i, t: now }
+    L.onJump(i)
+    return true
+  }, { aim: (i: number) => { aim.current = { i, t: performance.now() } } }), [])
+}
+
 function Rail({ bubbles, cur, first, from = 0, onJump, dim, zen, over, settings }: { bubbles: Bubble[]; cur: { i: number; f: number }; first: number; from?: number; onJump: (i: number) => void; dim?: boolean; zen?: boolean; over?: boolean; settings: Settings }) {
   const box = useRef<HTMLDivElement>(null)
   const list = useRef<HTMLDivElement>(null)
@@ -1019,20 +1065,8 @@ function Rail({ bubbles, cur, first, from = 0, onJump, dim, zen, over, settings 
     const H = b.clientHeight, LH = l.scrollHeight
     setShift(LH <= H ? 0 : Math.round(Math.max(H - LH - 12, Math.min(0, H / 2 - c))))   // whole pixels: thin lines stay crisp
   }, [cur, bubbles, from])
-  const acc = useRef(0)
-  const onWheel = (e: React.WheelEvent) => {
-    if (e.ctrlKey || e.metaKey) return
-    acc.current += e.deltaY * (e.deltaMode ? 16 : 1)
-    const n = Math.trunc(acc.current / 28)
-    if (!n) return
-    acc.current -= n * 28
-    // fast wheels step from where the last step went, not from the scroll that has yet to catch up
-    const now = performance.now(), base = now - aim.current.t < 500 ? aim.current.i : cur.i
-    const i = Math.max(from, Math.min(bubbles.length - 1, base + n))
-    aim.current = { i, t: now }
-    onJump(i)
-  }
-  const aim = useRef({ i: 0, t: 0 })
+  const step = useWheelStep(cur.i, from, bubbles.length, onJump)
+  const onWheel = (e: React.WheelEvent) => { step(e) }
   return (
     <div ref={box} className={`rail${dim && !zen ? ' dim' : ''}${zen ? ' zen' : ''}${over ? ' over' : ''}${hide && !near ? ' peek' : ''}`} onWheel={onWheel}>
       <div ref={list} className="rail-list" style={{ transform: `translateY(${shift}px)` }}>
@@ -1046,7 +1080,7 @@ function Rail({ bubbles, cur, first, from = 0, onJump, dim, zen, over, settings 
           const big = !zen && settings.railVisuals && !auto && vis.find(v => settings.previews && settings[visualKind(v)])
           return (
             <div key={b.key} className={`ritem${i === cur.i ? ' cur' : ''}${t?.kind === 'compact' ? ' compact' : ''}${i < first ? ' folded' : ''}${auto}${big ? ' big' : ''}`}
-              onClick={() => { aim.current = { i, t: performance.now() }; onJump(i) }} title={t?.title}>
+              onClick={() => { step.aim(i); onJump(i) }} title={t?.title}>
               <span className={`rdot ${hue}`} />
               <span className="rtitle">{t?.kind === 'compact' ? 'context compacted' : t?.title || oneLine(b.nodes[0].content.map(x => (x.t === 'text' ? x.md : '')).join(' '), 120) || '…'}</span>
               {big ? <Preview className="rvis" vis={vis.filter(v => settings.previews && settings[visualKind(v)])} tree={t!.tree} width={visW + 30} />
