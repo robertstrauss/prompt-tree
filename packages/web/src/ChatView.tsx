@@ -916,6 +916,16 @@ function Rail({ bubbles, cur, first, onJump, dim, zen, over, settings }: { bubbl
   const box = useRef<HTMLDivElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const [shift, setShift] = useState(0)
+  // the previews' real width (the rail narrows with the window): their heights are worked out for it, so
+  // a page or an image fills its box instead of sitting in bars
+  const [visW, setVisW] = useState(RAIL_VIS_W)
+  useEffect(() => {
+    const l = list.current
+    if (!l) return
+    const ro = new ResizeObserver(() => { const v = l.querySelector('.rvis') as HTMLElement | null; if (v?.clientWidth) setVisW(w => (Math.abs(w - v.clientWidth) > 1 ? v.clientWidth : w)) })
+    ro.observe(l)
+    return () => ro.disconnect()
+  }, [])
   // tucked away to the right (zen, or the column zoomed into it) with just its lines' ends showing;
   // it slides back when the pointer comes near
   const hide = !!(zen || over)
@@ -926,7 +936,9 @@ function Rail({ bubbles, cur, first, onJump, dim, zen, over, settings }: { bubbl
     const check = () => {
       raf = 0
       const b = box.current, p = b?.offsetParent?.getBoundingClientRect()
-      if (b && p) setNear(x > p.right - 12 - b.offsetWidth - 40)
+      // out: only near the edge it hides at (its showing sliver), so text under where it would slide to
+      // stays selectable; back in once the pointer leaves where it now is
+      if (b && p) setNear(n => (n ? x > p.right - 12 - b.offsetWidth - 16 : x > p.right - 12 - 44))
     }
     const move = (e: MouseEvent) => { x = e.clientX; if (!raf) raf = requestAnimationFrame(check) }
     addEventListener('mousemove', move)
@@ -971,7 +983,7 @@ function Rail({ bubbles, cur, first, onJump, dim, zen, over, settings }: { bubbl
               onClick={() => { aim.current = { i, t: performance.now() }; onJump(i) }} title={t?.title}>
               <span className={`rdot ${hue}`} />
               <span className="rtitle">{t?.kind === 'compact' ? 'context compacted' : t?.title || oneLine(b.nodes[0].content.map(x => (x.t === 'text' ? x.md : '')).join(' '), 120) || '…'}</span>
-              {big ? <Preview className="rvis" vis={vis.filter(v => settings.previews && settings[visualKind(v)])} tree={t!.tree} width={RAIL_VIS_W} />
+              {big ? <Preview className="rvis" vis={vis.filter(v => settings.previews && settings[visualKind(v)])} tree={t!.tree} width={visW + 30} />
                 : !auto && vis.length > 0 && <span className="rthumbs">{vis.slice(0, 2).map((v, k) => v.k === 'image'
                 ? <img key={k} src={blobUrl(v.blob, v.mime)} alt="" loading="lazy" />
                 : <span key={k} className="rtile">{v.k === 'md' ? '📄' : v.k === 'widget' ? '◳' : v.k === 'eq' ? '∑' : '📎'}</span>)}</span>}

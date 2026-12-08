@@ -743,3 +743,4 @@ span.src-el > .src-bar { top: -24px; right: auto; left: 0; }
 .wires.cites { pointer-events: none; z-index: 2; }
 .wires .cite path { fill: none; stroke: #b8741f; stroke-width: 2.2; stroke-dasharray: 7 5; opacity: .9; vector-effect: non-scaling-stroke; }
 .wires .cite circle { fill: #c08a3e; opacity: .85; }
+.rvis .vimg { object-fit: cover; }   /* the minimap: crop a slight mismatch rather than show bars */
