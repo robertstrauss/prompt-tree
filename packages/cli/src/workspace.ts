@@ -4,10 +4,12 @@
 //   notes/<item>/<note>.md    each sticky note (asked or written) on a chat or document under the root,
 //                             as markdown with front matter: the passage, where it is, the answer
 //   README.md                 this layout, for whoever finds the folder
-// Notes are copied out (the store stays the source); a note edited here is not read back yet.
+// The note files are what the notes are: one edited, deleted or added here is read back (readBackNotes)
+// before they are written out again (mirrorNotes).
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
-import { stickyQuestion, stickyQuote, type Graph, type Tree } from '../../core/src/mod.ts'
+import { join, relative, resolve } from 'node:path'
+import { createHash } from 'node:crypto'
+import { stickyPrompt, stickyQuestion, stickyQuote, type Graph, type Tree } from '../../core/src/mod.ts'
 
 export const DIR = '.prompt-tree'
 const README = `# .prompt-tree
@@ -18,8 +20,11 @@ What prompt-tree keeps about this folder as a workspace, in plain files.
   whether the file list is shown. Delete it to start from a blank canvas.
 - \`notes/<chat or document>/<date> <question>.md\`: each sticky note on a chat or document in this folder,
   as markdown. The front matter says what it is on (the passage quoted, the page); the body is the
-  question (or the note) and the answer. These are copies, rewritten when the app saves; editing them
-  here does not change the app's notes yet.
+  note (or the question and its answer). Edit a note here and the app shows the edit; delete a file
+  and its note is taken off the page; add a file to an item's folder with \`passage:\` (and \`page:\`
+  in a document) in its front matter and it becomes a note there. (An asked question's answer is the
+  agent's: an edit to it stays in the file only.) \`synced:\` is how the app tells an edit; \`id:\` ties a
+  file to its note; \`notes/index.json\` lists the files the app wrote.
 `
 
 export interface WorkspaceFile {
@@ -66,21 +71,116 @@ function turnText(t: Tree | undefined, first: string, last: string): { user: str
   return { user: user.join('\n\n'), answer: answer.join('\n\n') }
 }
 
+const hash = (s: string) => createHash('sha1').update(s.replace(/\r\n/g, '\n').trim()).digest('hex').slice(0, 10)
+
+/** A note file: its front matter (flat `key: value`, values JSON-quoted or bare) and its body. */
+export function parseNote(md: string): { front: Record<string, string>; body: string } {
+  const m = /^---\n([\s\S]*?)\n---\n?([\s\S]*)$/.exec(md.replace(/\r\n/g, '\n'))
+  if (!m) return { front: {}, body: md }
+  const front: Record<string, string> = {}
+  for (const l of m[1].split('\n')) {
+    const k = /^([\w-]+):\s*(.*)$/.exec(l)
+    if (!k) continue
+    let v = k[2].trim()
+    if (v.startsWith('"')) try { v = JSON.parse(v) } catch { /* as written */ }
+    front[k[1]] = v
+  }
+  return { front, body: m[2].replace(/^\n+/, '') }
+}
+
+interface NoteFile { path: string; item: string; front: Record<string, string>; body: string; edited: boolean }
+function readNotes(r: string): NoteFile[] {
+  const notes = join(r, DIR, 'notes'), out: NoteFile[] = []
+  if (!existsSync(notes)) return out
+  for (const item of readdirSync(notes, { withFileTypes: true })) {
+    if (!item.isDirectory()) continue
+    for (const f of readdirSync(join(notes, item.name))) {
+      if (!f.endsWith('.md')) continue
+      const path = join(notes, item.name, f)
+      const { front, body } = parseNote(readFileSync(path, 'utf8'))
+      out.push({ path, item: item.name, front, body, edited: front.synced !== hash(body) })
+    }
+  }
+  return out
+}
+const indexFile = (r: string) => join(r, DIR, 'notes', 'index.json')
+const readIndex = (r: string): Record<string, string> => { try { return JSON.parse(readFileSync(indexFile(r), 'utf8')) } catch { return {} } }
+
+/** What reading notes back can do to the store. */
+export interface NoteActs {
+  /** a note's text rewritten (the prompt: passage quoted, then the text) */
+  rewrite: (turn: string, prompt: string) => void
+  dismiss: (turn: string) => void
+  /** a new note on a turn, about a passage; its turn's id */
+  create: (on: string, quote: string, text: string) => string | undefined
+}
+
+/** The item folder a group's notes go in. */
+export const itemOf = (title: string, group: string) => `${slug(title)}-${group.replace(/[^a-z0-9]/gi, '').slice(-6)}`
+
+/** Read `.prompt-tree/notes/` back, the files being what the notes are: a note's file edited rewrites it
+ *  (an asked question's answer is the agent's, so an edited ask is left as the file has it, not read
+ *  back and not overwritten); a file deleted, or marked `dismissed: true`, takes its note off the page;
+ *  a new file in an item's folder with a `passage:` (and `page:`, in a document) becomes a note there.
+ *  Says whether anything changed. */
+export function readBackNotes(root: string, g: Graph, within: (group: string) => boolean, acts: NoteActs): boolean {
+  const r = resolve(root)
+  const files = readNotes(r), index = readIndex(r)
+  if (!files.length && !Object.keys(index).length) return false
+  const byId = new Map(g.turns.map(t => [t.id, t]))
+  let changed = false
+  const seen = new Set<string>()
+  for (const f of files) {
+    const id = f.front.id
+    if (id) {
+      seen.add(id)
+      const t = byId.get(id)
+      if (!t?.sticky || t.sticky.dismissed) continue
+      if (f.front.dismissed === 'true') { acts.dismiss(id); changed = true; continue }
+      if (f.edited && (t.sticky.kind ?? 'ask') === 'note') { acts.rewrite(id, stickyPrompt(t.sticky.quote, f.body.trim())); changed = true }
+      continue
+    }
+    // a new note, written here: on the item its folder names, at the passage
+    const quote = (f.front.passage ?? '').trim()
+    if (!quote || !f.body.trim()) continue
+    const group = g.trees.find(t => within(t.id) && itemOf(t.title ?? t.id, t.id) === f.item)?.id
+    if (!group) continue
+    const flat = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase()
+    const turns = g.turns.filter(t => t.group === group && !t.sticky && (!f.front.page || t.title.startsWith(`p. ${f.front.page}`)))
+    const on = turns.find(t => flat(`${t.title} ${t.preview}`).includes(flat(quote).slice(0, 60))) ?? (f.front.page ? turns[0] : undefined)
+    if (!on) continue
+    const made = acts.create(on.id, quote, f.body.trim())
+    if (made) { rmSync(f.path); changed = true }        // written again, as the note it now is (with its id)
+  }
+  for (const id of Object.keys(index)) {                // a file deleted: its note goes too
+    const t = byId.get(id)
+    if (seen.has(id) || !t?.sticky || t.sticky.dismissed) continue
+    acts.dismiss(id); changed = true
+  }
+  return changed
+}
+
 /** Copy the sticky notes on chats and documents under `root` to `.prompt-tree/notes/`, one markdown file
- *  each; an item's folder is rewritten whole (a note deleted in the app goes here too). */
+ *  each (a dismissed note has none). A note keeps its file's name; a file edited by hand that could not
+ *  be read back (an asked question) is left as it is. `notes/index.json` lists the files written, so a
+ *  file deleted is known to be. */
 export function mirrorNotes(root: string, g: Graph, within: (group: string) => boolean, conv: (tree: string) => Tree | undefined): number {
   const r = resolve(root)
   const byId = new Map(g.turns.map(t => [t.id, t]))
   const title = new Map(g.trees.map(t => [t.id, t.title ?? t.id]))
-  const byItem = new Map<string, { name: string; md: string }[]>()
+  const files = readNotes(r), fileOf = new Map(files.filter(f => f.front.id).map(f => [f.front.id, f]))
+  const notes = join(r, DIR, 'notes')
+  const index: Record<string, string> = {}
+  let n = 0
   for (const t of g.turns) {
-    if (!t.sticky || !t.parent) continue
+    if (!t.sticky || !t.parent || t.sticky.dismissed) continue
     const on = byId.get(t.parent)
     if (!on || !within(on.group)) continue
     const { user, answer } = turnText(conv(t.tree), t.first, t.last)
     const q = stickyQuestion(user) || user
     const quote = t.sticky.quote || stickyQuote(user)
     const pageOf = on.title.match(/^p\. (\d+)/)?.[1]
+    const body = (t.sticky.kind === 'note' ? q : `**Q:** ${q}\n\n${answer ? `**A:** ${answer}` : '_(no answer yet)_'}`) + '\n'
     const front = [
       '---',
       `kind: ${t.sticky.kind ?? 'ask'}`,
@@ -88,28 +188,29 @@ export function mirrorNotes(root: string, g: Graph, within: (group: string) => b
       ...(pageOf ? [`page: ${pageOf}`] : []),
       `passage: ${yaml(quote)}`,
       `created: ${t.ts}`,
-      ...(t.sticky.dismissed ? ['dismissed: true'] : []),
       `id: ${yaml(t.id)}`,
+      `synced: ${hash(body)}`,
       '---', '',
     ]
-    const body = t.sticky.kind === 'note' ? q : `**Q:** ${q}\n\n${answer ? `**A:** ${answer}` : '_(no answer yet)_'}`
-    const item = `${slug(title.get(on.group) ?? on.group)}-${on.group.replace(/[^a-z0-9]/gi, '').slice(-6)}`
-    const list = byItem.get(item) ?? byItem.set(item, []).get(item)!
-    list.push({ name: `${t.ts.slice(0, 10)} ${slug(q, 50)}.md`, md: front.join('\n') + body + '\n' })
-  }
-  const notes = join(r, DIR, 'notes')
-  let n = 0
-  for (const [item, list] of byItem) {
-    const d = join(notes, item)
-    if (existsSync(d)) for (const f of readdirSync(d)) if (f.endsWith('.md')) rmSync(join(d, f))
-    mkdirSync(d, { recursive: true })
-    const used = new Set<string>()
-    for (const x of list) {
-      let name = x.name
-      for (let k = 2; used.has(name); k++) name = x.name.replace(/\.md$/, ` ${k}.md`)
-      used.add(name)
-      writeFileSync(join(d, name), x.md); n++
+    const was = fileOf.get(t.id)
+    const d = join(notes, itemOf(title.get(on.group) ?? on.group, on.group))
+    let path = was?.path
+    if (!path) {
+      mkdirSync(d, { recursive: true })
+      const base = `${t.ts.slice(0, 10)} ${slug(q, 50)}`
+      path = join(d, `${base}.md`)
+      for (let k = 2; existsSync(path); k++) path = join(d, `${base} ${k}.md`)
     }
+    index[t.id] = relative(notes, path)
+    n++
+    if (was?.edited && t.sticky.kind !== 'note') continue   // an ask edited by hand (not read back): as it is
+    const md = front.join('\n') + body
+    if (!was || readFileSync(path, 'utf8') !== md) writeFileSync(path, md)
   }
+  for (const f of files) {                               // the files of notes taken off the page
+    const id = f.front.id
+    if (id && !index[id]) rmSync(f.path)
+  }
+  if (n || existsSync(notes)) { mkdirSync(notes, { recursive: true }); writeFileSync(indexFile(r), JSON.stringify(index, null, 2) + '\n') }
   return n
 }

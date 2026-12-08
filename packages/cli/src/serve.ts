@@ -17,7 +17,7 @@ import * as eqocr from './eqocr.ts'
 import * as workspace from './workspace.ts'
 import * as thumbs from './thumbs.ts'
 import { Embeddings, embedModel, fuse } from './embed.ts'
-import { Index, Store, ancestry, ulid, claudeCode, markdown, graph, path, seedPrompt, transcript, type Event, type Graph, type Node, type Tree } from '../../core/src/mod.ts'
+import { Index, Store, ancestry, ulid, claudeCode, markdown, graph, path, seedPrompt, stickyPrompt, transcript, type Event, type Graph, type Node, type Tree } from '../../core/src/mod.ts'
 
 const WEB = fileURLToPath(new URL('../../web/dist/', import.meta.url))
 const MIME: Record<string, string> = {
@@ -75,6 +75,52 @@ export function serve(store: Store, port = 4777) {
       ?? currentGraph().trees.find(t => t.id === tid || t.merged.includes(tid))?.cwd
 
   const drafts = new agent.Drafts(store.home)
+  // a workspace's note files (.prompt-tree/notes/) and the store kept the same, the files winning: what
+  // was changed there by hand is read back first, then everything is written out again
+  const syncNotes = (root: string): { changed: boolean; notes: number } => {
+    const inside = (g: ReturnType<typeof currentGraph>) => {
+      const cwd = new Map(g.trees.map(t => [t.id, t.cwd]))
+      return (group: string) => { const c = cwd.get(group); return !!c && (c === root || c.startsWith(root + '/')) }
+    }
+    const g0 = currentGraph()
+    const treeOf = (t: { tree: string; group: string; first: string }) => [t.tree, t.group].find(id => store.hasTree(id) && get(id).tree.nodes.has(t.first))
+    const turn = (id: string) => currentGraph().turns.find(x => x.id === id)
+    const setSticky = (id: string, set: Record<string, unknown>) => {
+      const t = turn(id), tree = t && treeOf(t)
+      if (!t?.sticky || !tree) return
+      store.append(tree, [{ e: 'meta', id: t.first, ts: new Date().toISOString(), set: { sticky: { ...t.sticky, ...set } } }])
+      get(tree)
+    }
+    const changed = workspace.readBackNotes(root, g0, inside(g0), {
+      dismiss: id => setSticky(id, { dismissed: true }),
+      rewrite: (id, prompt) => {
+        const t = turn(id), tree = t && treeOf(t)
+        const n = tree ? get(tree).tree.nodes.get(t!.first) : undefined
+        if (!n || n.actor?.agent !== 'editor') return
+        const i = n.content.findIndex(x => x.t === 'text')
+        if (i >= 0 && (n.content[i] as { md: string }).md.trim() === prompt.trim()) return   // (a file from before `synced:`: no change)
+        const content = i >= 0 ? n.content.map((x, k) => (k === i ? { t: 'text' as const, md: prompt } : x)) : [...n.content, { t: 'text' as const, md: prompt }]
+        store.append(tree!, [{ e: 'meta', id: n.id, ts: new Date().toISOString(), set: { content } }])
+        get(tree!)
+      },
+      create: (onId, quote, text) => {
+        const on = turn(onId), tree = on && [on.tree, on.group].find(id => store.hasTree(id) && get(id).tree.nodes.has(on.last))
+        if (!on || !tree) return undefined
+        const ts = new Date().toISOString()
+        const node: Node = { id: ulid(ts), parents: [on.last], ts, kind: 'message', role: 'user', actor: { provider: 'user', agent: 'editor' },
+          content: [{ t: 'text', md: stickyPrompt(quote, text) }], source: { adapter: 'prompt-tree', uri: 'editor' } }
+        store.append(tree, [{ e: 'node', node }])
+        get(tree)
+        const made = currentGraph().turnAt(tree, node.id)
+        if (!made) return undefined
+        store.append(tree, [{ e: 'meta', id: node.id, ts, set: { sticky: { quote, kind: 'note' } } }])
+        get(tree)
+        return made
+      },
+    })
+    const g = currentGraph()
+    return { changed, notes: workspace.mirrorNotes(root, g, inside(g), conv) }
+  }
   const externals = new edit.ExternalEdits(store.home)
   // a session being written by a run: import it and say which turn it now ends at
   const sync = (file: string) => {
@@ -194,11 +240,12 @@ export function serve(store: Store, port = 4777) {
             const root = resolve(String(b.root ?? ''))
             if (!b.root || !existsSync(root) || !statSync(root).isDirectory()) throw new Error(`no folder at ${root}`)
             workspace.writeWorkspace(root, b)
-            const g = currentGraph()
-            const cwd = new Map(g.trees.map(t => [t.id, t.cwd]))
-            const inside = (group: string) => { const c = cwd.get(group); return !!c && (c === root || c.startsWith(root + '/')) }
-            const notes = workspace.mirrorNotes(root, g, inside, conv)
-            return json(res, { ok: true, notes })
+            return json(res, { ok: true, ...syncNotes(root) })
+          }
+          if (p === '/api/notes/sync' && req.method === 'POST') {   // the note files read back (edited, deleted, added by hand), then written out
+            const root = resolve(String(b.root ?? ''))
+            if (!b.root || !existsSync(join(root, workspace.DIR))) return json(res, { changed: false })
+            return json(res, syncNotes(root))
           }
           if (p === '/api/thumb' && req.method === 'POST') {     // a page's thumbnail, drawn by the browser: kept for next time
             const file = resolve(String(b.path ?? ''))

@@ -2,7 +2,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { Canvas, type CanvasApi, type OpenOpts } from './Canvas.tsx'
 import { ChatView } from './ChatView.tsx'
 import { DiffView, GitSidebar } from './GitSidebar.tsx'
-import { getDirs, getGraph, getLog, getRepos, getShow, search as searchApi, getAgents, type Agent, type SearchHit, type Semantic, type Commit, type Graph, type Repo, type Turn, listDocs, importDoc, getWorkspace, saveWorkspace } from './api.ts'
+import { getDirs, getGraph, getLog, getRepos, getShow, search as searchApi, getAgents, type Agent, type SearchHit, type Semantic, type Commit, type Graph, type Repo, type Turn, listDocs, importDoc, getWorkspace, saveWorkspace, syncNotes } from './api.ts'
 import { EmptyHint, KindFilter, ModeSwitch, type Kind, type Mode } from './Workspace.tsx'
 import { pageTexts } from './pdf.tsx'
 import { CARD, prepare, type Item, type Search } from './prepare.ts'
@@ -314,9 +314,18 @@ export function App() {
   // …and kept as it changes (a second after the last change)
   useEffect(() => {
     if (!work || wsLoaded !== root) return
-    const t = setTimeout(() => { saveWorkspace(root, { open: openList, sidebar: listOn }).catch(() => {}) }, 800)
+    const t = setTimeout(() => { saveWorkspace(root, { open: openList, sidebar: listOn }).then(r => { if (r?.changed) onRefresh() }, () => {}) }, 800)
     return () => clearTimeout(t)
-  }, [openList, listOn, wsLoaded, work, root])
+  }, [openList, listOn, wsLoaded, work, root])  // eslint-disable-line react-hooks/exhaustive-deps
+  // Work: the note files in .prompt-tree/notes/ are the notes: an edit there shows here within seconds
+  // (and a note made here is written there)
+  useEffect(() => {
+    if (!work || wsLoaded !== root) return
+    const tick = () => { if (document.visibilityState === 'visible') syncNotes(root).then(r => { if (r?.changed) onRefresh() }, () => {}) }
+    const i = setInterval(tick, 4000)
+    addEventListener('focus', tick)
+    return () => { clearInterval(i); removeEventListener('focus', tick) }
+  }, [work, wsLoaded, root])  // eslint-disable-line react-hooks/exhaustive-deps
   const focusGroup = useRef<string | null>(null)       // Work: opened from the list: show it once it is laid out
   const addToCanvas = (group: string) => {
     focusGroup.current = group

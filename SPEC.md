@@ -710,9 +710,15 @@ The workspace keeps its state in `<root>/.prompt-tree/`, in plain files that rea
 (after Obsidian's vault folder): `workspace.json` (what is open, left to right; the file list shown),
 `notes/<chat or document>/<date> <question>.md` (each sticky note as markdown with front matter:
 the passage, the page, the answer), and a README saying so. Several small files, not one: each
-kind of thing gets its own, so one can be read, versioned or deleted alone. Notes are copied out
-when the workspace saves; the store stays their source (reading edits back is later). Explore never
-writes there.
+kind of thing gets its own, so one can be read, versioned or deleted alone. The note files are the
+notes: every few seconds in Work (and on each save) what was changed there by hand is read back
+first, then all are written out again. A note's file edited rewrites the note; a file deleted (or
+marked `dismissed: true`) takes the note off the page, and a dismissed note has no file; a new file
+in an item's folder with `passage:` (and `page:`) becomes a note there. An asked question's answer
+is the agent's: an edit to it stays in the file, which is then left alone. `synced:` (a hash of the
+body as written) is how an edit is told; `notes/index.json` lists the files written, so a deletion
+is too. Explore never writes there.
 
-A folder that holds just one PDF in Zotero's `storage/<KEY>/` layout is no node of its own: its
-document hangs off `storage/` (one folder per PDF made the tree 200 labels tall).
+Every folder shows as it is (a chain of empty ones as one); each folder's row counts up from the
+headers by the depth of what is under it, so a shallow folder sits just above its columns instead
+of a long drop to headers that deeper folders elsewhere pushed down.

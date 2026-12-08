@@ -1,9 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { mirrorNotes, readWorkspace, writeWorkspace } from '../src/workspace.ts'
+import { itemOf, mirrorNotes, readBackNotes, readWorkspace, writeWorkspace } from '../src/workspace.ts'
 
 test('a workspace keeps its canvas in .prompt-tree/workspace.json', () => {
   const d = mkdtempSync(join(tmpdir(), 'pt-ws-'))
@@ -36,5 +36,39 @@ test('sticky notes are copied out as markdown, one folder per chat or document',
     assert.match(md, /page: 3/)
     assert.match(md, /\*\*Q:\*\* What does it mean\?/)
     assert.match(md, /\*\*A:\*\* It means this\./)
+  } finally { rmSync(d, { recursive: true, force: true }) }
+})
+
+test('the note files are the notes: edited, deleted and new files are read back', () => {
+  const d = mkdtempSync(join(tmpdir(), 'pt-ws-'))
+  try {
+    const nodes = new Map([['n', { id: 'n', parents: ['p'], role: 'user', content: [{ t: 'text', md: '> the passage\n\nMy note.' }] }]])
+    const turns: any[] = [
+      { id: 'doc1/p', tree: 'doc1', group: 'doc1', parent: null, title: 'p. 3 · Results', preview: 'here the passage is', ts: '2026-01-01T00:00:00Z' },
+      { id: 's1/n', tree: 's1', group: 's1', parent: 'doc1/p', first: 'n', last: 'n', title: 'My note.', ts: '2026-01-02T00:00:00Z', sticky: { quote: 'the passage', kind: 'note' } },
+    ]
+    const g = { trees: [{ id: 'doc1', title: 'A Paper' }, { id: 's1', title: null }], turns } as any
+    const conv = () => ({ nodes }) as any
+    const did: string[] = []
+    const acts = { rewrite: (id: string, p: string) => { did.push(`rewrite ${id} ${JSON.stringify(p)}`) }, dismiss: (id: string) => { did.push(`dismiss ${id}`) },
+      create: (on: string, q: string, t: string) => { did.push(`create ${on} ${q} ${t}`); return 'new/x' } }
+    mirrorNotes(d, g, () => true, conv)
+    assert.equal(readBackNotes(d, g, () => true, acts), false)           // as written: nothing to read back
+    const item = join(d, '.prompt-tree', 'notes', itemOf('A Paper', 'doc1')), f = join(item, readdirSync(item)[0])
+    writeFileSync(f, readFileSync(f, 'utf8').replace('My note.', 'My note, edited.'))
+    assert.equal(readBackNotes(d, g, () => true, acts), true)
+    assert.deepEqual(did, ['rewrite s1/n "> the passage\\n\\nMy note, edited."'])
+    turns[1] = { ...turns[1] }; nodes.set('n', { ...nodes.get('n')!, content: [{ t: 'text', md: '> the passage\n\nMy note, edited.' }] })
+    mirrorNotes(d, g, () => true, conv)                                  // the store has the edit now: written back, in step
+    assert.equal(readBackNotes(d, g, () => true, acts), false)
+    assert.match(readFileSync(f, 'utf8'), /My note, edited\./)
+    did.length = 0; rmSync(f)
+    readBackNotes(d, g, () => true, acts)
+    assert.deepEqual(did, ['dismiss s1/n'])
+    did.length = 0
+    mkdirSync(item, { recursive: true })
+    writeFileSync(join(item, 'mine.md'), '---\npassage: the passage\npage: 3\n---\nA new one.\n')
+    readBackNotes(d, g, () => true, acts)
+    assert.ok(did.includes('create doc1/p the passage A new one.'))
   } finally { rmSync(d, { recursive: true, force: true }) }
 })
