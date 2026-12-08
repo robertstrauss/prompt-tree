@@ -14,7 +14,7 @@ import { commonDir, dirTree, within } from './dirtree.ts'
 import { RootPicker, tilde } from './RootPicker.tsx'
 import { ListSidebar } from './ListSidebar.tsx'
 import { Connections } from './Connections.tsx'
-import { NewChat } from './NewChat.tsx'
+import { NewChat, newKey, parseNewKey } from './NewChat.tsx'
 
 // the root folder ('' = every chat, coding or not); unset: the folder holding every session's
 const ROOT_KEY = 'pt.root'
@@ -83,7 +83,7 @@ export function App() {
   useEffect(() => setDark(settings.dark), [settings.dark])
   const [showSettings, setShowSettings] = useState(false)
   const [connOpen, setConnOpen] = useState(false)
-  const [newIn, setNewIn] = useState<string | null>(null)      // a new chat's prompt is open, in this folder
+  const [newIn, setNewKey] = useState<string | null>(null)     // a new chat's editor is open: its draft key (folder, kind)
   const settingsPane = useRef<HTMLDivElement>(null)
   const settingsButton = useRef<HTMLButtonElement>(null)
   useEffect(() => {                                  // a click anywhere else closes the settings
@@ -127,6 +127,7 @@ export function App() {
   const [barSlot, setBarSlot] = useState<HTMLDivElement | null>(null)
   const canvas = useRef<CanvasApi | null>(null)
   const toggleListRef = useRef(() => {})
+  const newIn_ = (dir: string) => setNewKey(newKey(dir, docs))
   useEffect(() => {                                  // b, on the canvas: the file list, shown or hidden
     const k = (e: KeyboardEvent) => {
       if (e.key !== 'b' || e.metaKey || e.ctrlKey || e.altKey || e.repeat) return
@@ -261,7 +262,16 @@ export function App() {
       return [{ ...p, id: `draft:${d.key}`, parent: p.id, kind: 'draft' as Item['kind'], ts: d.updated, last_ts: d.updated, title: oneLine(d.text, 140) || '(draft)',
                 preview: '', models: [d.model], visuals: [], vis: [], images: [], tools: 0, spawn: undefined, fold: undefined, h: CARD.line, gap: undefined, state: 'normal' as const }]
     })
-    return ghosts.length ? [...base, ...ghosts] : base
+    // a new chat not sent yet: a card of its own, under its folder
+    const fresh = !started ? [] : Object.values(allDrafts).flatMap(d => {
+      const k = parseNewKey(d.key)
+      if (!k || (root && !(k.dir === root || k.dir.startsWith(root.replace(/\/$/, '') + '/')))) return []
+      const id = `draft:${d.key}`
+      return [{ id, tree: id, group: id, parent: null, ts: d.updated, last_ts: d.updated, first: id, last: id, nodes: 0, role: 'user',
+        title: oneLine(d.text, 140) || '(draft)', preview: '', models: [d.model], images: [], visuals: [], vis: [], tools: 0,
+        kind: 'draft' as Item['kind'], h: CARD.line, state: 'normal' as const } as Item]
+    })
+    return ghosts.length || fresh.length ? [...base, ...ghosts, ...fresh] : base
   }, [g, settings, expanded, search, allDrafts, root, inRoot, work, openSet, kinds, kindOf, started])
   const dirs = useMemo(() => {
     if (!root || !g) return undefined
@@ -269,7 +279,7 @@ export function App() {
     for (const t of items) if (t.last_ts > (last.get(t.group) ?? '')) last.set(t.group, t.last_ts)
     // every folder shown as it is (a chain of empty ones as one, a/b/c); Work: the columns in the order
     // they were opened (or dragged to)
-    return dirTree([...last].map(([group, l]) => ({ group, cwd: cwdOf.get(group), last: l })), root, false,
+    return dirTree([...last].map(([group, l]) => ({ group, cwd: cwdOf.get(group) ?? parseNewKey(group.slice(6))?.dir, last: l })), root, false,
       work ? new Map(openList.map((gr, i) => [gr, i])) : undefined)
   }, [items, root, cwdOf, g, isDoc, work, openList])
   const shownRepos = useMemo(() => repos.filter(r => r.groups.some(inRoot)), [repos, inRoot])
@@ -318,6 +328,7 @@ export function App() {
     return i < 0 ? [...rest, group] : [...rest.slice(0, i + (after ? 1 : 0)), group, ...rest.slice(i + (after ? 1 : 0))]
   }), [])
   const onOpen = useCallback((turn: Turn, o: OpenOpts) => {
+    if ((turn.kind as string) === 'draft' && parseNewKey(turn.id.slice(6))) { setNewKey(turn.id.slice(6)); return }   // a new chat's draft: its editor again
     if ((turn.kind as string) === 'draft') {         // a draft's ghost card: its chat, at the draft
       const p = gRef.current?.turns.find(t => t.id === turn.parent)
       if (!p) return
@@ -467,7 +478,7 @@ export function App() {
             {!inChat && <ModeSwitch mode={wmode} set={setWmode} />}
           </div>
           <div className="tb-mid" ref={setBarSlot}>
-            {!open || open.mode !== 'full' ? <RootPicker root={root} home={home} docs={!work && kinds.has('pdf')} cwds={[...cwdOf.values()]} onPick={pickRoot} onNew={setNewIn} /> : null}
+            {!open || open.mode !== 'full' ? <RootPicker root={root} home={home} docs={!work && kinds.has('pdf')} cwds={[...cwdOf.values()]} onPick={pickRoot} onNew={newIn_} /> : null}
           </div>
           <div className="corner">
             {open && <button className={`round${zen ? ' on' : ''}`} title="Zen mode: the chrome slides away (back at the top edge), no wires" onClick={() => setZen(z => !z)}>
@@ -526,11 +537,12 @@ export function App() {
         {started && work && !openList.length && !open && wsLoaded === root && <EmptyHint />}
         {!started && <div className="startup">
           <ModeSwitch mode={wmode} set={setWmode} big />
-          <RootPicker root={root} home={home} docs={false} cwds={[...cwdOf.values()]} onPick={pickRoot} onNew={setNewIn} onStart={() => setStarted(true)} />
+          <RootPicker root={root} home={home} docs={false} cwds={[...cwdOf.values()]} onPick={pickRoot} onNew={newIn_} onStart={() => setStarted(true)} />
         </div>}
-        {newIn !== null && (!open || open.mode !== 'full') && <NewChat key={newIn + view} dir={newIn} home={home} doc={docs} onClose={() => setNewIn(null)}
+        {newIn !== null && (!open || open.mode !== 'full') && <NewChat key={newIn} draftKey={newIn} home={home} onClose={() => setNewKey(null)}
           onStarted={turn => getGraph().then(ng => {
-            setG(ng); setNewIn(null)
+            setG(ng); setNewKey(null)
+            if (work) { const t = ng.turns.find(x => x.id === turn); if (t) addToCanvas(t.group) }
             const t = ng.turns.find(x => x.id === turn)
             if (t) { setOpen({ mode: 'full', turn: t, focus: t.last, key: ++openKey.current }); setEntered(true) }
           })} />}
