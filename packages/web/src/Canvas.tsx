@@ -69,6 +69,9 @@ export interface CanvasProps {
   scope?: string
   /** Citations (documents): a wire from the citing page to the cited document's first page. */
   cites?: { from: string; to?: string; title: string }[]
+  /** Work: a column's title closes it (×, on hover) and drags it left or right among the others */
+  onCloseGroup?: (group: string) => void
+  onMoveGroup?: (group: string, target: string, after: boolean) => void
   /** how far below the screen's top the stuck folder tree and titles sit (under a floating top bar, or not) */
   topPad?: number
   /** The cards on screen and within half a screen around it, nearest first (on screen before the rest). */
@@ -86,7 +89,7 @@ const dirTop = (height: number) => HEAD_H + 22 + height * DIR_ROW + DIR_LABEL   
 const dirRows = (D: { tree: DirNode; height: number }) => D.height - 1
 const hsOf = (z: number) => Math.min(5, Math.max(1, 0.85 / z))
 
-export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, settings, selected, entered, api, onOpen, onFold, dirs, onDir, scope, cites, onNear, topPad = 58 }: CanvasProps) {
+export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, settings, selected, entered, api, onOpen, onFold, dirs, onDir, scope, cites, onNear, topPad = 58, onCloseGroup, onMoveGroup }: CanvasProps) {
   const nearCb = useRef(onNear)
   nearCb.current = onNear
   const nearT = useRef(0)
@@ -579,12 +582,40 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
   })
 
   const [hx0, hx1] = xRange ? xRange.split(':').map(n => +n * LANE_W * 4) : [-Infinity, Infinity]
+  // Work: drag a column's title sideways; dropped on another's, it goes before or after it (which half)
+  const dragHead = (e: React.PointerEvent, group: string) => {
+    if (e.button !== 0) return
+    e.stopPropagation(); e.preventDefault()
+    const x0 = e.clientX, heads = [...(layer.current?.querySelectorAll<HTMLElement>(`.colhead[data-group="${CSS.escape(group)}"]`) ?? [])]
+    let moved = false
+    const move = (ev: PointerEvent) => {
+      const dx = ev.clientX - x0
+      if (Math.abs(dx) > 4) moved = true
+      for (const h of heads) { h.style.transform = `translateX(${dx / view.current.z}px)`; h.classList.add('dragging') }
+    }
+    const up = (ev: PointerEvent) => {
+      removeEventListener('pointermove', move); removeEventListener('pointerup', up)
+      for (const h of heads) { h.style.transform = ''; h.classList.remove('dragging') }
+      if (!moved) return
+      const over = document.elementsFromPoint(ev.clientX, ev.clientY).map(el => el.closest<HTMLElement>('.colhead')).find(h => h && h.dataset.group !== group)
+      // (or past the last/first: the column nearest the pointer along the row)
+      const target = over ?? [...(layer.current?.querySelectorAll<HTMLElement>('.colhead') ?? [])].filter(h => h.dataset.group !== group)
+        .map(h => ({ h, d: Math.abs(h.getBoundingClientRect().left + h.getBoundingClientRect().width / 2 - ev.clientX) })).sort((a, b) => a.d - b.d)[0]?.h
+      if (!target) return
+      const r = target.getBoundingClientRect()
+      onMoveGroup?.(group, target.dataset.group!, ev.clientX > r.left + r.width / 2)
+    }
+    addEventListener('pointermove', move); addEventListener('pointerup', up)
+  }
   const headers = L.columns.filter(c => colX(c) + c.lanes * LANE_W > hx0 && colX(c) < hx1).map(c => {
     const root = byId.get(c.root)!
     return (
-      <div key={c.root} className="colhead" style={{ left: colX(c), top: -84, ['--cw' as string]: `${c.lanes * LANE_W - 20}px` }}>
+      <div key={c.root} className={`colhead${onMoveGroup ? ' movable' : ''}`} data-group={root.group} style={{ left: colX(c), top: -84, ['--cw' as string]: `${c.lanes * LANE_W - 20}px` }}>
         <div className="colhead-in">
-          <div className="coltop"><span className="coltitle">{treeTitle.get(root.group) ?? root.title}</span>
+          <div className="coltop"><span className="coltitle" onPointerDown={onMoveGroup ? e => dragHead(e, root.group) : undefined}
+            title={onMoveGroup ? 'Drag to move it left or right' : undefined}>{treeTitle.get(root.group) ?? root.title}</span>
+            {onCloseGroup && <button className="colx" title="Close: take it off the canvas (it stays in its folder; the file list opens it again)"
+              onClick={e => { e.stopPropagation(); onCloseGroup(root.group) }} onPointerDown={e => e.stopPropagation()}>×</button>}
             <button className={`pin${pinned.includes(c.root) ? ' on' : ''}`} title={pinned.includes(c.root) ? 'Unpin this column' : 'Pin this column to the left'}
               onClick={e => { e.stopPropagation(); togglePin(c.root) }} onPointerDown={e => e.stopPropagation()}>{PIN}</button></div>
           <span className="coldate">{when(c.last_ts)}</span>

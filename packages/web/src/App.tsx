@@ -2,7 +2,8 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { Canvas, type CanvasApi, type OpenOpts } from './Canvas.tsx'
 import { ChatView } from './ChatView.tsx'
 import { DiffView, GitSidebar } from './GitSidebar.tsx'
-import { getDirs, getGraph, getLog, getRepos, getShow, search as searchApi, getAgents, type Agent, type SearchHit, type Semantic, type Commit, type Graph, type Repo, type Turn, listDocs, importDoc } from './api.ts'
+import { getDirs, getGraph, getLog, getRepos, getShow, search as searchApi, getAgents, type Agent, type SearchHit, type Semantic, type Commit, type Graph, type Repo, type Turn, listDocs, importDoc, getWorkspace, saveWorkspace } from './api.ts'
+import { EmptyHint, KindFilter, ModeSwitch, type Kind, type Mode } from './Workspace.tsx'
 import { pageTexts } from './pdf.tsx'
 import { CARD, prepare, type Item, type Search } from './prepare.ts'
 import { KINDS, LABELS, useSettings } from './settings.ts'
@@ -149,20 +150,36 @@ export function App() {
   const root = rootSet ?? (home || commonDir([...cwdOf.values()]))   // default: the home folder (temp folders' sessions aside)
   const pickRoot = useCallback((r: string) => { localStorage.setItem(ROOT_KEY, r); setRootSet(r) }, [])
   const inRoot = useCallback((group: string) => !root || within(cwdOf.get(group), root), [root, cwdOf])
-  // chats or documents (PDFs under the workspace, and notes written in this view)
-  const [view, setViewState] = useState<'chats' | 'documents'>(() => (localStorage.getItem('prompt-tree.view') === 'documents' ? 'documents' : 'chats'))
-  const setView = (v: 'chats' | 'documents') => { localStorage.setItem('prompt-tree.view', v); setViewState(v) }
-  const docs = view === 'documents'
+  // Work (a blank canvas; what is opened from the file list) or Explore (everything in the workspace,
+  // the kinds chosen in the search box's filter). The startup screen asks for both.
+  const [wmode, setWmodeState] = useState<Mode>(() => (localStorage.getItem('pt.mode') === 'explore' ? 'explore' : 'work'))
+  const setWmode = (m: Mode) => { localStorage.setItem('pt.mode', m); setWmodeState(m) }
+  const work = wmode === 'work'
+  const [started, setStarted] = useState(false)
+  const [kinds, setKindsState] = useState<Set<Kind>>(() => {
+    try { const k = JSON.parse(localStorage.getItem('pt.kinds') ?? 'null'); if (Array.isArray(k)) return new Set(k) } catch { /* */ }
+    return new Set<Kind>(localStorage.getItem('prompt-tree.view') === 'documents' ? ['pdf', 'md'] : ['chats'])
+  })
+  const setKinds = (k: Set<Kind>) => { localStorage.setItem('pt.kinds', JSON.stringify([...k])); setKindsState(k) }
+  const kindOf = useMemo(() => new Map((g?.trees ?? []).map(t => [t.id, (t.doc ? t.docKind ?? 'pdf' : 'chats') as Kind])), [g])
   const isDoc = useMemo(() => new Set((g?.trees ?? []).filter(t => t.doc).map(t => t.id)), [g])
-  // in the documents view, PDFs not read yet are read (their pages' text) and stored, newest first
+  // Work: what is open on the canvas, left to right, and the file list; kept in the workspace's .prompt-tree/
+  const [openList, setOpenList] = useState<string[]>([])
+  const [wsLoaded, setWsLoaded] = useState<string | null>(null)   // the root whose .prompt-tree was read
+  // "documents" (the old view): the canvas shows documents and no chats (a page is the unit; new is a note)
+  const docs = work ? false : !kinds.has('chats') && (kinds.has('pdf') || kinds.has('md'))
+  const view = work ? 'work' : [...kinds].sort().join('+')
+  // Explore with PDFs shown: those not read yet are read (their pages' text) and stored, newest first.
+  // (Work reads a PDF when it is opened.)
+  const readAll = started && !work && (kinds.has('pdf') || kinds.has('md'))
   const [reading, setReading] = useState<{ done: number; total: number; name?: string } | null>(null)
   useEffect(() => {
-    if (!docs || !root) return
+    if (!readAll || !root) return
     let live = true
     ;(async () => {
       const { docs: found, changed } = await listDocs(root).catch(() => ({ docs: [], changed: 0 }))
       if (changed && live) await getGraph().then(setG, () => {})
-      const todo = found.filter(d => !d.pages).slice(0, 80)
+      const todo = found.filter(d => !d.pages && /\.pdf$/i.test(d.path)).slice(0, 80)
       for (let i = 0; i < todo.length && live; i++) {
         setReading({ done: i, total: todo.length, name: todo[i].name })
         try { const { title, pages, ars } = await pageTexts(todo[i].path); if (pages.length) await importDoc(todo[i].path, pages, title, ars) }
@@ -172,17 +189,17 @@ export function App() {
       if (live) setReading(null)
     })()
     return () => { live = false; setReading(null) }
-  }, [docs, root])
+  }, [readAll, root])
 
   useEffect(() => { getGraph().then(setG, e => setErr((e as Error).message ?? String(e))) }, [])
   // documents: which cite which (found on the server from their reference lists)
   const [cites, setCites] = useState<{ from: string; to?: string; title: string }[]>([])
   useEffect(() => {
-    if (!docs || !settings.citations || !g) { setCites([]); return }
+    if (!(kinds.has('pdf') || work) || !settings.citations || !g) { setCites([]); return }
     let live = true
     const t = setTimeout(() => fetch('/api/citations').then(r => r.json()).then(j => live && setCites(j.cites ?? []), () => {}), 400)
     return () => { live = false; clearTimeout(t) }
-  }, [docs, settings.citations, g])
+  }, [kinds, work, settings.citations, g])
   useEffect(() => {
     if (!settings.gitSidebar || repos.length) return
     getRepos().then(rs => { setRepos(rs); setRepo(r => (r.root ? r : { root: rs[0]?.root ?? null, pinned: false })) }, e => setGitErr((e as Error).message))
@@ -218,11 +235,13 @@ export function App() {
   const search: Search | null = useMemo(() => (hits ? { hits: new Map(hits.list.map(h => [h.id, h.snip])) } : null), [hits])
 
   const allDrafts = useDrafts()
+  const openSet = useMemo(() => new Set(openList), [openList])
   // (cards of documents' pages show the page itself. Cutting out its figures, tables and equations
   // instead — prepare(…, layoutOf) with Canvas onNear → pagework.want — is kept but off: it was slow on
   // screen and looked worse than the page.)
   const items = useMemo(() => {
-    const base = g ? prepare(g.turns.filter(t => isDoc.has(t.group) === docs && (!root || inRoot(t.group))), g.trees, settings, expanded, search) : []
+    const shown = (group: string) => work ? openSet.has(group) : kinds.has(kindOf.get(group) ?? 'chats') && (!root || inRoot(group))
+    const base = g && started ? prepare(g.turns.filter(t => shown(t.group)), g.trees, settings, expanded, search) : []
     // drafts: a ghost card under the turn each was begun after
     const byId = new Map(base.map(t => [t.id, t]))
     const ghosts = Object.values(allDrafts).flatMap(d => {
@@ -232,13 +251,16 @@ export function App() {
                 preview: '', models: [d.model], visuals: [], vis: [], images: [], tools: 0, spawn: undefined, fold: undefined, h: CARD.line, gap: undefined, state: 'normal' as const }]
     })
     return ghosts.length ? [...base, ...ghosts] : base
-  }, [g, settings, expanded, search, allDrafts, root, inRoot, isDoc, docs])
+  }, [g, settings, expanded, search, allDrafts, root, inRoot, work, openSet, kinds, kindOf, started])
   const dirs = useMemo(() => {
     if (!root || !g) return undefined
     const last = new Map<string, string>()
     for (const t of items) if (t.last_ts > (last.get(t.group) ?? '')) last.set(t.group, t.last_ts)
-    return dirTree([...last].map(([group, l]) => ({ group, cwd: cwdOf.get(group), last: l })), root, docs)
-  }, [items, root, cwdOf, g])
+    // a document alone in a Zotero storage/<KEY>/ folder hangs off storage/ (a folder per PDF says
+    // nothing); Work: the columns in the order they were opened (or dragged to)
+    return dirTree([...last].map(([group, l]) => ({ group, cwd: cwdOf.get(group), last: l })), root, gr => isDoc.has(gr) && /\/storage\/[A-Z0-9]{8}$/.test(cwdOf.get(gr) ?? ''),
+      work ? new Map(openList.map((gr, i) => [gr, i])) : undefined)
+  }, [items, root, cwdOf, g, isDoc, work, openList])
   const shownRepos = useMemo(() => repos.filter(r => r.groups.some(inRoot)), [repos, inRoot])
   const shownIds = useMemo(() => new Set(items.map(t => t.id)), [items])
   const turnsById = useMemo(() => new Map((g?.turns ?? []).map(t => [t.id, t])), [g])
@@ -256,6 +278,33 @@ export function App() {
   // the list sidebar (left): the workspace's chats, or its files
   const [listOn, setListOn] = useState(() => localStorage.getItem('pt.list') === '1')
   const toggleList = () => setListOn(v => { localStorage.setItem('pt.list', v ? '0' : '1'); return !v })
+  // Work: the workspace's kept canvas, read when it opens (none kept: nothing open, the file list shown)
+  useEffect(() => {
+    if (!started || !work || !root) return
+    let live = true
+    setWsLoaded(null)
+    getWorkspace(root).then(ws => {
+      if (!live) return
+      setOpenList(ws?.open ?? []); setListOn(ws?.sidebar ?? true); setWsLoaded(root)
+    }, () => { if (live) { setOpenList([]); setListOn(true); setWsLoaded(root) } })
+    return () => { live = false }
+  }, [started, work, root])
+  // …and kept as it changes (a second after the last change)
+  useEffect(() => {
+    if (!work || wsLoaded !== root) return
+    const t = setTimeout(() => { saveWorkspace(root, { open: openList, sidebar: listOn }).catch(() => {}) }, 800)
+    return () => clearTimeout(t)
+  }, [openList, listOn, wsLoaded, work, root])
+  const focusGroup = useRef<string | null>(null)       // Work: opened from the list: show it once it is laid out
+  const addToCanvas = (group: string) => {
+    focusGroup.current = group
+    setOpenList(l => (l.includes(group) ? l : [...l, group]))
+  }
+  const closeGroup = useCallback((group: string) => setOpenList(l => l.filter(x => x !== group)), [])
+  const moveGroup = useCallback((group: string, target: string, after: boolean) => setOpenList(l => {
+    const rest = l.filter(x => x !== group), i = rest.indexOf(target)
+    return i < 0 ? [...rest, group] : [...rest.slice(0, i + (after ? 1 : 0)), group, ...rest.slice(i + (after ? 1 : 0))]
+  }), [])
   const onOpen = useCallback((turn: Turn, o: OpenOpts) => {
     if ((turn.kind as string) === 'draft') {         // a draft's ghost card: its chat, at the draft
       const p = gRef.current?.turns.find(t => t.id === turn.parent)
@@ -325,8 +374,26 @@ export function App() {
     setSide({ mode: 'half', turn: t, focus, key: ++openKey.current })
   }
   useEffect(() => { if (!open && side) { setOpen(side); setSide(null) } else if (open?.mode === 'full' && side) setSide(null) }, [open, side])
-  /** From the list: a chat at its latest turn, a document at its first page. */
+  /** A PDF in the file list that was never read: read it (its pages' text), then open it. */
+  const openPdf = async (path: string) => {
+    const { title, pages, ars } = await pageTexts(path)
+    if (!pages.length) throw new Error('no pages')
+    const r = await importDoc(path, pages, title, ars)
+    const ng = await getGraph(); setG(ng)
+    const tree = (r as { tree?: string }).tree ?? ng.trees.find(t => t.doc && t.cwd && path.startsWith(t.cwd + '/') && t.title === title)?.id
+    if (tree) openGroup(tree)
+  }
+  useEffect(() => {
+    const gr = focusGroup.current
+    if (!gr) return
+    const first = items.filter(t => t.group === gr).reduce<Item | null>((a, b) => (!a || b.ts < a.ts ? b : a), null)
+    if (!first) return
+    focusGroup.current = null
+    requestAnimationFrame(() => canvas.current?.focus(first.id, 0.9))
+  }, [items])
+  /** From the list: Work puts it on the canvas; Explore opens a chat at its latest turn, a document at its first page. */
   const openGroup = (group: string) => {
+    if (work) { addToCanvas(group); return }
     const ts = (g?.turns ?? []).filter(t => t.group === group)
     if (!ts.length) return
     const t = ts.reduce((a, b) => (isDoc.has(group) ? (b.ts < a.ts ? b : a) : (b.last_ts > a.last_ts ? b : a)))
@@ -362,13 +429,13 @@ export function App() {
     </div>
   )
   return (
-    <div className={`app${open?.mode === 'half' ? ' split' : ''}${split ? ' split2' : ''}${gitOn ? ' git' : ''}${zenOn ? ` zen${peek ? ' peek' : ''}` : ''}`}>
-      {listOn && <ListSidebar docs={docs} root={root} home={home} items={items} trees={g.trees} openGroup={open?.turn.group}
-        onOpen={openGroup} onClose={toggleList} />}
+    <div className={`app${started ? '' : ' starting'}${open?.mode === 'half' ? ' split' : ''}${split ? ' split2' : ''}${gitOn ? ' git' : ''}${zenOn ? ` zen${peek ? ' peek' : ''}` : ''}`}>
+      {listOn && started && <ListSidebar docs={docs || work} work={work} root={root} home={home} items={items} trees={g.trees} openGroup={open?.turn.group} onCanvas={work ? openSet : undefined}
+        onOpen={openGroup} onOpenPdf={openPdf} onClose={toggleList} />}
       <div className="panes" ref={panes} style={{ '--split': `${splitAt * 100}%` } as React.CSSProperties}>
       <div className="topbar">
           <div className="hud">
-            <button className={`round small${listOn ? ' on' : ''}`} title={docs ? 'Files' : 'All chats in the workspace'} onClick={toggleList}>
+            <button className={`round small${listOn ? ' on' : ''}`} title={work || docs ? 'Files (and the chats in each folder)' : 'All chats in the workspace'} onClick={toggleList}>
               <svg viewBox="0 0 24 24" width="17" height="17"><path d="M3.5 7.2c0-1 .8-1.7 1.7-1.7h4.1l2 2.2h7.5c1 0 1.7.8 1.7 1.7v8.4c0 1-.8 1.7-1.7 1.7H5.2c-1 0-1.7-.8-1.7-1.7z" /></svg>
             </button>
             <div className={`searchbox${q ? ' has-q' : ''}`}>
@@ -381,15 +448,16 @@ export function App() {
                 }} />
               {hits && <span className="count" title={semanticNote(hits.semantic)}>{chatHits ? (chatHits.length ? `${chatHits.length} ${unit}` : 'no matches') : hits.list.length ? `${hitAt >= 0 ? `${hitAt + 1} / ` : ''}${hits.list.length} ${unit}` : 'no matches'}
                 <span className={`sem${hits.semantic && !hits.semantic.error ? ' on' : ''}`}>{hits.semantic ? (hits.semantic.error ? '≈ !' : hits.semantic.done < hits.semantic.total ? `≈ ${Math.floor(100 * hits.semantic.done / hits.semantic.total)} %` : '≈') : ''}</span></span>}
-              {!hits && !inChat && <span className="count" title="What the canvas shows">{reading ? `reading ${reading.name} (${reading.done + 1} / ${reading.total}) · ` : ''}{conversations} {docs ? (conversations === 1 ? 'document' : 'documents') : (conversations === 1 ? 'conversation' : 'conversations')} · {items.filter(t => (t.kind as string) !== 'draft').length} {unit}</span>}
+              {!hits && !inChat && <span className="count" title="What the canvas shows">{reading ? `reading ${reading.name} (${reading.done + 1} / ${reading.total}) · ` : ''}{conversations} {work ? 'open' : docs ? (conversations === 1 ? 'document' : 'documents') : kinds.size === 1 ? (conversations === 1 ? 'conversation' : 'conversations') : (conversations === 1 ? 'item' : 'items')} · {items.filter(t => (t.kind as string) !== 'draft').length} {unit}</span>}
               {q && <button className="clear" title="Clear (Esc)" onClick={() => setQ('')}>×</button>}
+              {!work && !inChat && <KindFilter kinds={kinds} set={setKinds} />}
             </div>
-            {!inChat && <select className="viewpick" value={view} onChange={e => setView(e.target.value as 'chats' | 'documents')} title="Chats, or documents (the PDFs under the workspace)">
-              <option value="chats">Chats</option><option value="documents">Documents</option>
-            </select>}
           </div>
           <div className="tb-mid" ref={setBarSlot}>
-            {!open || open.mode !== 'full' ? <RootPicker root={root} home={home} docs={docs} cwds={[...cwdOf.values()]} onPick={pickRoot} onNew={setNewIn} /> : null}
+            {!open || open.mode !== 'full' ? <div className="tb-ws">
+              <ModeSwitch mode={wmode} set={setWmode} />
+              <RootPicker root={root} home={home} docs={!work && kinds.has('pdf')} cwds={[...cwdOf.values()]} onPick={pickRoot} onNew={setNewIn} />
+            </div> : null}
           </div>
           <div className="corner">
             {open && <button className={`round${zen ? ' on' : ''}`} title="Zen mode: the chrome slides away (back at the top edge), no wires" onClick={() => setZen(z => !z)}>
@@ -442,8 +510,14 @@ export function App() {
       {open?.mode === 'half' && <div className="splitter" title="Drag to resize; double-click for half and half" onPointerDown={dragSplit} onDoubleClick={() => setSplitAt(0.5)} />}
       <div className="stage">
         <Canvas scope={`${view}:${root}`} items={items} extraStamps={gitStamps} commitsByTurn={commitsByTurn} onCommit={openDiff} trees={g.trees} settings={settings} selected={open?.turn.id} entered={entered} api={canvas}
-          onOpen={openFromOutside} onFold={onFold} dirs={dirs} onDir={pickRoot} cites={cites} topPad={open?.mode === 'half' ? 6 : 58} />
+          onOpen={openFromOutside} onFold={onFold} dirs={dirs} onDir={pickRoot} cites={cites}
+          onCloseGroup={work ? closeGroup : undefined} onMoveGroup={work ? moveGroup : undefined} topPad={open?.mode === 'half' ? 6 : 58} />
         {sideChat}
+        {started && work && !openList.length && !open && wsLoaded === root && <EmptyHint />}
+        {!started && <div className="startup">
+          <ModeSwitch mode={wmode} set={setWmode} big />
+          <RootPicker root={root} home={home} docs={false} cwds={[...cwdOf.values()]} onPick={pickRoot} onNew={setNewIn} onStart={() => setStarted(true)} />
+        </div>}
         {newIn !== null && (!open || open.mode !== 'full') && <NewChat key={newIn + view} dir={newIn} home={home} doc={docs} onClose={() => setNewIn(null)}
           onStarted={turn => getGraph().then(ng => {
             setG(ng); setNewIn(null)

@@ -692,3 +692,27 @@ kernel.**
   can't be rewritten.
 - This breaks §4.1's "nodes can't be dragged" for editable trees only. The layout stays deterministic;
   a drag changes the tree, not the positions.
+
+## 15. Work and Explore; the workspace folder (built 2026-12-08)
+
+Two ways to use the canvas, chosen on the startup screen (a switch over the folder field) and then in
+the top bar, left of the workspace's path:
+
+- **Explore**: everything in the workspace folder, of the kinds the search box's filter allows (chats,
+  PDFs, markdown notes; any mix). For surveying: a big library, every session of a project.
+- **Work**: a blank canvas (one fixed hint: "Open a document or chat to start"). The file list opens
+  by default; it shows each folder's files and the chats that worked there. A click puts one on the
+  canvas, hanging from the folder tree, which holds only the folders of what is open (a chain of
+  otherwise empty folders shows as one node, `a/b/c`). A column's title drags left and right; × on
+  hover takes it off. Nothing else shows.
+
+The workspace keeps its state in `<root>/.prompt-tree/`, in plain files that read without the app
+(after Obsidian's vault folder): `workspace.json` (what is open, left to right; the file list shown),
+`notes/<chat or document>/<date> <question>.md` (each sticky note as markdown with front matter:
+the passage, the page, the answer), and a README saying so. Several small files, not one: each
+kind of thing gets its own, so one can be read, versioned or deleted alone. Notes are copied out
+when the workspace saves; the store stays their source (reading edits back is later). Explore never
+writes there.
+
+A folder that holds just one PDF in Zotero's `storage/<KEY>/` layout is no node of its own: its
+document hangs off `storage/` (one folder per PDF made the tree 200 labels tall).

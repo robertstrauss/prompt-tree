@@ -17,8 +17,10 @@ export const PLUS = <svg viewBox="0 0 16 16" width="16" height="16" fill="none" 
 
 type Opt = { k: 'up' | 'dir'; path: string; label: string; n?: number } | { k: 'open' | 'create'; path: string; label: string }
 
-export function RootPicker({ root, cwds, home, docs, onPick, onNew }: {
+export function RootPicker({ root, cwds, home, docs, onPick, onNew, onStart }: {
   root: string; cwds: string[]; home: string; docs?: boolean; onPick: (root: string) => void
+  /** the startup screen: the browser always open in the middle; ↵ on an empty field opens this folder */
+  onStart?: (root: string) => void
   /** start a new chat in this folder (it exists) */
   onNew: (dir: string) => void
 }) {
@@ -50,8 +52,9 @@ export function RootPicker({ root, cwds, home, docs, onPick, onNew }: {
     addEventListener('keydown', k)
     return () => removeEventListener('keydown', k)
   })
+  useEffect(() => { if (onStart) start() }, [])     // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {                                  // a click elsewhere closes it
-    if (!open) return
+    if (!open || onStart) return
     const down = (e: PointerEvent) => { if (!pane.current?.contains(e.target as Node)) setOpen(false) }
     addEventListener('pointerdown', down, true)
     return () => removeEventListener('pointerdown', down, true)
@@ -96,19 +99,20 @@ export function RootPicker({ root, cwds, home, docs, onPick, onNew }: {
   const key = (e: React.KeyboardEvent) => {
     if (e.key === 'ArrowDown') { e.preventDefault(); setSel(i => Math.min(opts.length - 1, i + 1)) }
     else if (e.key === 'ArrowUp') { e.preventDefault(); setSel(i => Math.max(0, i - 1)) }
+    else if (e.key === 'Enter' && onStart && at && !typed.trim()) { e.preventDefault(); onPick(at.path); onStart(at.path) }
     else if (e.key === 'Enter') { e.preventDefault(); choose(opts[sel]) }
-    else if (e.key === 'Escape') { e.preventDefault(); setOpen(false) }
+    else if (e.key === 'Escape') { e.preventDefault(); if (!onStart) setOpen(false) }
     else if (e.key === 'Backspace' && !typed && at?.parent) { e.preventDefault(); onPick(at.parent); go(at.parent) }
   }
 
   return (
-    <div className="rootpick" ref={pane} onPointerDown={e => e.stopPropagation()}>
-      <div className="rp-head">
+    <div className={`rootpick${onStart ? ' center' : ''}`} ref={pane} onPointerDown={e => e.stopPropagation()}>
+      {!onStart && <div className="rp-head">
         <button className="rootpath" title="The workspace: only chats that worked in this folder show (⌘O)" onClick={() => (open ? setOpen(false) : start())}>
           <bdi>{zotero && root === zotero ? 'Zotero library' : root ? tilde(root, home) : 'all chats'}</bdi>
         </button>
         <button className="rp-plus" title="New chat in this folder (⌘⇧O)" onClick={() => { setOpen(false); onNew(root || home) }}>{PLUS}</button>
-      </div>
+      </div>}
       {open && (
         <div className="rootpane">
           {at && <div className="rp-at">{tilde(at.path, at.home)}</div>}
@@ -125,10 +129,11 @@ export function RootPicker({ root, cwds, home, docs, onPick, onNew }: {
             {at && !opts.length && !isPath(typed.trim()) && <div className="rp-none">no subfolders</div>}
           </div>
           <div className="rp-bar">
-            {docs && zotero
+            {onStart ? null : docs && zotero
               ? <button className="rp-all" onClick={() => { onPick(zotero); setOpen(false) }} title={`The PDFs in Zotero's library (${tilde(zotero, home)})`}>Zotero library</button>
               : <button className="rp-all" onClick={() => { onPick(''); setOpen(false) }} title="Every chat, coding or not">All chats</button>}
-            <span className="rp-keys">↑↓ select · ↵ enter · ⌫ up · esc</span>
+            {onStart && at && <button className="rp-use" onClick={() => { onPick(at.path); onStart(at.path) }}>Open this folder</button>}
+            <span className="rp-keys">{onStart ? '↵ (empty) open · type, ↵ go in · ⌫ up' : '↑↓ select · ↵ enter · ⌫ up · esc'}</span>
           </div>
         </div>
       )}

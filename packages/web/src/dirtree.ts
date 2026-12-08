@@ -39,7 +39,9 @@ export function commonDir(paths: string[]): string {
   return parts.join('/') || '/'
 }
 
-export function dirTree(chats: { group: string; cwd?: string; last: string }[], root: string, lift = false): { tree: DirNode; rank: Map<string, number>; height: number } {
+/** `lift`: which documents may lose a folder of their own (true: any). `order`: the columns' order (Work:
+ *  the order they were opened in or dragged to), in place of recency; a folder sits where its first is. */
+export function dirTree(chats: { group: string; cwd?: string; last: string }[], root: string, lift: boolean | ((group: string) => boolean) = false, colOrder?: Map<string, number>): { tree: DirNode; rank: Map<string, number>; height: number } {
   const r = trim(root || commonDir(chats.flatMap(c => (c.cwd ? [c.cwd] : []))) || '/')
   const top: DirNode = { path: r, name: base(r), depth: 0, dirs: [], groups: [], last: '' }
   for (const c of chats) {
@@ -53,13 +55,15 @@ export function dirTree(chats: { group: string; cwd?: string; last: string }[], 
     n.groups.push(c.group)
   }
   if (lift) {
+    const may = typeof lift === 'function' ? lift : () => true
     const up = (n: DirNode) => {
       n.dirs.forEach(up)
-      n.dirs = n.dirs.filter(d => (!d.dirs.length && d.groups.length === 1 ? (n.groups.push(d.groups[0]), false) : true))
+      n.dirs = n.dirs.filter(d => (!d.dirs.length && d.groups.length === 1 && may(d.groups[0]) ? (n.groups.push(d.groups[0]), false) : true))
     }
     up(top)
   }
-  const lastOf = new Map(chats.map(c => [c.group, c.last]))
+  // with an order, "later" is "further left": the same sorts below then follow it
+  const lastOf = new Map(chats.map(c => [c.group, colOrder ? String(1e9 - (colOrder.get(c.group) ?? 1e9 - 1)).padStart(12, '0') : c.last]))
   const rank = new Map<string, number>()
   let height = 0
   const walk = (n: DirNode, depth: number): DirNode => {

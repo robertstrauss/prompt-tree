@@ -45,3 +45,10 @@ test('repoFor: the repository a chat worked in, else the nearest by path', () =>
   assert.equal(repoFor(repos, 'x', '/u/a/notes')?.root, '/u/a/notes/sub')     // inside it
   assert.equal(repoFor(repos, 'x', '/z/q'), undefined)
 })
+
+test('dirTree with an order: columns follow it, a folder where its first member is', () => {
+  const { rank } = dirTree([
+    { group: 'a', cwd: '/w/x', last: '9' }, { group: 'b', cwd: '/w/y', last: '8' }, { group: 'c', cwd: '/w/x', last: '7' },
+  ], '/w', false, new Map([['b', 0], ['c', 1], ['a', 2]]))
+  assert.deepEqual([...rank].sort((p, q) => p[1] - q[1]).map(p => p[0]), ['b', 'c', 'a'])
+})

@@ -199,3 +199,8 @@ export const deleteNode = (r: { tree: string; node: string; undo?: boolean }) =>
  *  text, or a pasted copy of a node with a link to where it came from. */
 export const insertNode = (r: { tree: string; after: string; before?: string; text?: string; content?: Block[]; ref?: { tree: string; node: string; turn?: string } }): Promise<{ node: string; turn?: string }> =>
   write('POST', '/api/insert', r).finally(forgetPaths)
+
+/** A workspace's kept canvas (Work), from its .prompt-tree/workspace.json; null when none is kept. */
+export const getWorkspace = (root: string): Promise<{ open: string[]; sidebar?: boolean } | null> =>
+  get(`/api/workspace?root=${encodeURIComponent(root)}`).then(r => r.json()).then(j => j.ws ?? null)
+export const saveWorkspace = (root: string, ws: { open: string[]; sidebar: boolean }) => write('POST', '/api/workspace', { root, ...ws })

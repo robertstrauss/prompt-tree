@@ -832,3 +832,48 @@ span.src-el > .src-bar { top: -24px; right: auto; left: 0; }
 /* a sticky note's node, on its edge where the tether from the spine arrives */
 .note-dot { position: absolute; z-index: 6; width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; border-radius: 50%; background: #c4a43a; border: 2px solid var(--bg); pointer-events: none; transition: opacity .3s; }
 .chatview.zen .note-dot:not(.on) { opacity: 0; }
+
+/* Work / Explore: one label shows, the knob covers the other */
+.mswitch { position: relative; width: 116px; height: 30px; padding: 0; border-radius: 15px; border: 1px solid var(--line); background: var(--card);
+           display: flex; align-items: center; font-size: 12.5px; font-weight: 600; flex: none; overflow: hidden; }
+.mswitch:hover { background: var(--card); border-color: #c8c4ba; }
+.mswitch > span:not(.ms-knob) { flex: 1; text-align: center; color: var(--ink); }
+.ms-knob { position: absolute; top: 3px; bottom: 3px; width: calc(50% - 4px); border-radius: 12px; background: #ecebe6; box-shadow: 0 1px 3px rgba(0,0,0,.18);
+           transition: left .22s cubic-bezier(.2,.7,.2,1); }
+.mswitch.work .ms-knob { left: calc(50% + 1px); }
+.mswitch.explore .ms-knob { left: 3px; }
+.mswitch.big { width: 200px; height: 44px; border-radius: 22px; font-size: 16px; }
+.mswitch.big .ms-knob { border-radius: 18px; top: 4px; bottom: 4px; }
+.tb-ws { display: flex; align-items: center; gap: 10px; min-width: 0; max-width: 100%; }
+.tb-mid .tb-ws .rootpick { flex: 0 1 auto; }
+
+/* the startup screen: a blank canvas, the switch and the folder in the middle */
+.app.starting .topbar { display: none; }
+.startup { position: absolute; z-index: 45; left: 50%; top: 38%; transform: translate(-50%, -50%); display: flex; flex-direction: column; align-items: center; gap: 18px; }
+.startup .rootpick.center { position: relative; left: auto; top: auto; transform: none; }
+.startup .rootpane { margin-top: 0; width: min(460px, 90vw); }
+.startup .rootpane input { font-size: 14px; padding: 11px 12px; }
+.rp-at { padding: 8px 12px 0; font: 12px ui-monospace, Menlo, monospace; color: var(--muted); }
+.startup .rp-at { font-size: 13.5px; color: var(--ink); }
+
+/* Work, nothing open: one hint, fixed in the middle */
+.empty-hint { position: absolute; z-index: 3; left: 50%; top: 50%; transform: translate(-50%, -50%); color: var(--faint); font-size: 15px; pointer-events: none; user-select: none; }
+
+/* Explore's filter, in the search box */
+.kfilter { position: relative; display: inline-flex; }
+.kf-btn { display: inline-flex; align-items: center; gap: 4px; border: 0; background: none; color: var(--muted); font-size: 12px; padding: 1px 4px; border-radius: 8px; }
+.kf-btn.on { color: var(--accent); }
+.kf-btn:hover { background: #f0eee9; }
+.kf-pop { position: absolute; z-index: 46; top: calc(100% + 8px); left: 0; display: flex; flex-direction: column; gap: 4px; padding: 8px 12px; background: var(--card);
+          border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 10px 30px rgba(0,0,0,.14); white-space: nowrap; font-size: 12.5px; }
+.kf-pop label { display: flex; gap: 6px; align-items: center; cursor: pointer; }
+
+/* Work: a column's title: × to close, drag to move */
+.colx { border: 0; background: none; color: var(--muted); font-size: 15px; line-height: 1; padding: 0 4px; opacity: 0; transition: opacity .12s; }
+.colhead:hover .colx { opacity: 1; }
+.colx:hover { color: var(--ink); background: none; }
+.colhead.movable .coltitle { cursor: grab; }
+.colhead.dragging { z-index: 5; opacity: .85; }
+.colhead.dragging .coltitle { cursor: grabbing; }
+.lrow.oncanvas .lt { font-weight: 600; }
+.lrow.chat .lic { font-size: 11px; }

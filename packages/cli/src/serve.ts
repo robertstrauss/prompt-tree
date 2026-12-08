@@ -14,6 +14,7 @@ import * as docs from './docs.ts'
 import * as conns from './connections.ts'
 import * as cites from './citations.ts'
 import * as eqocr from './eqocr.ts'
+import * as workspace from './workspace.ts'
 import { Embeddings, embedModel, fuse } from './embed.ts'
 import { Index, Store, ancestry, ulid, claudeCode, markdown, graph, path, seedPrompt, transcript, type Event, type Graph, type Node, type Tree } from '../../core/src/mod.ts'
 
@@ -188,6 +189,16 @@ export function serve(store: Store, port = 4777) {
             docs.writeLayout(store.home, file, Number(b.v) || 0, b.pages)
             return json(res, { ok: true })
           }
+          if (p === '/api/workspace' && req.method === 'POST') {  // a workspace's canvas, kept in its .prompt-tree/ (and its notes copied there)
+            const root = resolve(String(b.root ?? ''))
+            if (!b.root || !existsSync(root) || !statSync(root).isDirectory()) throw new Error(`no folder at ${root}`)
+            workspace.writeWorkspace(root, b)
+            const g = currentGraph()
+            const cwd = new Map(g.trees.map(t => [t.id, t.cwd]))
+            const inside = (group: string) => { const c = cwd.get(group); return !!c && (c === root || c.startsWith(root + '/')) }
+            const notes = workspace.mirrorNotes(root, g, inside, conv)
+            return json(res, { ok: true, notes })
+          }
           if (p === '/api/thumb' && req.method === 'POST') {     // a page's thumbnail, drawn by the browser: kept for next time
             const file = resolve(String(b.path ?? ''))
             if (!/\.pdf$/i.test(file) || !existsSync(file)) throw new Error(`no PDF at ${file}`)
@@ -338,6 +349,10 @@ export function serve(store: Store, port = 4777) {
         const file = resolve(url.searchParams.get('path') ?? '')
         if (!/\.pdf$/i.test(file) || !existsSync(file)) return json(res, { pages: {} })
         return json(res, { pages: docs.readLayout(store.home, file, Number(url.searchParams.get('v')) || 0) })
+      }
+      if (p === '/api/workspace') {                  // a workspace's kept canvas (null: none yet)
+        const root = resolve(url.searchParams.get('root') ?? '')
+        return json(res, { ws: url.searchParams.get('root') ? workspace.readWorkspace(root) : null })
       }
       if (p === '/api/thumb') {                      // a page's kept thumbnail (404: the browser draws it, and sends it here)
         const file = resolve(url.searchParams.get('path') ?? '')
