@@ -127,6 +127,26 @@ export function App() {
   const [barSlot, setBarSlot] = useState<HTMLDivElement | null>(null)
   const canvas = useRef<CanvasApi | null>(null)
   const toggleListRef = useRef(() => {})
+  // the folder is centred in the whole bar, as wide as the room left between what is on either side
+  const sideRoom = useCallback((bar: HTMLDivElement | null) => {
+    if (!bar) return
+    const fit = () => {
+      const l = bar.querySelector<HTMLElement>('.mswitch')?.getBoundingClientRect().right ?? bar.querySelector<HTMLElement>('.hud')?.getBoundingClientRect().right ?? 0
+      const r = bar.querySelector<HTMLElement>('.corner')?.getBoundingClientRect().left ?? innerWidth
+      const b = bar.getBoundingClientRect(), mid = b.left + b.width / 2, room = Math.max(120, r - l - 24)
+      bar.style.setProperty('--mid-room', `${room}px`)
+      // centred if it fits there, else as near the centre as the neighbours let it be
+      const w = Math.min(room, bar.querySelector<HTMLElement>('.tb-mid .rootpick')?.getBoundingClientRect().width ?? 0)
+      const x = Math.min(Math.max(mid, l + 12 + w / 2), r - 12 - w / 2)
+      bar.style.setProperty('--mid-x', `${Math.round(x - b.left)}px`)
+    }
+    const ro = new ResizeObserver(fit)
+    ro.observe(bar); for (const c of bar.querySelectorAll(':scope > *, .tb-mid .rootpick, .mswitch, .searchbox')) ro.observe(c)
+    document.addEventListener('transitionend', fit)     // (the search box and the file list slide: the neighbours move)
+    const mo = new MutationObserver(() => { for (const c of bar.querySelectorAll('.tb-mid .rootpick, .mswitch')) ro.observe(c); fit() })
+    mo.observe(bar, { childList: true, subtree: true })
+    fit()
+  }, [])
   const newIn_ = (dir: string) => setNewKey(newKey(dir, docs))
   useEffect(() => {                                  // b, on the canvas: the file list, shown or hidden
     const k = (e: KeyboardEvent) => {
@@ -473,7 +493,7 @@ export function App() {
       {listOn && started && <ListSidebar docs={docs || work} work={work} root={root} home={home} items={items} trees={g.trees} openGroup={open?.turn.group} onCanvas={work ? openSet : undefined}
         onOpen={openGroup} onOpenPdf={openPdf} onClose={toggleList} />}
       <div className="panes" ref={panes} style={{ '--split': `${splitAt * 100}%` } as React.CSSProperties}>
-      <div className="topbar">
+      <div className="topbar" ref={sideRoom}>
           <div className="hud">
             <button className={`round small${listOn ? ' on' : ''}`} title={`${work || docs ? 'Files (and the chats in each folder)' : 'All chats in the workspace'} (b)`} onClick={toggleList}>
               <svg viewBox="0 0 24 24" width="17" height="17"><path d="M3.5 7.2c0-1 .8-1.7 1.7-1.7h4.1l2 2.2h7.5c1 0 1.7.8 1.7 1.7v8.4c0 1-.8 1.7-1.7 1.7H5.2c-1 0-1.7-.8-1.7-1.7z" /></svg>

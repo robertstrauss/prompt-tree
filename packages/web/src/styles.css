@@ -23,10 +23,10 @@ button:hover { background: #f0eee9; }
 .app.split.zen:not(.peek) .panes { padding-top: 0; }
 .app.split .searchbox, .app.split .round { box-shadow: none; }
 .hud { display: flex; gap: 12px; align-items: center; white-space: nowrap; flex: none; }
-.tb-mid { flex: 1; min-width: 0; display: flex; justify-content: center; }
+.tb-mid { flex: 1; min-width: 0; display: flex; justify-content: center; position: static; }
 .tb-mid:empty { pointer-events: none; }
 /* the workspace's path: in the middle of the bar's free space, its folder browser hanging below */
-.tb-mid .rootpick { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); min-width: 0; max-width: min(34vw, 100%); }   /* centred in the whole bar */
+.tb-mid .rootpick { position: absolute; left: var(--mid-x, 50%); top: 50%; transform: translate(-50%, -50%); min-width: 0; max-width: var(--mid-room, 34vw); }   /* centred in the whole bar */
 .tb-mid .rootpane { position: absolute; top: calc(100% + 6px); left: 50%; transform: translateX(-50%); }
 .tb-mid .rp-head { min-width: 0; max-width: 100%; }
 .tb-mid .rootpath { max-width: 100%; min-width: 0; }
