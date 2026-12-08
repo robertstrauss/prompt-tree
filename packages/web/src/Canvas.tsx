@@ -10,7 +10,7 @@ import { CARD, eqCropW, previewOf, type Crop, type Item, type PVisual } from './
 import type { Settings } from './settings.ts'
 import { Md } from './md.tsx'
 import katex from 'katex'
-import { PdfThumb } from './pdf.tsx'
+import { PdfThumb, markMoving } from './pdf.tsx'
 import { useCrop } from './pagework.ts'
 import { splitSeed, stickyQuestion } from '../../core/src/turns.ts'
 import type { DirNode } from './dirtree.ts'
@@ -134,6 +134,7 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
   const fade = useRef<HTMLDivElement>(null)
   const view = useRef<View>({ x: -40, y: -110, z: 0.7 })
   const [visible, setVisible] = useState<string[]>([])
+  const [xRange, setXRange] = useState('')            // headers are drawn only near the screen ("lo:hi" in 4-lane steps)
   const [band, setBand] = useState<Band>('mid')
   const [hover, setHover] = useState<{ id: string; rect: DOMRect } | null>(null)
   useEffect(() => {                                  // hovering a card starts loading its chat
@@ -196,8 +197,11 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
     applied.current = { ...view.current }
     if (out && !settle.current) settle.current = requestAnimationFrame(() => { settle.current = 0; apply() })
     const v = view.current
+    markMoving()                                     // pages' thumbnails wait to be drawn until it stops
     el.style.transform = `translate(${-v.x * v.z}px, ${-v.y * v.z}px) scale(${v.z})`
-    el.style.setProperty('--hs', String(hsOf(v.z))); el.style.setProperty('--z', String(v.z))   // headers stay legible
+    // headers stay legible. Set where they are only: on the whole layer it restyled every card each frame
+    const sk = stick.current
+    if (sk) { sk.style.setProperty('--hs', String(hsOf(v.z))); sk.style.setProperty('--z', String(v.z)) }
     if (S.current.dotGrid) {
       let g = 24
       while (g * v.z < 14) g *= 4
@@ -278,6 +282,8 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
     }
     const key = ids.join(',')
     if (key !== lastKey.current) { lastKey.current = key; setVisible(ids) }
+    const q = LANE_W * 4, xr = `${Math.floor(x0 / q)}:${Math.ceil(x1 / q)}`     // the columns' headers near the screen
+    setXRange(prev => (prev === xr ? prev : xr))
     const b = bandOf(v.z)
     setBand(prev => (prev === b ? prev : b))
     if (S.current.timeline) {
@@ -572,7 +578,8 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
       className={`dot ${modelBadge(t.models[0])?.hue ?? 'none'} ${t.kind} st-${t.state}`} />
   })
 
-  const headers = L.columns.map(c => {
+  const [hx0, hx1] = xRange ? xRange.split(':').map(n => +n * LANE_W * 4) : [-Infinity, Infinity]
+  const headers = L.columns.filter(c => colX(c) + c.lanes * LANE_W > hx0 && colX(c) < hx1).map(c => {
     const root = byId.get(c.root)!
     return (
       <div key={c.root} className="colhead" style={{ left: colX(c), top: -84, ['--cw' as string]: `${c.lanes * LANE_W - 20}px` }}>

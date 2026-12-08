@@ -43,42 +43,84 @@ export async function pageTexts(path: string): Promise<{ title?: string; pages: 
   return { title: info?.Title?.trim() || undefined, pages, ars }
 }
 
-// thumbnails: two at a time, newest request first (the ones on screen now)
-const thumbs = new Map<string, Promise<string>>()
-const queue: (() => void)[] = []
-let busy = 0
-const next = () => { while (busy < 2 && queue.length) { busy++; queue.pop()!() } }
-export function thumb(path: string, page: number, width = 640): Promise<string> {
+// thumbnails. A page drawn before comes from the server as a plain image (/api/thumb). Else pdf.js
+// draws it here, on the main thread, so: two at a time, newest request first; only while the canvas is
+// still (a pan or zoom waits for it to stop); a request whose card scrolled away first is dropped; the
+// JPEG is encoded off the thread (toBlob) and sent to the server to keep.
+let lastMove = 0
+/** The canvas moved: drawing waits until it has been still for a moment. */
+export const markMoving = () => { lastMove = performance.now() }
+const STILL = 160
+const thumbs = new Map<string, Promise<string>>()          // insertion order = age; the oldest are let go
+const THUMBS_KEPT = 300
+interface Job { run: () => void; dead: boolean }
+const queue: Job[] = []
+let busy = 0, wake = 0
+const next = () => {
+  const wait = lastMove + STILL - performance.now()
+  if (wait > 0) { if (!wake) wake = window.setTimeout(() => { wake = 0; next() }, wait + 10); return }
+  while (busy < 2 && queue.length) {
+    const j = queue.pop()!
+    if (j.dead) continue
+    busy++; j.run()
+  }
+}
+const toB64 = (b: Blob) => new Promise<string>(ok => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] ?? ''); r.readAsDataURL(b) })
+const thumbSrv = (path: string, page: number, width: number) => `/api/thumb?path=${encodeURIComponent(path)}&page=${page}&w=${width}`
+/** Draw a page here (the server had none): an object URL. `cancel` drops it if it hasn't started. */
+function drawThumb(path: string, page: number, width: number): { p: Promise<string>; cancel: () => void } {
   const k = `${path}#${page}@${width}`
-  let t = thumbs.get(k)
-  if (!t) {
-    t = new Promise<string>((ok, bad) => queue.push(async () => {
+  const have = thumbs.get(k)
+  if (have) return { p: have, cancel: () => {} }
+  let job: Job | undefined
+  const p = new Promise<string>((ok, bad) => {
+    job = { dead: false, run: async () => {
       try {
-        const p = await (await getDoc(path)).getPage(page)
-        const v = p.getViewport({ scale: width / p.getViewport({ scale: 1 }).width })
+        const pg = await (await getDoc(path)).getPage(page)
+        const v = pg.getViewport({ scale: width / pg.getViewport({ scale: 1 }).width })
         const c = document.createElement('canvas')
         c.width = Math.ceil(v.width); c.height = Math.ceil(v.height)
-        await p.render({ canvas: c, viewport: v }).promise
-        ok(c.toDataURL('image/jpeg', 0.82))
+        await pg.render({ canvas: c, viewport: v }).promise
+        const blob = await new Promise<Blob | null>(r => c.toBlob(r, 'image/jpeg', 0.82))
+        if (!blob) throw new Error('could not draw')
+        ok(URL.createObjectURL(blob))
+        toB64(blob).then(jpeg => fetch('/api/thumb', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path, page, w: width, jpeg }) })).catch(() => {})
       } catch (e) { thumbs.delete(k); bad(e) } finally { busy--; next() }
-    }))
-    thumbs.set(k, t)
-    next()
+    } }
+    queue.push(job)
+  })
+  thumbs.set(k, p)
+  p.catch(() => {})
+  while (thumbs.size > THUMBS_KEPT) {
+    const [k0, old] = thumbs.entries().next().value!
+    thumbs.delete(k0); old.then(u => URL.revokeObjectURL(u), () => {})
   }
-  return t
+  next()
+  return { p, cancel: () => { if (job && !job.dead && queue.includes(job)) { job.dead = true; thumbs.delete(k) } } }
+}
+
+/** A page's thumbnail as an image URL (the kept one if the server has it, else drawn here). */
+export function thumb(path: string, page: number, width = 640): Promise<string> {
+  const k = `${path}#${page}@${width}`
+  return thumbs.get(k) ?? fetch(thumbSrv(path, page, width), { method: 'HEAD' }).then(r => (r.ok ? thumbSrv(path, page, width) : drawThumb(path, page, width).p))
 }
 
 /** A page's thumbnail (on a card, in the minimap). */
 export function PdfThumb({ path, page }: { path: string; page: number }) {
-  const [src, setSrc] = useState<string | null>(null)
+  const width = 640
+  const [src, setSrc] = useState<string | null>(() => (thumbs.has(`${path}#${page}@${width}`) ? null : thumbSrv(path, page, width)))
   const [err, setErr] = useState(false)
+  const [draw, setDraw] = useState(() => thumbs.has(`${path}#${page}@${width}`))   // the server had none: draw it here
   useEffect(() => {
+    if (!draw) return
     let live = true
-    thumb(path, page).then(s => live && setSrc(s), () => live && setErr(true))
-    return () => { live = false }
-  }, [path, page])
+    const { p, cancel } = drawThumb(path, page, width)
+    p.then(s => live && setSrc(s), () => live && setErr(true))
+    return () => { live = false; cancel() }
+  }, [path, page, draw])
   if (err) return <div className="vfile">📄 page {page} (could not be read)</div>
-  return src ? <img className="vimg pdfthumb" src={src} alt={`page ${page}`} draggable={false} /> : <div className="pdfthumb wait">p. {page}</div>
+  return src ? <img className="vimg pdfthumb" src={src} alt={`page ${page}`} draggable={false} decoding="async" onError={() => { setSrc(null); setDraw(true) }} />
+    : <div className="pdfthumb wait">p. {page}</div>
 }
 
 // ---- links in a page (citations, cross-references, URLs) --------------------------------------------

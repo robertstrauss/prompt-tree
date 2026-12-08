@@ -188,6 +188,14 @@ export function serve(store: Store, port = 4777) {
             docs.writeLayout(store.home, file, Number(b.v) || 0, b.pages)
             return json(res, { ok: true })
           }
+          if (p === '/api/thumb' && req.method === 'POST') {     // a page's thumbnail, drawn by the browser: kept for next time
+            const file = resolve(String(b.path ?? ''))
+            if (!/\.pdf$/i.test(file) || !existsSync(file)) throw new Error(`no PDF at ${file}`)
+            const jpeg = Buffer.from(String(b.jpeg ?? ''), 'base64')
+            if (jpeg.length < 4 || jpeg[0] !== 0xff || jpeg[1] !== 0xd8) throw new Error('give a JPEG')
+            docs.writeThumb(store.home, file, Number(b.page) | 0, Number(b.w) | 0, jpeg)
+            return json(res, { ok: true })
+          }
           if (p === '/api/eqlatex' && req.method === 'POST') {  // an equation on a PDF page, as LaTeX (MinerU, local)
             const file = resolve(String(b.path ?? ''))
             if (!/\.pdf$/i.test(file) || !existsSync(file)) throw new Error(`no PDF at ${file}`)
@@ -330,6 +338,13 @@ export function serve(store: Store, port = 4777) {
         const file = resolve(url.searchParams.get('path') ?? '')
         if (!/\.pdf$/i.test(file) || !existsSync(file)) return json(res, { pages: {} })
         return json(res, { pages: docs.readLayout(store.home, file, Number(url.searchParams.get('v')) || 0) })
+      }
+      if (p === '/api/thumb') {                      // a page's kept thumbnail (404: the browser draws it, and sends it here)
+        const file = resolve(url.searchParams.get('path') ?? '')
+        const t = /\.pdf$/i.test(file) && existsSync(file) ? docs.readThumb(store.home, file, Number(url.searchParams.get('page')) | 0, Number(url.searchParams.get('w')) | 0) : null
+        if (!t) { res.writeHead(404); return void res.end() }
+        res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': 'private, max-age=86400' })
+        return void res.end(t)
       }
       if (p === '/api/zotero') return json(res, { storage: docs.zoteroStorage() })   // its PDFs, as a documents root
       if (p === '/api/pdf') {                        // a PDF's bytes, for the browser to draw (PDFs only)

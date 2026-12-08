@@ -128,3 +128,21 @@ export function writeLayout(home: string, path: string, v: number, pages: Record
   mkdirSync(dirname(f), { recursive: true })
   writeFileSync(f, JSON.stringify({ stamp, pages: { ...have, ...pages } }))
 }
+
+// pages' thumbnails, drawn once by the browser (pdf.js) and kept here as JPEGs: a page drawn before
+// shows as a plain image, with no PDF to open or draw. Keyed by the file's path, mtime and size.
+const thumbFile = (home: string, path: string, page: number, w: number) => {
+  const st = statSync(path)
+  const k = createHash('sha1').update(`${path}|${st.mtimeMs}|${st.size}`).digest('hex').slice(0, 20)
+  return join(home, 'thumbs', k.slice(0, 2), `${k}-p${page}-w${w}.jpg`)
+}
+export function readThumb(home: string, path: string, page: number, w: number): Buffer | null {
+  const f = thumbFile(home, path, page, w)
+  return existsSync(f) ? readFileSync(f) : null
+}
+export function writeThumb(home: string, path: string, page: number, w: number, jpeg: Buffer) {
+  if (page < 1 || w < 16 || w > 4096) throw new Error('bad page or width')
+  const f = thumbFile(home, path, page, w)
+  mkdirSync(dirname(f), { recursive: true })
+  writeFileSync(f, jpeg)
+}

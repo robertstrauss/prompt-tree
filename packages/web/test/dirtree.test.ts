@@ -8,6 +8,17 @@ test('within and commonDir', () => {
   assert.equal(commonDir(['/a', '/b']), '/')
 })
 
+test('dirTree with lift: a folder of one document is no folder (Zotero storage/<KEY>/)', () => {
+  const S = '/z/storage'
+  const { tree, height } = dirTree([
+    { group: 'a', cwd: `${S}/AAAA1111`, last: '3' }, { group: 'b', cwd: `${S}/BBBB2222`, last: '2' },
+    { group: 'c', cwd: '/z/papers/x', last: '1' }, { group: 'd', cwd: '/z/papers/x', last: '0' },
+  ], '/z', true)
+  assert.deepEqual(tree.dirs.map(d => d.name).sort(), ['papers/x', 'storage'])
+  assert.deepEqual(tree.dirs.find(d => d.name === 'storage')!.groups, ['a', 'b'])
+  assert.equal(height, 1)
+})
+
 test('dirTree nests folders, merges stalks, orders columns by folder', () => {
   const { tree, rank, height } = dirTree([
     { group: 'g1', cwd: '/r/a/deep/x', last: '3' },

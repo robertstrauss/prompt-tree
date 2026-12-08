@@ -3,6 +3,8 @@
 // Pure (tested).
 //   - a folder with no chats of its own and a single subfolder merges into it ("a/b"), so a deep
 //     path doesn't make a tall stalk;
+//   - with `lift`, a folder holding just one document and no subfolders is no folder of its own: the
+//     document hangs off the folder above (Zotero keeps each PDF in its own storage/<KEY>/ folder);
 //   - columns are ordered depth first, each folder's subtrees by their most recent chat, so every
 //     folder's chats sit side by side and its wires don't cross another's.
 
@@ -37,7 +39,7 @@ export function commonDir(paths: string[]): string {
   return parts.join('/') || '/'
 }
 
-export function dirTree(chats: { group: string; cwd?: string; last: string }[], root: string): { tree: DirNode; rank: Map<string, number>; height: number } {
+export function dirTree(chats: { group: string; cwd?: string; last: string }[], root: string, lift = false): { tree: DirNode; rank: Map<string, number>; height: number } {
   const r = trim(root || commonDir(chats.flatMap(c => (c.cwd ? [c.cwd] : []))) || '/')
   const top: DirNode = { path: r, name: base(r), depth: 0, dirs: [], groups: [], last: '' }
   for (const c of chats) {
@@ -49,6 +51,13 @@ export function dirTree(chats: { group: string; cwd?: string; last: string }[], 
       n = k
     }
     n.groups.push(c.group)
+  }
+  if (lift) {
+    const up = (n: DirNode) => {
+      n.dirs.forEach(up)
+      n.dirs = n.dirs.filter(d => (!d.dirs.length && d.groups.length === 1 ? (n.groups.push(d.groups[0]), false) : true))
+    }
+    up(top)
   }
   const lastOf = new Map(chats.map(c => [c.group, c.last]))
   const rank = new Map<string, number>()

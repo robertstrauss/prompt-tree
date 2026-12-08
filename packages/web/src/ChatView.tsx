@@ -1178,6 +1178,7 @@ function EditMsg({ node, index }: { node: PathNode; index: number }) {
   const prompt = useContext(PromptEditor), open = useContext(EditOpener)
   const texts = node.content.map((b, i) => ({ b, i })).filter(x => x.b.t === 'text') as { b: { t: 'text'; md: string }; i: number }[]
   if (!node.tree) return null
+  if (node.content.some(b => b.t === 'page')) return null   // a PDF's page can't be rewritten (notes and branches on it can)
   if (mine(node) && open) {                         // a note or a command: rewritten in place
     const code = node.content.findIndex(b => b.t === 'code')
     const at = node.actor?.agent === 'shell' && code >= 0 ? code : texts[0]?.i

@@ -125,6 +125,16 @@ export function App() {
   // the open chat's title bar sits in the top bar, between the search and the buttons
   const [barSlot, setBarSlot] = useState<HTMLDivElement | null>(null)
   const canvas = useRef<CanvasApi | null>(null)
+  useEffect(() => {                                  // ⌘F / Ctrl-F: our search, not the browser's find bar
+    const k = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 'f' || e.shiftKey || e.altKey) return
+      const i = document.querySelector<HTMLInputElement>('.searchbox input')
+      if (!i) return
+      e.preventDefault(); setPeek(true); i.focus(); i.select()
+    }
+    addEventListener('keydown', k, true)
+    return () => removeEventListener('keydown', k, true)
+  }, [])
   // git sidebar: repositories, the one shown (followed or pinned), its commits, an open diff
   const [repos, setRepos] = useState<Repo[]>([])
   const [repo, setRepo] = useState<{ root: string | null; pinned: boolean }>({ root: null, pinned: false })
@@ -227,7 +237,7 @@ export function App() {
     if (!root || !g) return undefined
     const last = new Map<string, string>()
     for (const t of items) if (t.last_ts > (last.get(t.group) ?? '')) last.set(t.group, t.last_ts)
-    return dirTree([...last].map(([group, l]) => ({ group, cwd: cwdOf.get(group), last: l })), root)
+    return dirTree([...last].map(([group, l]) => ({ group, cwd: cwdOf.get(group), last: l })), root, docs)
   }, [items, root, cwdOf, g])
   const shownRepos = useMemo(() => repos.filter(r => r.groups.some(inRoot)), [repos, inRoot])
   const shownIds = useMemo(() => new Set(items.map(t => t.id)), [items])
@@ -359,7 +369,7 @@ export function App() {
       <div className="topbar">
           <div className="hud">
             <button className={`round small${listOn ? ' on' : ''}`} title={docs ? 'Files' : 'All chats in the workspace'} onClick={toggleList}>
-              <svg viewBox="0 0 24 24" width="17" height="17"><path d="M8.5 6.5h11M8.5 12h11M8.5 17.5h11" /><circle cx="4.6" cy="6.5" r=".9" /><circle cx="4.6" cy="12" r=".9" /><circle cx="4.6" cy="17.5" r=".9" /></svg>
+              <svg viewBox="0 0 24 24" width="17" height="17"><path d="M3.5 7.2c0-1 .8-1.7 1.7-1.7h4.1l2 2.2h7.5c1 0 1.7.8 1.7 1.7v8.4c0 1-.8 1.7-1.7 1.7H5.2c-1 0-1.7-.8-1.7-1.7z" /></svg>
             </button>
             <div className={`searchbox${q ? ' has-q' : ''}`}>
               <span className="glass" title="Search" onMouseDown={e => { e.preventDefault(); (e.currentTarget.nextElementSibling as HTMLInputElement)?.focus() }}>⌕</span>
