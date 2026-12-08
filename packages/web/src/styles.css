@@ -744,3 +744,7 @@ span.src-el > .src-bar { top: -24px; right: auto; left: 0; }
 .wires .cite path { fill: none; stroke: #b8741f; stroke-width: 2.2; stroke-dasharray: 7 5; opacity: .9; vector-effect: non-scaling-stroke; }
 .wires .cite circle { fill: #c08a3e; opacity: .85; }
 .rvis .vimg { object-fit: cover; }   /* the minimap: crop a slight mismatch rather than show bars */
+
+/* a sticky note whose turn a search folded to a line: a line beside it */
+.sticky[data-miss] { height: 6px; min-height: 0; padding: 0; overflow: hidden; border-radius: 3px; box-shadow: none; opacity: .7; }
+.sticky[data-miss] > * { visibility: hidden; }

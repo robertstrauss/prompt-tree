@@ -691,11 +691,15 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
       // notes: level with their passage, stacked without overlapping
       const want = [...c.querySelectorAll<HTMLElement>('.sticky[data-id]')].map(e => {
         const b = c.querySelector<HTMLElement>(`.bubble[data-index="${e.dataset.index}"]`)
-        const anchor = b ? anchorY(b, e.dataset.quote ?? '') - o.top : 0
-        return { id: e.dataset.id!, anchor: Math.round(anchor), h: e.offsetHeight }
+        // its turn folded to a line by a search: the note is a line too, level with it (its passage's
+        // text is laid out past the line's clipped edge, so it can't be the anchor)
+        const miss = !!b?.classList.contains('miss')
+        e.toggleAttribute('data-miss', miss)
+        const anchor = b ? (miss ? b.getBoundingClientRect().top : anchorY(b, e.dataset.quote ?? '')) - o.top : 0
+        return { id: e.dataset.id!, anchor: Math.round(anchor), h: e.offsetHeight, miss }
       }).sort((a, b) => a.anchor - b.anchor)
       let floor = -Infinity
-      const placed = want.map(w => { const top = Math.max(w.anchor - 14, floor); floor = top + w.h + 10; return { id: w.id, top: Math.round(top), anchor: w.anchor } })
+      const placed = want.map(w => { const top = Math.max(w.anchor - (w.miss ? 0 : 14), floor); floor = top + w.h + (w.miss ? 4 : 10); return { id: w.id, top: Math.round(top), anchor: w.anchor + (w.miss ? 3 : 0) } })
       setNoteAt(prev => (JSON.stringify(prev) === JSON.stringify(placed) ? prev : placed))
     }
     measure()
