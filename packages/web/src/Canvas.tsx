@@ -45,7 +45,10 @@ export interface CanvasApi {
   /** The card nearest the middle of the screen. */
   middle: () => string | undefined
   /** Glide the view to center a card at zoom z, calling `frame` with its screen rect as it goes. */
-  animate: (id: string, z: number, ms: number, frame?: (r: DOMRect, e: number) => void) => Promise<void>
+  /** Move to a card (or to `at`, a view's centre) at zoom z, calling frame with the card's screen rect. */
+  animate: (id: string, z: number, ms: number, frame?: (r: DOMRect, e: number) => void, at?: { cx: number; cy: number }) => Promise<void>
+  /** The view now: zoom and the world point at the screen's centre. */
+  centre: () => { z: number; cx: number; cy: number }
 }
 export const GIT_ROW = 22
 
@@ -369,12 +372,13 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
     listen: f => { listeners.add(f); return () => { listeners.delete(f) } },
     panBy: (dx, dy) => { const v = view.current; view.current = { ...v, x: v.x + dx / v.z, y: v.y + dy / v.z }; setHover(null); apply() },
     middle: () => anchor.current?.id,
-    animate: (id, z1, ms, frame) => new Promise<void>(done => {
+    centre: () => { const v = view.current, h = host.current; return { z: v.z, cx: v.x + (h?.clientWidth ?? 0) / 2 / v.z, cy: v.y + (h?.clientHeight ?? 0) / 2 / v.z } },
+    animate: (id, z1, ms, frame, at) => new Promise<void>(done => {
       const p = LR.current.placed.get(id), h = host.current
       if (!p || !h) return done()
       const v0 = { ...view.current }, W = h.clientWidth, H = h.clientHeight
       const c0 = { x: v0.x + W / 2 / v0.z, y: v0.y + H / 2 / v0.z }
-      const c1 = { x: p.x + CARD_X + CARD_W / 2, y: p.y + p.h / 2 }
+      const c1 = at ? { x: at.cx, y: at.cy } : { x: p.x + CARD_X + CARD_W / 2, y: p.y + p.h / 2 }
       const t0 = performance.now()
       setHover(null)
       const step = () => {

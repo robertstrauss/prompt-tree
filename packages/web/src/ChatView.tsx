@@ -830,7 +830,7 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
     const on = () => timeSubs.current.forEach(f => f())
     s.addEventListener('scroll', on, { passive: true })
     onTimeApi({
-      focus: () => null, rectOf: () => null, animate: () => Promise.resolve(),
+      focus: () => null, rectOf: () => null, animate: () => Promise.resolve(), centre: () => ({ z: 1, cx: 0, cy: 0 }),
       timeY, timeRank: ts => { const y = timeY(ts); return y === undefined ? undefined : Math.floor(y / 22) },
       view: () => ({ x: 0, y: s.scrollTop, z: 1, top: s.getBoundingClientRect().top + (content.current?.offsetTop ?? 0), version: timeVersion.current }),
       listen: f => { timeSubs.current.add(f); return () => { timeSubs.current.delete(f) } },

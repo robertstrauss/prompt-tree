@@ -357,11 +357,19 @@ export function App() {
   const shownRef = useRef(shownFor); shownRef.current = shownFor
   // entering and leaving a chat zoom the canvas itself: in to the card until it is the column's width,
   // out from there to 100 %; `frame` gets the card's screen rect as it goes
+  // Leaving a chat goes back to the canvas as it was on entering: the same view if it ends at the card it
+  // was entered from; else centred on the card it ends at, at the zoom it was entered from (if that was
+  // all the way in, the push that entered it, the usual distance instead)
+  const entry = useRef<{ id: string; v: { z: number; cx: number; cy: number } } | null>(null)
   const zoomCanvas = useCallback((turnId: string, dir: 'in' | 'out', zColumn: number, frame: (r: DOMRect, e: number) => void) => {
     const id = shownRef.current(turnId), c = canvas.current
     if (!id || !c) return Promise.resolve(false)
-    if (dir === 'out') { setEntered(false); c.focus(id, zColumn) }
-    return c.animate(id, dir === 'in' ? zColumn : 1, dir === 'in' ? 380 : 460, frame).then(() => true)
+    if (dir === 'in') { entry.current = { id, v: c.centre() }; return c.animate(id, zColumn, 380, frame).then(() => true) }
+    const was = entry.current
+    entry.current = null
+    setEntered(false); c.focus(id, zColumn)
+    const same = was?.id === id, z = !was || was.v.z >= 2 ? 1 : was.v.z
+    return c.animate(id, same && was.v.z < 2 ? was.v.z : z, 460, frame, same && was.v.z < 2 ? was.v : undefined).then(() => true)
   }, [])
   const onLeave = useCallback(() => setEntered(false), [])
   const onClosed = useCallback(() => setOpen(null), [])
