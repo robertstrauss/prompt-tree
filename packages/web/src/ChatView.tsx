@@ -59,6 +59,10 @@ interface Props {
   onTimeApi?: (api: CanvasApi | null) => void
   /** a document: its pages are a sequence a note can be inserted into */
   doc?: boolean
+  /** open a turn in the other half of the screen (`here`: the turn this chat shows now, to stay at) */
+  onSplit?: (t: Turn, focus?: string, here?: string) => void
+  /** another chat is beside this one and takes Esc first */
+  noEsc?: boolean
 }
 
 /** What the user wrote (a note, a command, something pasted) is theirs to rewrite or delete in place. */
@@ -102,7 +106,7 @@ const hash = (s: string) => { let h = 5381; for (let i = 0; i < s.length; i++) h
 const lerp = (a: DOMRect, b: DOMRect, e: number) =>
   new DOMRect(a.x + (b.x - a.x) * e, a.y + (b.y - a.y) * e, a.width + (b.width - a.width) * e, a.height + (b.height - a.height) * e)
 
-export function ChatView({ turn, focus, from, mode, compose, title, turnsById, kids, settings, onOpen, zoomCanvas, onLeave, onClosed, onSent, onRefresh, find, zen, onTimeApi, doc }: Props) {
+export function ChatView({ turn, focus, from, mode, compose, title, turnsById, kids, settings, onOpen, zoomCanvas, onLeave, onClosed, onSent, onRefresh, find, zen, onTimeApi, doc, onSplit, noEsc }: Props) {
   const [nodes, setNodes] = useState<PathNode[] | null>(null)
   const nodesRef = useRef(nodes); nodesRef.current = nodes
   const [error, setError] = useState<string | null>(null)
@@ -397,10 +401,13 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
     zoomCanvas(id, 'out', c.width / CARD_W, (r, e) => setGhost(lerp(c, r, e))).then(ok => { if (!ok) onLeave(); onClosed() })
   }
   const exitRef = useRef(exit); exitRef.current = exit
+  const noEscRef = useRef(noEsc); noEscRef.current = noEsc
+  /** Open beside: the turn this chat shows now, so it stays there. */
+  const besides = onSplit && ((t: Turn, focus?: string) => onSplit(t, focus, bubbles[cur.i]?.nodes[0]?.id))
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !(e.target as HTMLElement)?.closest?.('input, textarea, .cm-editor, select')) exitRef.current()
+      if (e.key === 'Escape' && !noEscRef.current && !(e.target as HTMLElement)?.closest?.('input, textarea, .cm-editor, select')) exitRef.current()
       if (e.metaKey && e.shiftKey && e.code === 'KeyK' && askRef.current('ask')) e.preventDefault()      // ask about the selection
       if (e.metaKey && e.shiftKey && e.code === 'KeyL' && askRef.current('note')) e.preventDefault()     // annotate it
     }
@@ -859,11 +866,11 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
                     fold={fold} onFold={() => setStart(fold === 'folded' ? compactBefore(i - 1) : i)}
                     onBranch={i < lastIdx && !pending ? () => setOpened(o => new Set(o).add(key)) : undefined}
                     miss={!!findIdx && !findIdx.includes(i) && !reveal.has(i)} onReveal={() => setReveal(r => new Set(r).add(i))} />
-                  {inline.get(i)?.map(k => <button key={k.id} className={`bline${k.spawn ? ' spawn' : ''}`} data-id={k.id} data-after={i}
+                  {inline.get(i)?.map(k => <div key={k.id} className="bline-row"><button className={`bline${k.spawn ? ' spawn' : ''}`} data-id={k.id} data-after={i}
                     title={k.spawn ? SPAWN_TITLE[k.spawn] : 'a branch from this turn: open it'} onClick={e => { e.stopPropagation(); onOpen(k, { mode, focus: k.first }) }}>
                     <span className="glyph">{k.spawn ? '↲' : '⑂'}</span><span className="bl-title">{k.title || '(empty)'}</span>
                     {(() => { const x = modelBadge(k.models?.[0]); return x && <span className={`badge ${x.hue}`}>{x.label}</span> })()}
-                  </button>)}
+                  </button>{besides && <button className="bl-split" title="Open beside: in the other half of the screen" onClick={e => { e.stopPropagation(); besides(k, k.first) }}>◫</button>}</div>)}
                   {midDraft && <div className="composer-slot mid" data-after={i}>
                     <Composer draftKey={key} defaultModel={doc ? EDITOR : modelOf(b)} atEnd={false} dismissable autoFocus={opened.has(key)}
                       onSend={(t, m, br) => (doc && m.length === 1 && m[0] === EDITOR ? insert(i, t) : send(i, t, m, br))}
@@ -906,6 +913,7 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
           {kept.map(({ t, index }) => (
             <StickyNote key={t.id} id={t.id} index={index} quote={t.sticky!.quote} kind={t.sticky!.kind} style={place(t.id)} made={t}
               onExpand={() => onOpen(t, { mode, focus: t.first })}
+              onSplit={besides && (() => besides(t, t.first))}
               onEdited={reload}
               onClose={async () => { await setSticky(t.id, { dismissed: true }); await onRefresh() }} />
           ))}

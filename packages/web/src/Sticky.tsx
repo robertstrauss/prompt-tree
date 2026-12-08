@@ -101,11 +101,13 @@ interface Props {
   onClose: () => void
   onMade?: (turn: string) => Promise<void>
   onExpand?: () => void
+  /** open its branch in the other half of the screen */
+  onSplit?: () => void
   /** a kept note was rewritten, or its question asked again */
   onEdited?: () => Promise<void>
 }
 
-export function StickyNote({ id, index, quote, style, kind = 'ask', defaultModel, send, made, onClose, onMade, onExpand, onEdited }: Props) {
+export function StickyNote({ id, index, quote, style, kind = 'ask', defaultModel, send, made, onClose, onMade, onExpand, onSplit, onEdited }: Props) {
   const [run, setRun] = useState<{ q: string; out: string; error?: string; done?: boolean } | null>(null)
   const [qa, setQa] = useState<{ q: string; a: string } | null>(null)
   // a kept note's prompt node, and how it can be edited: a note is rewritten in place; a question to a
@@ -171,6 +173,7 @@ export function StickyNote({ id, index, quote, style, kind = 'ask', defaultModel
         <span className="sticky-glyph">{kind === 'note' ? '✎' : '🗒'}</span>
         <blockquote title={quote}>{quote}</blockquote>
         {prompt && !editing && <button title={prompt.model ? 'Edit the question: it is asked again, as a new branch' : 'Edit this note'} onClick={startEdit}>✎</button>}
+        {onSplit && <button title="Open beside: in the other half of the screen" onClick={onSplit}>◫</button>}
         {onExpand && <button title="Open this branch as a chat" onClick={onExpand}>⤢</button>}
         <button title={made ? 'Remove from beside the chat (the branch stays in the tree)' : 'Discard'} onClick={onClose}>×</button>
       </div>

@@ -71,6 +71,8 @@ export function App() {
   const [g, setG] = useState<Graph | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [open, setOpen] = useState<Open | null>(null)
+  // split: a second chat in the other half (over the canvas), beside the one open in half mode
+  const [side, setSide] = useState<Open | null>(null)
   const [entered, setEntered] = useState(false)
   const [settings, set] = useSettings()
   const flag = (key: (typeof LABELS)[number]['key']) => {
@@ -279,12 +281,27 @@ export function App() {
   }, [turnsById, onOpen])
 
   const inChat = open?.mode === 'full'
+  const split = !!side && open?.mode === 'half'
+  /** A card or a list row clicked: beside a chat open in half, it opens in the other half (a split). */
+  const openFromOutside = (t: Turn, o: OpenOpts) => {
+    if ((t.kind as string) !== 'draft' && open?.mode === 'half' && o.mode === 'full') { setSide({ ...o, from: undefined, mode: 'half', turn: t, key: ++openKey.current }); return }
+    onOpen(t, o)
+  }
+  /** "Open beside" from a sticky note, a branch or a link: the other half. From the main chat, it goes
+   *  to half (kept at the turn in view) with the new one beside it; from the second, it replaces the main. */
+  const splitFrom = (fromSide: boolean) => (t: Turn, focus?: string, here?: string) => {
+    if (fromSide) { setOpen({ mode: 'half', turn: t, focus, key: ++openKey.current }); return }
+    setOpen(o => o && (o.mode === 'full' ? { ...o, mode: 'half', focus: here ?? o.focus, from: undefined, compose: false, key: ++openKey.current } : o))
+    setEntered(false)
+    setSide({ mode: 'half', turn: t, focus, key: ++openKey.current })
+  }
+  useEffect(() => { if (!open && side) { setOpen(side); setSide(null) } else if (open?.mode === 'full' && side) setSide(null) }, [open, side])
   /** From the list: a chat at its latest turn, a document at its first page. */
   const openGroup = (group: string) => {
     const ts = (g?.turns ?? []).filter(t => t.group === group)
     if (!ts.length) return
     const t = ts.reduce((a, b) => (isDoc.has(group) ? (b.ts < a.ts ? b : a) : (b.last_ts > a.last_ts ? b : a)))
-    onOpen(t, { mode: 'full', from: canvas.current?.rectOf(shownFor(t.id) ?? t.id) ?? undefined })
+    openFromOutside(t, { mode: 'full', from: canvas.current?.rectOf(shownFor(t.id) ?? t.id) ?? undefined })
   }
   const unit = (inChat ? isDoc.has(open!.turn.group) : docs) ? 'pages' : 'turns'      // what a document's turns are
   const chatHits = inChat && hits ? hits.list.filter(h => turnsById.get(h.id)?.group === open!.turn.group) : null
@@ -303,10 +320,20 @@ export function App() {
   const conversations = new Set(items.map(t => t.group)).size
   const chat = open && (
     <ChatView key={open.key} doc={isDoc.has(open.turn.group)} turn={open.turn} focus={open.focus} from={open.from} mode={open.mode} compose={open.compose} title={g.trees.find(t => t.id === open.turn.group)?.title} turnsById={turnsById} kids={kids}
-      settings={settings} onOpen={onOpen} zoomCanvas={zoomCanvas} onLeave={onLeave} onClosed={onClosed} onSent={onSent} onRefresh={onRefresh} find={find} zen={zen && inChat} onTimeApi={setChatTime} />
+      settings={settings} onOpen={onOpen} zoomCanvas={zoomCanvas} onLeave={onLeave} onClosed={onClosed} onSent={onSent} onRefresh={onRefresh} find={find} zen={zen && inChat} onTimeApi={setChatTime}
+      onSplit={splitFrom(false)} noEsc={split} />
+  )
+  const sideChat = split && side && (
+    <div className="sidepane">
+      <ChatView key={side.key} doc={isDoc.has(side.turn.group)} turn={side.turn} focus={side.focus} mode="half" title={g.trees.find(t => t.id === side.turn.group)?.title} turnsById={turnsById} kids={kids}
+        settings={settings} zoomCanvas={zoomCanvas} onLeave={() => {}} onClosed={() => setSide(null)} onRefresh={onRefresh}
+        onOpen={(t, o) => (o.mode === 'full' ? (setSide(null), onOpen(t, o)) : setSide({ ...o, turn: t, key: ++openKey.current }))}
+        onSent={turnId => getGraph().then(ng => { setG(ng); const t = ng.turns.find(x => x.id === turnId); if (t) setSide(o => o && { ...o, turn: t, focus: t.last, key: ++openKey.current }) }, () => {})}
+        onSplit={splitFrom(true)} />
+    </div>
   )
   return (
-    <div className={`app${open?.mode === 'half' ? ' split' : ''}${gitOn ? ' git' : ''}${zen && inChat ? ` zen${peek ? ' peek' : ''}` : ''}`}>
+    <div className={`app${open?.mode === 'half' ? ' split' : ''}${split ? ' split2' : ''}${gitOn ? ' git' : ''}${zen && inChat ? ` zen${peek ? ' peek' : ''}` : ''}`}>
       {listOn && <ListSidebar docs={docs} root={root} home={home} items={items} trees={g.trees} openGroup={open?.turn.group}
         onOpen={openGroup} onClose={toggleList} />}
       {open?.mode === 'half' && chat}
@@ -379,7 +406,8 @@ export function App() {
           </div>
         )}
         <Canvas scope={`${view}:${root}`} items={items} extraStamps={gitStamps} commitsByTurn={commitsByTurn} onCommit={openDiff} trees={g.trees} settings={settings} selected={open?.turn.id} entered={entered} api={canvas}
-          onOpen={onOpen} onFold={onFold} dirs={dirs} onDir={pickRoot} cites={cites} />
+          onOpen={openFromOutside} onFold={onFold} dirs={dirs} onDir={pickRoot} cites={cites} />
+        {sideChat}
         {!open || open.mode !== 'full' ? <RootPicker root={root} home={home} docs={docs} cwds={[...cwdOf.values()]} onPick={pickRoot} onNew={setNewIn} /> : null}
         {newIn !== null && (!open || open.mode !== 'full') && <NewChat key={newIn + view} dir={newIn} home={home} doc={docs} onClose={() => setNewIn(null)}
           onStarted={turn => getGraph().then(ng => {
