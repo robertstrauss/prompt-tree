@@ -89,6 +89,10 @@ const modelOf = (b: { nodes: PathNode[] }) => {
   return n?.actor?.model && n.actor.model !== '<synthetic>' ? n.actor.model : n?.actor?.agent
 }
 
+/** What a side question (ask) goes to: the turn's model; on a page or a note (the editor's) or a command,
+ *  an agent: the default for new prompts if that is one, else Claude Opus. */
+const askModel = (m: string | undefined, dflt: string) => (m && m !== EDITOR && m !== 'shell' ? m : dflt && dflt !== EDITOR && dflt !== 'shell' ? dflt : 'claude-opus-5-5')
+
 interface Bubble { key: string; turn?: Turn; nodes: PathNode[] }
 const EditOpener = createContext<((e: EditOpen) => void) | null>(null)
 /** Retyping a message (SPEC §2.3): a prompt goes back into a composer where it was sent (a new branch
@@ -890,7 +894,7 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
           </span>}
           {notes.filter(n => n.index >= first && n.index < first + shown.length).map(n => {
             const b = bubbles[n.index], node = b.nodes.at(-1)!
-            return <StickyNote key={n.key} id={n.key} index={n.index} quote={n.quote} kind={n.kind} style={place(n.key, n.y)} defaultModel={modelOf(b)}
+            return <StickyNote key={n.key} id={n.key} index={n.index} quote={n.quote} kind={n.kind} style={place(n.key, n.y)} defaultModel={askModel(modelOf(b), settings.defaultNew)}
               send={{ tree: node.tree, node: node.id }}
               onClose={() => { stickyQuotes.remove(n.key); setNotes(ns => ns.filter(x => x.key !== n.key)) }}
               onMade={async t => { await setSticky(t, { quote: n.quote, kind: n.kind ?? 'ask' }); await onRefresh(); stickyQuotes.remove(n.key); drafts.remove(n.key); setNotes(ns => ns.filter(x => x.key !== n.key)) }} />

@@ -41,8 +41,8 @@ export const stickyQuestion = (md: string) => md.replace(/^(?:>[^\n]*\n)+\n?/, '
 /** Claude Code continuing a conversation it did not write (§1.3 case 3): a new session whose first
  *  prompt is the conversation so far as a transcript, then the prompt. */
 export const SEED_OPEN = '<prior-conversation>', SEED_CLOSE = '</prior-conversation>'
-export const seedPrompt = (transcript: string, prompt: string) =>
-  `${SEED_OPEN}\nThe conversation so far, from another model or edited by the user. Continue from it.\n\n${transcript.trim()}\n${SEED_CLOSE}\n\n${prompt}`
+export const seedPrompt = (transcript: string, prompt: string, intro = 'The conversation so far, from another model or edited by the user. Continue from it.') =>
+  `${SEED_OPEN}\n${intro}\n\n${transcript.trim()}\n${SEED_CLOSE}\n\n${prompt}`
 /** A seeded prompt split into the transcript it carried and the prompt itself (no seed: just the prompt). */
 export function splitSeed(md: string): { seed?: string; prompt: string } {
   if (!md.startsWith(SEED_OPEN)) return { prompt: md }

@@ -136,9 +136,9 @@ export function serve(store: Store, port = 4777) {
                 turnOf: (t, id) => { get(t); return currentGraph().turnAt(t, id) } })
               return json(res, { run: run.id })
             }
-            if (n?.source?.adapter === 'prompt-tree') {         // not Claude Code's: a new session, seeded with the conversation
+            if (n && n.source?.adapter !== 'claude-code') {    // not Claude Code's: a new session, seeded with the conversation
               const tid = String(b.tree), cwd = cwdAt(tid, tree, n.id)
-              const prompt = seedPrompt(transcript(path(tree, n.id)), String(b.text ?? ''))
+              const prompt = docSeed(tree, n, String(b.text ?? '')) ?? seedPrompt(transcript(path(tree, n.id)), String(b.text ?? ''))
               if (!String(b.text ?? '').trim()) throw new Error('empty prompt')
               const run = agent.startSeededRun({ prompt, cwd, model: String(b.model ?? ''), render: !!b.render }, sync, file => {
                 claudeCode.importClaudeCode(store, file)
@@ -487,4 +487,20 @@ function sizes(tree: Tree): Map<string, number> {
   }
   sizeCache.set(tree, m)
   return m
+}
+
+/** A question about a document (a PDF, a notebook): the whole document is the context, page by page (or
+ *  section by section), with the page the question was asked on; null for a conversation. */
+function docSeed(tree: Tree, n: Node, prompt: string): string | null {
+  const doc = tree.meta.doc as { path?: string; notebook?: boolean } | undefined
+  if (!doc?.path) return null
+  const text = (x: Node) => x.content.map(b => (b.t === 'text' ? b.md : '')).join('\n').trim()
+  const pageOf = (x: Node) => (x.content.find(b => b.t === 'page') as { page?: number } | undefined)?.page
+  const all = [...tree.nodes.values()].filter(x => x.source?.adapter === tree.info.adapter || pageOf(x))
+    .sort((a, b) => (pageOf(a) ?? 0) - (pageOf(b) ?? 0) || (a.ts < b.ts ? -1 : 1))
+  let body = all.map(x => (doc.notebook ? text(x) : `--- page ${pageOf(x)} ---\n${text(x)}`)).join('\n\n')
+  if (body.length > 400_000) body = body.slice(0, 400_000) + '\n[… the rest of the document is left out]'
+  const at = pageOf(n)
+  const intro = `The ${doc.notebook ? 'notebook' : 'document'} "${tree.meta.title ?? ''}" (${doc.path}), which the user is reading${at ? `; the question is about page ${at}` : ''}. Its text follows${doc.notebook ? '' : ' (extracted from the PDF; you can also read the file itself)'}.`
+  return seedPrompt(body, prompt, intro)
 }
