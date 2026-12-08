@@ -167,6 +167,9 @@ body.resizing iframe, body.resizing canvas { pointer-events: none; }
 .gitem { flex: 0 0 100%; height: 260px; scroll-snap-align: start; border-radius: 8px; overflow: hidden; border: 1px solid #ebe8e1; }
 .gallery:has(.gitem + .gitem) .gitem { flex-basis: calc(100% - 28px); }
 .gitem .vwidget, .gitem .vmd { pointer-events: none; }
+.gallery { align-items: flex-start; }
+.gitem.gstack { height: auto; display: flex; flex-direction: column; gap: 6px; background: var(--card); }   /* equations, short code: at their own height */
+.gitem.gstack .vstack-item + .vstack-item { border-top: 0; }
 
 /* ---- chat: the node tree, zoomed all the way in ---- */
 .chatview { position: absolute; inset: 0; z-index: 20; overflow: hidden; }

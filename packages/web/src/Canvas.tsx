@@ -6,7 +6,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject }
 import { layout, type Layout, type Placed } from '../../core/src/layout.ts'
 import { blobUrl, getTurn, modelBadge, prefetchPath, when, type PathNode, type TreeMeta, type Turn } from './api.ts'
 import { Fence } from './Fence.tsx'
-import { CARD, eqCropW, previewOf, type Crop, type Item, type PVisual } from './prepare.ts'
+import { CARD, eqCropW, isSmall, previewOf, slidesOf, type Crop, type Item, type PVisual } from './prepare.ts'
 import type { Settings } from './settings.ts'
 import { Md } from './md.tsx'
 import katex from 'katex'
@@ -983,9 +983,10 @@ function Popover({ turn, rect, z, onOpen, onLeave }: { turn: Item; rect: DOMRect
       </div>
       {turn.visuals.length > 0 && (
         <div className="gallery" onWheel={e => e.stopPropagation()}>
-          {turn.visuals.map((v, i) => (
-            <div key={i} className="gitem" onClick={e => open(e, { focus: v.node })}><VisualView v={v} tree={turn.tree} /></div>
-          ))}
+          {slidesOf(turn.visuals, w).map((sl, i) => sl.items.length === 1 && !isSmall(sl.items[0])
+            ? <div key={i} className="gitem" onClick={e => open(e, { focus: sl.items[0].node })}><VisualView v={sl.items[0]} tree={turn.tree} /></div>
+            : <div key={i} className="gitem gstack">{sl.items.map((v, k) => (
+                <div key={k} className="vstack-item" style={{ height: sl.hs[k] }} onClick={e => open(e, { focus: v.node })}><VisualView v={v} tree={turn.tree} /></div>))}</div>)}
         </div>
       )}
     </div>

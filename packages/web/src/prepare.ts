@@ -9,6 +9,9 @@ import type { PageLayout, Region } from './layout.ts'
 export interface Crop { k: 'crop'; node: string; path: string; page: number; region: Region['k'] | 'wait'; r: Region; ar: number; pw: number }
 export type PVisual = GraphTurn['visuals'][number] | Crop
 const isEq = (v: PVisual) => v.k === 'eq' || (v.k === 'crop' && v.region === 'eq')
+/** Short: an equation, or code of a few lines (a command): stacked at its own height, not a whole box. */
+export const isSmall = (v: PVisual) => isEq(v) || (v.k === 'code' && v.src.trimEnd().split('\n').length <= SHORT_CODE)
+const SHORT_CODE = 6
 const isGraphic = (v: PVisual) => GRAPHIC.has(v.k) || (v.k === 'crop' && v.region !== 'eq' && v.region !== 'wait')
 /** An equation crop's width: its print size at 1.5 px a point (about the chat's type), at most the box. */
 export const eqCropW = (v: Crop, width: number) => Math.min(width - 30, Math.round(v.r.w * v.pw * 1.5))
@@ -78,18 +81,32 @@ export function previewOf(vis: PVisual[], width: number = CARD.w): { shown: PVis
     const h = 12 + Math.round(n === 2 ? w / 2 : n === 3 ? w * 2 / 3 : w)
     return { shown: g.slice(0, n), h, hs: [], grid: n }
   }
-  if (!isEq(vis[0])) return { shown: [vis[0]], h: visualH(vis[0], width), hs: [visualH(vis[0], width) - 12] }
+  if (!isSmall(vis[0])) return { shown: [vis[0]], h: visualH(vis[0], width), hs: [visualH(vis[0], width) - 12] }
   const full = Math.round(Math.min(CARD.visual, width * 0.58)), gap = 6
   const shown: PVisual[] = [], hs: number[] = []
   let h = 12
   for (const v of vis) {
-    if (!isEq(v)) continue
+    if (!isSmall(v)) continue
     const eh = visualH(v, width) - 12
     if (shown.length && h + gap + eh > full) break
     h += (shown.length ? gap : 0) + eh
     shown.push(v); hs.push(eh)
   }
   return { shown, h, hs }
+}
+
+/** The hover gallery's slides: a big visual each; small ones (equations, short code) packed in order,
+ *  one under another, into slides at most `maxH` tall, each slide only as tall as what it holds. */
+export function slidesOf(vis: PVisual[], width: number, maxH = 248): { items: PVisual[]; hs: number[]; h: number }[] {
+  const out: { items: PVisual[]; hs: number[]; h: number }[] = []
+  let cur: { items: PVisual[]; hs: number[]; h: number } | null = null
+  for (const v of vis) {
+    if (!isSmall(v)) { cur = null; out.push({ items: [v], hs: [maxH], h: maxH }); continue }
+    const h = visualH(v, width) - 12
+    if (!cur || cur.h + 6 + h > maxH) out.push(cur = { items: [], hs: [], h: -6 })
+    cur.items.push(v); cur.hs.push(h); cur.h += 6 + h
+  }
+  return out
 }
 
 export interface Search { hits: Map<string, string> }    // turn id → snippet
