@@ -261,7 +261,7 @@ body.resizing iframe, body.resizing canvas { pointer-events: none; }
 .bubble .foldin { font-size: 11px; padding: 0 8px; line-height: 18px; border-radius: 9px; color: var(--muted); }
 
 /* the prompt rail: the linear chat as small cards on a spine, centred on the turn on screen */
-.rail { position: absolute; right: 12px; top: 60px; bottom: 12px; width: 280px; overflow: hidden; transition: opacity .2s;
+.rail { position: absolute; right: 12px; top: 60px; bottom: 12px; width: 200px; overflow: hidden; transition: opacity .2s;
         pointer-events: none; }   /* only its cards catch the pointer: below them is the chat's background */
 .rail-list { pointer-events: auto; position: relative; padding: 4px 0 4px 22px; will-change: transform; }
 .rail-list::before { content: ''; position: absolute; left: 9px; top: 14px; bottom: 14px; width: 2px; background: var(--wire); }
@@ -327,7 +327,6 @@ body.resizing iframe, body.resizing canvas { pointer-events: none; }
 
 /* narrower windows: a slimmer rail, then none; branch labels keep their gutter */
 @media (max-width: 1180px) {
-  .rail { width: 200px; }
   .chat-col { --cw: min(800px, 100% - 460px); min-width: 320px; }
 }
 @media (max-width: 900px) {
@@ -365,9 +364,9 @@ body.resizing iframe, body.resizing canvas { pointer-events: none; }
 .bubble .branch-here:hover { color: var(--accent); border-color: var(--accent); }
 .bubble.leaving { opacity: 0; transform: translateY(24px) scale(.98); pointer-events: none; }
 .pending .bubble.sent { background: #f4f7fe; border-color: #d5e0f7; }
-.pending .typing { display: flex; gap: 4px; padding: 8px 0 2px; }
-.pending .typing span { width: 6px; height: 6px; border-radius: 50%; background: #b9b4a8; animation: blink 1s infinite ease-in-out; }
-.pending .typing span:nth-child(2) { animation-delay: .15s; } .pending .typing span:nth-child(3) { animation-delay: .3s; }
+.pending .typing, .sticky .typing { display: flex; gap: 4px; padding: 8px 0 2px; }
+.pending .typing span, .sticky .typing span { width: 6px; height: 6px; border-radius: 50%; background: #b9b4a8; animation: blink 1s infinite ease-in-out; }
+.pending .typing span:nth-child(2), .sticky .typing span:nth-child(2) { animation-delay: .15s; } .pending .typing span:nth-child(3), .sticky .typing span:nth-child(3) { animation-delay: .3s; }
 @keyframes blink { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
 .pending .steps-live { color: var(--muted); font-size: 12px; padding: 4px 0; }
 .pending, .composer-slot { animation: rise .3s ease-out; }
@@ -879,3 +878,10 @@ span.src-el > .src-bar { top: -24px; right: auto; left: 0; }
 /* dragging a column: it comes along, over the others */
 .card.dragging { z-index: 4; box-shadow: 0 10px 28px rgba(0,0,0,.16); }
 .colhead.dragging .coltitle { cursor: grabbing; }
+
+/* a note's agent at work: dots, and what it is doing */
+.sticky .thinking-now { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.sticky .thinking-now .typing { padding: 6px 0; }
+.sticky .thinking-now .status { font-size: 11.5px; color: #8f8770; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-style: italic; }
+.sticky.opens { cursor: pointer; }
+.sticky.opens:hover { box-shadow: 0 8px 26px rgba(0,0,0,.16); }

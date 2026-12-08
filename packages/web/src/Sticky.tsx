@@ -108,7 +108,7 @@ interface Props {
 }
 
 export function StickyNote({ id, index, quote, style, kind = 'ask', defaultModel, send, made, onClose, onMade, onExpand, onSplit, onEdited }: Props) {
-  const [run, setRun] = useState<{ q: string; out: string; error?: string; done?: boolean } | null>(null)
+  const [run, setRun] = useState<{ q: string; out: string; error?: string; done?: boolean; status?: string } | null>(null)
   const [qa, setQa] = useState<{ q: string; a: string } | null>(null)
   // a kept note's prompt node, and how it can be edited: a note is rewritten in place; a question to a
   // model run from here (a local model, an API) is asked again as a new branch; Claude Code's are not edited
@@ -134,10 +134,15 @@ export function StickyNote({ id, index, quote, style, kind = 'ask', defaultModel
     try {
       const r = await sendPrompt({ tree: send.tree, node: send.node, text: stickyPrompt(quote, text), model, branch: true })
       runEvents(r, e => {
-        if (e.type === 'pt_text') setRun(p => p && { ...p, out: e.text })
-        else if (e.type === 'assistant') {
-          const t = (e.message?.content ?? []).filter((x: any) => x.type === 'text').map((x: any) => x.text).join('\n\n')
-          if (t) setRun(p => p && { ...p, out: p.out ? `${p.out}\n\n${t}` : t })
+        if (e.type === 'pt_text') setRun(p => p && { ...p, out: e.text, status: undefined })
+        else if (e.type === 'pt_thinking') setRun(p => p && { ...p, status: lastLine(e.text) })
+        else if (e.type === 'assistant') {                 // Claude Code: its text, else what it is doing
+          const c: any[] = e.message?.content ?? []
+          const t = c.filter(x => x.type === 'text').map(x => x.text).join('\n\n')
+          const th = c.filter(x => x.type === 'thinking').map(x => x.thinking).join('\n')
+          const tool = c.find(x => x.type === 'tool_use')
+          setRun(p => p && { ...p, out: t ? (p.out ? `${p.out}\n\n${t}` : t) : p.out,
+            status: tool ? `${toolVerb(tool.name)}${toolArg(tool.input)}` : th ? lastLine(th) : t ? undefined : p.status })
         } else if (e.type === 'pt_done') {
           setRun(p => p && { ...p, done: true, error: e.error })
           if (e.turn && !e.error) onMade?.(e.turn).catch(err => setRun(p => p && { ...p, error: (err as Error).message }))
@@ -167,8 +172,13 @@ export function StickyNote({ id, index, quote, style, kind = 'ask', defaultModel
   }
 
   const q = qa?.q ?? run?.q, a = qa?.a ?? run?.out
+  // a kept one: a click opens its branch beside (in split view, the original stays on the left)
+  const open = made && onSplit && !editing ? (e: React.MouseEvent) => {
+    if ((e.target as HTMLElement).closest('button, a, input, textarea, .cm-editor') || getSelection()?.toString()) return
+    onSplit()
+  } : undefined
   return (
-    <div className={`sticky ${kind}${made ? ' made' : ''}`} data-id={id} data-index={index} data-quote={quote} style={style}>
+    <div className={`sticky ${kind}${made ? ' made' : ''}${open ? ' opens' : ''}`} onClick={open} title={open ? 'Open beside' : undefined} data-id={id} data-index={index} data-quote={quote} style={style}>
       <div className="sticky-head">
         <span className="sticky-glyph">{kind === 'note' ? '✎' : '🗒'}</span>
         <blockquote title={quote}>{quote}</blockquote>
@@ -187,7 +197,10 @@ export function StickyNote({ id, index, quote, style, kind = 'ask', defaultModel
         ? <div className="sticky-body">
             <div className="sticky-q"><Md text={q} /></div>
             {a && <div className="sticky-a"><Md text={a} /></div>}
-            {kind !== 'note' && !run?.error && (run ? !run.done : !a) && <div className="typing" title="thinking"><span /><span /><span /></div>}
+            {kind !== 'note' && !run?.error && (run ? !run.done : !a) && <div className="thinking-now">
+              <div className="typing" title="thinking"><span /><span /><span /></div>
+              {run?.status && <span className="status">{run.status}</span>}
+            </div>}
             {run?.error && <div className="err">{run.error}</div>}
           </div>
         : <>
@@ -198,3 +211,7 @@ export function StickyNote({ id, index, quote, style, kind = 'ask', defaultModel
     </div>
   )
 }
+
+const lastLine = (t: string) => t.trim().split('\n').filter(Boolean).at(-1)?.replace(/^[#*\s]+|\*+$/g, '').slice(0, 90) ?? ''
+const toolVerb = (n: string) => ({ Read: 'Reading', Grep: 'Searching', Glob: 'Looking for files', Bash: 'Running', WebSearch: 'Searching the web', WebFetch: 'Reading a page', Edit: 'Editing', Write: 'Writing' } as Record<string, string>)[n] ?? `Using ${n}`
+const toolArg = (i: any) => { const v = i?.file_path ?? i?.pattern ?? i?.query ?? i?.url ?? i?.description; return v ? ` ${String(v).split('/').at(-1)!.slice(0, 50)}` : '' }

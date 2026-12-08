@@ -391,7 +391,7 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
   // screen), panning, centring (room on the right) and where the minimap gives way
   const [noteSide, setNoteSide] = useState(false)
   const extra = noteSide ? NOTE_GAP + NOTE_W + 12 : 0
-  const railW = (W > 900 ? (W > 1180 ? 300 : 220) : 0) / (zen ? 2 : 1)            // zen: a slimmer minimap
+  const railW = (W > 900 ? 220 : 0) / (zen ? 2 : 1)                               // zen: a slimmer minimap
   const base = Math.max(Math.min(MIN_COL, W - 32), Math.min(800, W - GUTTER - railW - 16))   // its width at zoom 1 (a narrow pane: the pane)
   const zMin = Math.max(0.3, Math.min(1, (base + MIN_COL) / 2 / base, extra ? (W - 32 - extra) / base : 1))   // halfway down to MIN_COL, or till the notes fit
   const V = base * Math.max(zMin, zoom.z)
@@ -402,7 +402,28 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
   const defLeft = E + GUTTER + railW + 16 <= W ? Math.max(GUTTER, Math.min((W - E) / 2, W - railW - 16 - E))
     : V + GUTTER + railW + 16 <= W ? Math.max(GUTTER, Math.min((W - V) / 2, W - railW - 16 - V)) : clampLeft((W - V) / 2, V, W)
   const colLeft = zoom.left ?? defLeft
-  const overRail = W > 0 && colLeft + E > W - railW - 8                 // reaching the minimap: it goes on top
+  // reaching the minimap: it goes on top. The column always counts; a note only while it is on screen
+  // under where the minimap is (one many pages away is no reason to hide it)
+  const [noteAt, setNoteAt] = useState<{ id: string; top: number; anchor: number }[]>([])    // sticky notes, placed
+  const [noteUnder, setNoteUnder] = useState(false)
+  const overRail = W > 0 && (colLeft + V > W - railW - 8 || (noteUnder && colLeft + E > W - railW - 8))
+  useEffect(() => {
+    const sc = scroller.current
+    if (!sc || !extra || !railW) { setNoteUnder(false); return }
+    let raf = 0
+    const check = () => {
+      raf = 0
+      const r = sc.getBoundingClientRect(), edge = r.right - railW - 8
+      setNoteUnder([...sc.querySelectorAll<HTMLElement>('.sticky')].some(n => {
+        const b = n.getBoundingClientRect()
+        return b.bottom > r.top + 60 && b.top < r.bottom - 12 && b.right > edge
+      }))
+    }
+    const on = () => { if (!raf) raf = requestAnimationFrame(check) }
+    check()
+    sc.addEventListener('scroll', on, { passive: true })
+    return () => { sc.removeEventListener('scroll', on); cancelAnimationFrame(raf) }
+  }, [extra, railW, noteAt, zoom, W])
   // (full screen and a half of a split are the same view: everything here is for both)
   const geom = useRef({ full: false, base, zMin, defLeft, W, extra }); geom.current = { full: W > 0, base, zMin, defLeft, W, extra }
   const zoomRef = useRef(zoom); zoomRef.current = zoom
@@ -555,10 +576,9 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
   }
 
   // ---- spine and branch wires (measured from the bubbles) -------------------------------------------
-  const [marks, setMarks] = useState<{ id?: string; index: number; cy: number; top: number; h: number; left: number; hue: string }[]>([])
+  const [marks, setMarks] = useState<{ id?: string; index: number; cy: number; top: number; h: number; left: number; right: number; hue: string }[]>([])
   const [slots, setSlots] = useState<{ index: number; top: number; left: number }[]>([])     // "branch here" prompts
   const [blines, setBlines] = useState<{ id: string; index: number; top: number; left: number; h: number; spawn: boolean }[]>([])   // branches, inline
-  const [noteAt, setNoteAt] = useState<{ id: string; top: number; anchor: number }[]>([])    // sticky notes, placed
   const [colRight, setColRight] = useState(0)
   // ---- sticky notes (§3.1): a passage selected, a side question beside it ---------------------------
   // open: asked here, maybe not sent yet (kept as drafts); kept: branches made from a sticky note
@@ -747,7 +767,7 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
       const o = c.getBoundingClientRect()
       const next = [...c.querySelectorAll<HTMLElement>('.bubble[data-index]')].map(b => {
         const r = b.getBoundingClientRect()
-        return { id: b.dataset.turn, index: Number(b.dataset.index), cy: Math.round(r.top - o.top + r.height / 2), top: Math.round(r.top - o.top), h: Math.round(r.height), left: Math.round(r.left - o.left), hue: b.dataset.hue ?? 'other' }
+        return { id: b.dataset.turn, index: Number(b.dataset.index), cy: Math.round(r.top - o.top + r.height / 2), top: Math.round(r.top - o.top), h: Math.round(r.height), left: Math.round(r.left - o.left), right: Math.round(r.right - o.left), hue: b.dataset.hue ?? 'other' }
       })
       setMarks(prev => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next))
       const sl = [...c.querySelectorAll<HTMLElement>('.composer-slot.mid')].map(e => {
@@ -877,8 +897,9 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
     const y = sl.top + 24, r = 14
     wires.push(<path key={`slot${sl.index}`} className="wire branch pending" d={`M${spineX},${m.cy}V${y - r}Q${spineX},${y} ${spineX + r},${y}H${sl.left}`} />)
   }
-  // sticky notes hang off the spine at their turn: the tether runs behind the bubble, out to the note
-  const under: React.ReactNode[] = [], noteDots: React.ReactNode[] = []   // (a node on the note's edge, where its tether arrives)
+  // sticky notes hang off their passage: a node on the page's right edge, level with the passage, and a
+  // tether from it out to the note (not from the spine, under the page)
+  const under: React.ReactNode[] = [], noteDots: React.ReactNode[] = []
   const noteX = colRight + NOTE_GAP
   const place = (id: string, y?: number): React.CSSProperties => {
     const a = noteAt.find(x => x.id === id)
@@ -888,9 +909,9 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
     const idx = [...notes.map(n => ({ id: n.key, index: n.index })), ...kept.map(k => ({ id: k.t.id, index: k.index }))].find(n => n.id === na.id)?.index
     const m = marks.find(x => x.index === idx)
     if (!m) continue
-    const y = na.top + 20
-    under.push(<path key={`n${na.id}`} className={`wire tether${hoverNote === na.id ? ' on' : ''}`} d={`M${spineX},${m.cy}C${spineX + 80},${m.cy} ${noteX - 140},${y} ${noteX},${y}`} />)
-    noteDots.push(<span key={`nd${na.id}`} className={`note-dot${hoverNote === na.id ? ' on' : ''}`} style={{ left: noteX, top: y }} />)
+    const y = na.top + 20, x0 = m.right, y0 = Math.min(Math.max(na.anchor + 9, m.top + 8), m.top + m.h - 8), k = Math.max(12, (noteX - x0) / 2)
+    under.push(<path key={`n${na.id}`} className={`wire tether${hoverNote === na.id ? ' on' : ''}`} d={`M${x0},${y0}C${x0 + k},${y0} ${noteX - k},${y} ${noteX},${y}`} />)
+    noteDots.push(<span key={`nd${na.id}`} className={`note-dot${hoverNote === na.id ? ' on' : ''}`} style={{ left: x0, top: y0 }} />)
   }
 
   // full screen: the title bar stays at the size of the window's other controls, over the column (not in
