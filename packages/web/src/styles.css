@@ -699,3 +699,21 @@ span.src-el > .src-bar { top: -24px; right: auto; left: 0; }
   -webkit-mask-image: linear-gradient(#000 70%, transparent); mask-image: linear-gradient(#000 70%, transparent); }
 .vfence > .fence.chart { display: block; padding: 6px; box-sizing: border-box; }
 .vfence > .fence.chart .vega-embed { width: 100%; height: 100%; }
+
+/* the search box gives way in a narrow canvas: shorter, then no count, then only its icon, which opens
+   it (over whatever is beside it) on a click */
+.stage { container: stage / inline-size; }
+.searchbox .glass { cursor: pointer; }
+.searchbox input { transition: width .15s; }
+@container stage (max-width: 1100px) { .searchbox input { width: 180px; } .searchbox:has(.count) input { width: 130px; } }
+@container stage (max-width: 880px) { .searchbox .count { display: none; } .searchbox:has(.count) input { width: 150px; } }
+@container stage (max-width: 720px) {
+  .searchbox { padding: 4px 9px; gap: 0; }
+  .searchbox input, .searchbox:has(.count) input { width: 0; padding: 0; }
+  .searchbox .clear { display: none; }
+  .searchbox.has-q .glass { color: var(--accent); }
+  .searchbox:focus-within { position: relative; z-index: 45; gap: 6px; }
+  .searchbox:focus-within input { width: min(220px, 60cqw); }
+  .searchbox:focus-within .clear { display: inline; }
+  .hud:has(.searchbox:focus-within) { z-index: 45; }
+}

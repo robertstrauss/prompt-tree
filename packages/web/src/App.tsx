@@ -291,8 +291,8 @@ export function App() {
       {open?.mode === 'half' && chat}
       <div className="stage">
         <div className="hud">
-          <div className="searchbox">
-            <span className="glass">⌕</span>
+          <div className={`searchbox${q ? ' has-q' : ''}`}>
+            <span className="glass" title="Search" onMouseDown={e => { e.preventDefault(); (e.currentTarget.nextElementSibling as HTMLInputElement)?.focus() }}>⌕</span>
             <input value={q} placeholder={inChat ? "Search this chat" : docs ? "Search documents" : "Search all chats"} spellCheck={false}
               onChange={e => setQ(e.target.value)}
               onKeyDown={e => {
