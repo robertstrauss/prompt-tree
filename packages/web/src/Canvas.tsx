@@ -10,7 +10,7 @@ import { CARD, eqCropW, isSmall, previewOf, slidesOf, type Crop, type Item, type
 import type { Settings } from './settings.ts'
 import { Md } from './md.tsx'
 import katex from 'katex'
-import { PdfThumb, markMoving } from './pdf.tsx'
+import { PdfThumb, ThumbW, markMoving } from './pdf.tsx'
 import { useCrop } from './pagework.ts'
 import { splitSeed, stickyQuestion } from '../../core/src/turns.ts'
 import type { DirNode } from './dirtree.ts'
@@ -791,7 +791,8 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
           {timeLines?.labels}
           {/* citations too run behind the cards, and under the stuck folder tree and titles */}
           {citeWires.length > 0 && <svg className="wires cites" width={1} height={1} style={{ overflow: 'visible', position: 'absolute', left: 0, top: 0 }}>{citeWires}</svg>}
-          {cards}
+          {/* pages' thumbnails as wide as the zoom shows them: far out, small ones load fast */}
+          <ThumbW.Provider value={band === 'far' ? 200 : band === 'mid' ? 400 : 800}>{cards}</ThumbW.Provider>
           <div ref={stick} className="sticktop">
             <div ref={fade} className="stickfade" />
             {dirTree}
@@ -993,7 +994,7 @@ function Popover({ turn, rect, z, onOpen, onLeave }: { turn: Item; rect: DOMRect
         {bridge}
         <button className="half" title="Open beside the canvas" onClick={e => open(e, { mode: 'half' })}>◧</button>
         <div className="pop-line" title={line}>{line}</div>
-        <div className="pop-page" style={{ height: `min(${Math.round(w * ar)}px, ${Math.round(82 / s)}vh - 56px)` }}><PdfThumb path={page.path} page={page.page} /></div>
+        <div className="pop-page" style={{ height: `min(${Math.round(w * ar)}px, ${Math.round(82 / s)}vh - 56px)` }}><ThumbW.Provider value={800}><PdfThumb path={page.path} page={page.page} /></ThumbW.Provider></div>
       </div>
     )
   }

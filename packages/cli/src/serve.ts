@@ -15,6 +15,7 @@ import * as conns from './connections.ts'
 import * as cites from './citations.ts'
 import * as eqocr from './eqocr.ts'
 import * as workspace from './workspace.ts'
+import * as thumbs from './thumbs.ts'
 import { Embeddings, embedModel, fuse } from './embed.ts'
 import { Index, Store, ancestry, ulid, claudeCode, markdown, graph, path, seedPrompt, transcript, type Event, type Graph, type Node, type Tree } from '../../core/src/mod.ts'
 
@@ -354,12 +355,16 @@ export function serve(store: Store, port = 4777) {
         const root = resolve(url.searchParams.get('root') ?? '')
         return json(res, { ws: url.searchParams.get('root') ? workspace.readWorkspace(root) : null })
       }
-      if (p === '/api/thumb') {                      // a page's kept thumbnail (404: the browser draws it, and sends it here)
+      if (p === '/api/thumb') {                      // a page's thumbnail, drawn here (thumbs.ts); 501: nothing here draws, the browser does
         const file = resolve(url.searchParams.get('path') ?? '')
-        const t = /\.pdf$/i.test(file) && existsSync(file) ? docs.readThumb(store.home, file, Number(url.searchParams.get('page')) | 0, Number(url.searchParams.get('w')) | 0) : null
-        if (!t) { res.writeHead(404); return void res.end() }
-        res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': 'private, max-age=86400' })
-        return void res.end(t)
+        if (!/\.pdf$/i.test(file) || !existsSync(file)) { res.writeHead(404); return void res.end() }
+        let gone = false
+        res.on('close', () => { if (!res.writableEnded) gone = true })
+        return void thumbs.thumb(store.home, file, Number(url.searchParams.get('page')) | 0 || 1, Number(url.searchParams.get('w')) | 0 || 400, () => gone).then(f => {
+          if (gone) return
+          res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': 'private, max-age=3600' })
+          res.end(readFileSync(f))
+        }, (e: Error) => { if (!gone) { res.writeHead(e.message === 'no renderer' ? 501 : 404); res.end() } })
       }
       if (p === '/api/zotero') return json(res, { storage: docs.zoteroStorage() })   // its PDFs, as a documents root
       if (p === '/api/pdf') {                        // a PDF's bytes, for the browser to draw (PDFs only)

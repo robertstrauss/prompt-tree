@@ -99,27 +99,44 @@ function drawThumb(path: string, page: number, width: number): { p: Promise<stri
   return { p, cancel: () => { if (job && !job.dead && queue.includes(job)) { job.dead = true; thumbs.delete(k) } } }
 }
 
-/** A page's thumbnail as an image URL (the kept one if the server has it, else drawn here). */
-export function thumb(path: string, page: number, width = 640): Promise<string> {
-  const k = `${path}#${page}@${width}`
-  return thumbs.get(k) ?? fetch(thumbSrv(path, page, width), { method: 'HEAD' }).then(r => (r.ok ? thumbSrv(path, page, width) : drawThumb(path, page, width).p))
+/** How wide the thumbnails around should be drawn (the canvas sets it from its zoom: small when far out). */
+export const ThumbW = createContext(400)
+
+/** A page's thumbnail as an image URL: the server draws it (natively), else the browser does. */
+export function thumb(path: string, page: number, width = 400): Promise<string> {
+  const u = thumbSrv(path, page, width)
+  return new Promise(ok => { const im = new Image(); im.onload = () => ok(u); im.onerror = () => ok(drawThumb(path, page, width).p as unknown as string); im.src = u })
+    .then(x => x as string)
 }
 
-/** A page's thumbnail (on a card, in the minimap). */
+/** A page's thumbnail (on a card, in the minimap, in a preview): an image the server draws, at the width
+ *  the zoom calls for; the one shown stays until a sharper one has loaded. If the server can't draw
+ *  (no renderer), the browser draws it with pdf.js. */
 export function PdfThumb({ path, page }: { path: string; page: number }) {
-  const width = 640
-  const [src, setSrc] = useState<string | null>(() => (thumbs.has(`${path}#${page}@${width}`) ? null : thumbSrv(path, page, width)))
+  const width = useContext(ThumbW)
+  const url = thumbSrv(path, page, width)
+  const [shown, setShown] = useState<string | null>(null)
+  const [draw, setDraw] = useState(false)
   const [err, setErr] = useState(false)
-  const [draw, setDraw] = useState(() => thumbs.has(`${path}#${page}@${width}`))   // the server had none: draw it here
+  useEffect(() => {
+    if (draw) return
+    let live = true
+    const im = new Image()
+    im.decoding = 'async'
+    im.onload = () => { if (live) setShown(url) }
+    im.onerror = () => { if (live) setDraw(true) }
+    im.src = url
+    return () => { live = false; if (!im.complete) im.src = '' }       // scrolled away first: the server drops it
+  }, [url, draw])
   useEffect(() => {
     if (!draw) return
     let live = true
     const { p, cancel } = drawThumb(path, page, width)
-    p.then(s => live && setSrc(s), () => live && setErr(true))
+    p.then(s => live && setShown(s), () => live && setErr(true))
     return () => { live = false; cancel() }
-  }, [path, page, draw])
+  }, [path, page, width, draw])
   if (err) return <div className="vfile">📄 page {page} (could not be read)</div>
-  return src ? <img className="vimg pdfthumb" src={src} alt={`page ${page}`} draggable={false} decoding="async" onError={() => { setSrc(null); setDraw(true) }} />
+  return shown ? <img className="vimg pdfthumb" src={shown} alt={`page ${page}`} draggable={false} decoding="async" />
     : <div className="pdfthumb wait">p. {page}</div>
 }
 
