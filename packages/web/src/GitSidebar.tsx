@@ -7,6 +7,7 @@ import { useEffect, useMemo, useReducer, useRef, useState, type RefObject } from
 import { layout } from '../../core/src/layout.ts'
 import { GIT_ROW, type CanvasApi } from './Canvas.tsx'
 import type { Commit, Repo, Turn } from './api.ts'
+import { repoFor } from './dirtree.ts'
 import { tilde } from './RootPicker.tsx'
 
 const LANE = 14, PAD = 10, GRAPH_MAX = 110, CARD_H = 40   // graph squeezed to at most GRAPH_MAX px; card rows outside the timeline
@@ -24,12 +25,14 @@ interface Props {
   groupTitle: (group: string) => string
   selected: string | null
   onRepo: (root: string | null, pinned: boolean) => void
+  /** the chat open full screen, with its folder: automatic mode shows its repository */
+  focus?: { group: string; cwd?: string }
   onCommit: (sha: string) => void
   onTurn: (turnId: string) => void
   onClose: () => void
 }
 
-export function GitSidebar({ api, timeline, repos, home, repo, pinned, commits, error, turnsById, groupTitle, selected, onRepo, onCommit, onTurn, onClose }: Props) {
+export function GitSidebar({ api, timeline, repos, home, repo, pinned, commits, error, turnsById, groupTitle, selected, onRepo, onCommit, onTurn, onClose, focus }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const [, redraw] = useReducer((n: number) => n + 1, 0)
   const [offset, setOffset] = useState(0)        // own scroll, outside the timeline
@@ -41,6 +44,7 @@ export function GitSidebar({ api, timeline, repos, home, repo, pinned, commits, 
     let frame = 0, t = 0
     const follow = () => {
       if (pinned) return
+      if (focus) { const r = repoFor(repos, focus.group, focus.cwd); if (r && r.root !== repo) onRepo(r.root, false); return }
       const mid = api.current?.middle(), turn = mid && turnsById.get(mid)
       const r = turn && repos.find(r => r.groups.includes(turn.group))
       if (r && r.root !== repo) onRepo(r.root, false)
@@ -52,7 +56,7 @@ export function GitSidebar({ api, timeline, repos, home, repo, pinned, commits, 
       t = window.setTimeout(follow, 300)
     })
     return () => { off?.(); cancelAnimationFrame(frame); clearTimeout(t) }
-  }, [api, timeline, pinned, repos, repo, turnsById, onRepo])
+  }, [api, timeline, pinned, repos, repo, turnsById, onRepo, focus?.group, focus?.cwd])
   useEffect(() => {
     const ro = new ResizeObserver(() => setHeight(host.current?.clientHeight ?? 600))
     ro.observe(host.current!)

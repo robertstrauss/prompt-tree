@@ -384,7 +384,7 @@ export function App() {
       {gitOn && (
         <GitSidebar api={inChat && chatTime ? chatTimeRef : canvas} timeline={settings.timeline} repos={shownRepos} home={home} repo={repo.root} pinned={repo.pinned} commits={commits} error={gitErr}
           turnsById={turnsById} groupTitle={gid => g.trees.find(t => t.id === gid)?.title ?? gid} selected={diff?.sha ?? null}
-          onRepo={onRepo} onCommit={openDiff} onTurn={id => focusShown(id)} onClose={() => set('gitSidebar', false)} />
+          onRepo={onRepo} focus={inChat ? { group: open!.turn.group, cwd: cwdOf.get(open!.turn.group) } : undefined} onCommit={openDiff} onTurn={id => focusShown(id)} onClose={() => set('gitSidebar', false)} />
       )}
     </div>
   )

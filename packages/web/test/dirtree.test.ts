@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { commonDir, dirTree, within } from '../src/dirtree.ts'
+import { commonDir, dirTree, within, repoFor } from '../src/dirtree.ts'
 
 test('within and commonDir', () => {
   assert.ok(within('/a/b', '/a') && within('/a', '/a/') && !within('/ab', '/a') && within('/x', '') && !within(undefined, '/a'))
@@ -24,4 +24,13 @@ test('dirTree nests folders, merges stalks, orders columns by folder', () => {
   assert.equal(height, 2)
   // b (4), then a's chats together (newest 3), then the root's own (2)
   assert.deepEqual([...rank].sort((p, q) => p[1] - q[1]).map(p => p[0]), ['g2', 'g1', 'g3', 'g5', 'g4'])
+})
+
+test('repoFor: the repository a chat worked in, else the nearest by path', () => {
+  const R = (root: string, groups: string[] = []) => ({ root, groups })
+  const repos = [R('/u/a/proj', ['g1']), R('/u/a/other'), R('/u/a/notes/sub')]
+  assert.equal(repoFor(repos, 'g1')?.root, '/u/a/proj')
+  assert.equal(repoFor(repos, 'x', '/u/a/proj/deep')?.root, '/u/a/proj')      // enclosing
+  assert.equal(repoFor(repos, 'x', '/u/a/notes')?.root, '/u/a/notes/sub')     // inside it
+  assert.equal(repoFor(repos, 'x', '/z/q'), undefined)
 })

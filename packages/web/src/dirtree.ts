@@ -77,3 +77,22 @@ export function dirTree(chats: { group: string; cwd?: string; last: string }[], 
   order(tree)
   return { tree, rank, height }
 }
+
+/** A chat's repository: the one it worked in; else, for a folder outside any, the nearest repository by
+ *  path: an enclosing one first, then one inside it, then the one sharing the longest path with it. */
+export function repoFor<R extends { root: string; groups: string[] }>(repos: R[], group: string, cwd?: string): R | undefined {
+  const own = repos.find(r => r.groups.includes(group))
+  if (own || !cwd) return own
+  const parts = (p: string) => p.replace(/\/+$/, '').split('/')
+  const c = parts(cwd)
+  let best: R | undefined, score = -1
+  for (const r of repos) {
+    const q = parts(r.root)
+    let i = 0
+    while (i < c.length && i < q.length && c[i] === q[i]) i++
+    // enclosing (all of the root shared) > inside the folder (all of the folder shared) > common prefix
+    const s = (i === q.length ? 2000 : i === c.length ? 1000 - (q.length - i) : 0) + i
+    if (i > 2 && s > score) { best = r; score = s }
+  }
+  return best
+}
