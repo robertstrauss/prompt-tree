@@ -26,8 +26,8 @@ button:hover { background: #f0eee9; }
 .tb-mid { flex: 1; min-width: 0; display: flex; justify-content: center; }
 .tb-mid:empty { pointer-events: none; }
 /* the workspace's path: in the middle of the bar's free space, its folder browser hanging below */
-.tb-mid .rootpick { position: relative; left: auto; top: auto; transform: none; min-width: 0; max-width: 100%; }
-.tb-mid .rootpane { position: absolute; top: 100%; left: 50%; transform: translateX(-50%); }
+.tb-mid .rootpick { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); min-width: 0; max-width: min(34vw, 100%); }   /* centred in the whole bar */
+.tb-mid .rootpane { position: absolute; top: calc(100% + 6px); left: 50%; transform: translateX(-50%); }
 .tb-mid .rp-head { min-width: 0; max-width: 100%; }
 .tb-mid .rootpath { max-width: 100%; min-width: 0; }
 .tb-mid .chat-bar { position: static; margin: 0; width: min(820px, 100%); min-height: 36px; padding: 4px 8px 4px 14px; transition: opacity .15s; }
@@ -844,8 +844,6 @@ span.src-el > .src-bar { top: -24px; right: auto; left: 0; }
 .mswitch.explore .ms-knob { left: 3px; }
 .mswitch.big { width: 200px; height: 44px; border-radius: 22px; font-size: 16px; }
 .mswitch.big .ms-knob { border-radius: 18px; top: 4px; bottom: 4px; }
-.tb-ws { display: flex; align-items: center; gap: 10px; min-width: 0; max-width: 100%; }
-.tb-mid .tb-ws .rootpick { flex: 0 1 auto; }
 
 /* the startup screen: a blank canvas, the switch and the folder in the middle */
 .app.starting .topbar { display: none; }
@@ -877,3 +875,7 @@ span.src-el > .src-bar { top: -24px; right: auto; left: 0; }
 .colhead.dragging .coltitle { cursor: grabbing; }
 .lrow.oncanvas .lt { font-weight: 600; }
 .lrow.chat .lic { font-size: 11px; }
+
+/* dragging a column: it comes along, over the others */
+.card.dragging { z-index: 4; box-shadow: 0 10px 28px rgba(0,0,0,.16); }
+.colhead.dragging .coltitle { cursor: grabbing; }

@@ -81,7 +81,7 @@ export interface CanvasProps {
 // folder tree above the headers, in header units (scaled by --hs with them, from the headers' bottom)
 const PIN_KEY = 'pt.pinned'
 const PIN = <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round"><path d="M6 2h4l-.6 4 2.6 2.4H4L6.6 6zM8 8.4V14" /></svg>
-const HEAD_H = 34, DIR_ROW = 40, DIR_LABEL = 18
+const HEAD_H = 34, DIR_ROW = 32, DIR_LABEL = 18
 const dirTop = (height: number) => HEAD_H + 22 + height * DIR_ROW + DIR_LABEL     // above the headers' bottom
 /** The root's parent folder (drawn above the root, to go up), if it has one. */
 /** Rows the folder tree takes: its own, and one for the root's parent. */
@@ -559,7 +559,8 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
     const d = Math.abs(ax - bx) < 0.5 ? `M${ax},${ay}V${by}`
       : w.twig ? `M${ax},${ay}V${by - 12}Q${ax},${by} ${ax + 12},${by}H${bx}`
       : `M${ax},${ay}C${ax},${ay + bend} ${bx},${by - bend} ${bx},${by}`
-    return <path key={w.to} d={d} className={`wire${w.branch && ax !== bx ? ' branch' : ''}${w.spawn ? ' spawn' : ''}`}/>
+    const g = byId.get(w.to)?.group
+    return <path key={w.to} d={d} data-group={g === byId.get(w.from)?.group ? g : undefined} className={`wire${w.branch && ax !== bx ? ' branch' : ''}${w.spawn ? ' spawn' : ''}`}/>
   })
 
   // citations: from the side of the citing card facing the cited one, to the cited card's facing side
@@ -577,33 +578,56 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
     const p = P(id), t = byId.get(id)
     if (!p || !t) return null
     const r = t.state !== 'normal' && t.state !== 'hit' ? 2.5 : p.twig ? 4 : t.kind === 'compact' ? 4 : 5
-    return <circle key={id} cx={p.x + DOT_X} cy={p.y + Math.min(p.h, CARD.line) / 2} r={r}
+    return <circle key={id} data-group={t.group} cx={p.x + DOT_X} cy={p.y + Math.min(p.h, CARD.line) / 2} r={r}
       className={`dot ${modelBadge(t.models[0])?.hue ?? 'none'} ${t.kind} st-${t.state}`} />
   })
 
   const [hx0, hx1] = xRange ? xRange.split(':').map(n => +n * LANE_W * 4) : [-Infinity, Infinity]
-  // Work: drag a column's title sideways; dropped on another's, it goes before or after it (which half)
-  const dragHead = (e: React.PointerEvent, group: string) => {
-    if (e.button !== 0) return
-    e.stopPropagation(); e.preventDefault()
-    const x0 = e.clientX, heads = [...(layer.current?.querySelectorAll<HTMLElement>(`.colhead[data-group="${CSS.escape(group)}"]`) ?? [])]
-    let moved = false
-    const move = (ev: PointerEvent) => {
-      const dx = ev.clientX - x0
-      if (Math.abs(dx) > 4) moved = true
-      for (const h of heads) { h.style.transform = `translateX(${dx / view.current.z}px)`; h.classList.add('dragging') }
+  // Work: drag a column's title sideways and the column comes along; as soon as the pointer is over
+  // another column, that one moves out of the way (the dragged one takes its place), as in any list
+  // that rearranges by drag. Everything of the dragged group is moved by one transform each frame:
+  // where the pointer wants it, less where the layout (tweening to the new order) has drawn it.
+  const colDrag = useRef<{ g: string; x0: number; col0: number; last: string | null; cx?: number } | null>(null)
+  const headLeft = (g: string) => {
+    const h = layer.current?.querySelector<HTMLElement>(`.colhead[data-group="${CSS.escape(g)}"]`)
+    return h ? parseFloat(h.style.left) : NaN
+  }
+  const applyDrag = (clientX?: number) => {
+    const d = colDrag.current, el = layer.current
+    if (!d || !el) return
+    if (clientX !== undefined) d.cx = clientX
+    const cx = d.cx ?? d.x0
+    const want = d.col0 + (cx - d.x0) / view.current.z, now = headLeft(d.g)
+    const dx = isNaN(now) ? 0 : want - now
+    for (const n of el.querySelectorAll<HTMLElement | SVGElement>(`[data-group="${CSS.escape(d.g)}"]`)) {
+      n.style.transform = `translateX(${dx}px)`
+      n.classList.add('dragging')
     }
-    const up = (ev: PointerEvent) => {
+  }
+  useLayoutEffect(() => { if (colDrag.current) applyDrag() })      // after each render (the order changed, a tween frame)
+  const dragHead = (e: React.PointerEvent, group: string) => {
+    if (e.button !== 0 || !onMoveGroup) return
+    e.stopPropagation(); e.preventDefault()
+    colDrag.current = { g: group, x0: e.clientX, col0: headLeft(group), last: null }
+    const move = (ev: PointerEvent) => {
+      const d = colDrag.current, h = host.current
+      if (!d || !h) return
+      applyDrag(ev.clientX)
+      // the column under the pointer (its place in the new layout), if another's: take its place
+      const v = view.current, wx = v.x + (ev.clientX - h.getBoundingClientRect().left) / v.z
+      const L = LR.current, mine = L.columns.filter(c => byId.get(c.root)?.group === group)
+      const over = L.columns.find(c => wx >= c.x && wx < c.x + c.lanes * LANE_W)
+      const og = over && byId.get(over.root)?.group
+      if (!over || !og || og === group) { d.last = null; return }
+      if (og === d.last) return
+      d.last = og
+      onMoveGroup(group, og, over.x > (mine[0]?.x ?? 0))
+    }
+    const up = () => {
       removeEventListener('pointermove', move); removeEventListener('pointerup', up)
-      for (const h of heads) { h.style.transform = ''; h.classList.remove('dragging') }
-      if (!moved) return
-      const over = document.elementsFromPoint(ev.clientX, ev.clientY).map(el => el.closest<HTMLElement>('.colhead')).find(h => h && h.dataset.group !== group)
-      // (or past the last/first: the column nearest the pointer along the row)
-      const target = over ?? [...(layer.current?.querySelectorAll<HTMLElement>('.colhead') ?? [])].filter(h => h.dataset.group !== group)
-        .map(h => ({ h, d: Math.abs(h.getBoundingClientRect().left + h.getBoundingClientRect().width / 2 - ev.clientX) })).sort((a, b) => a.d - b.d)[0]?.h
-      if (!target) return
-      const r = target.getBoundingClientRect()
-      onMoveGroup?.(group, target.dataset.group!, ev.clientX > r.left + r.width / 2)
+      const g = colDrag.current?.g
+      colDrag.current = null
+      if (g) for (const n of layer.current?.querySelectorAll<HTMLElement | SVGElement>(`[data-group="${CSS.escape(g)}"]`) ?? []) { n.style.transform = ''; n.classList.remove('dragging') }
     }
     addEventListener('pointermove', move); addEventListener('pointerup', up)
   }
@@ -630,37 +654,46 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
     if (!dirs) return null
     const colOf = new Map<string, number>()
     for (const c of L.columns) { const gr = byId.get(c.root)?.group; if (gr && !colOf.has(gr)) colOf.set(gr, colX(c) + DOT_X) }
-    const H = dirs.height
-    const cy = (d: number) => -(HEAD_H + 22 + (H - d) * DIR_ROW)
+    // each folder's row counts up from the headers by what is below it (a folder of documents just
+    // above them, its parent a row higher…), not down from the root: no long drop from a shallow
+    // folder to headers that deeper folders elsewhere pushed down
+    const rowOf = new Map<DirNode, number>()
+    const R = (n: DirNode): number => { const r = n.dirs.length ? 1 + Math.max(...n.dirs.map(R)) : 0; rowOf.set(n, r); return r }
+    R(dirs.tree)
+    const cyN = (n: DirNode) => -(HEAD_H + 22 + (rowOf.get(n) ?? 0) * DIR_ROW)
+    // only what is near the screen is drawn (a big library has hundreds of folders)
+    const [vx0, vx1] = xRange ? xRange.split(':').map(n => +n * LANE_W * 4) : [-Infinity, Infinity]
+    const near = (a: number, b: number) => b >= vx0 && a <= vx1
     const paths: React.ReactNode[] = [], labels: React.ReactNode[] = []
     // a bus under each label spanning what it holds, a drop to each chat's header and to each subfolder's
     // label. Labels slide along their span to stay on screen (placeDirs), and so do the stems and
     // drops that meet them.
     const place = (n: DirNode): [number, number] | undefined => {
-      const y = cy(n.depth) + DIR_LABEL / 2, yb = y + 12
+      const y = cyN(n) + DIR_LABEL / 2, yb = y + 12
       const spans: [number, number][] = []
       for (const d of n.dirs) {
         const sp = place(d)
         if (!sp) continue
         spans.push(sp)
         if (n.depth === 0) continue
-        const ky = cy(d.depth) - DIR_LABEL / 2
-        paths.push(<path key={`${n.path}>${d.path}`} className="dirwire" data-x0={sp[0]} data-x1={sp[1]} data-y={yb} data-yb={ky} d={`M${(sp[0] + sp[1]) / 2},${yb}V${ky}`} />)
+        const ky = cyN(d) - DIR_LABEL / 2
+        if (near(sp[0], sp[1])) paths.push(<path key={`${n.path}>${d.path}`} className="dirwire" data-x0={sp[0]} data-x1={sp[1]} data-y={yb} data-yb={ky} d={`M${(sp[0] + sp[1]) / 2},${yb}V${ky}`} />)
       }
       for (const g of n.groups) {
         const x = colOf.get(g)
         if (n.depth === 0) { if (x !== undefined) spans.push([x, x]); continue }
         if (x === undefined) continue
         spans.push([x, x])
-        paths.push(<path key={`${n.path}>${g}`} className="dirwire" d={`M${x},${yb}V${-HEAD_H - 2}`} />)
+        if (near(x, x)) paths.push(<path key={`${n.path}>${g}`} className="dirwire" d={`M${x},${yb}V${-HEAD_H - 2}`} />)
       }
       if (!spans.length) return undefined
       if (n.depth === 0) return [Math.min(...spans.map(s => s[0])), Math.max(...spans.map(s => s[1]))]
       const x0 = Math.min(...spans.map(s => s[0])), x1 = Math.max(...spans.map(s => s[1])), x = (x0 + x1) / 2
-      if (x1 > x0) paths.push(<path key={`${n.path}=`} className="dirwire" d={`M${x0},${yb}H${x1}`} />)
+      if (!near(x0, x1)) return [x0, x1]
+      if (x1 > x0) paths.push(<path key={`${n.path}=`} className="dirwire" d={`M${Math.max(x0, vx0)},${yb}H${Math.min(x1, vx1)}`} />)
       paths.push(<path key={`${n.path}|`} className="dirwire" data-x0={x0} data-x1={x1} data-y={y} data-yb={yb} d={`M${x},${y}V${yb}`} />)
       labels.push(
-        <div key={n.path} className={`dirlabel${n.depth === 0 ? ' top' : ''}`} data-x0={x0} data-x1={x1} style={{ left: x, top: `calc(var(--hs) * ${cy(n.depth)}px)` }}>
+        <div key={n.path} className={`dirlabel${n.depth === 0 ? ' top' : ''}`} data-x0={x0} data-x1={x1} style={{ left: x, top: `calc(var(--hs) * ${cyN(n)}px)` }}>
           <button title={`${n.path}\nclick: show only the chats in this folder`} onClick={() => onDir?.(n.path)}>{n.name}</button>
         </div>)
       return [x0, x1]
@@ -825,7 +858,7 @@ function Card({ t, x, y, twig, band, settings, parent, sel, hovered, commits, on
     onOpen(t, { mode: 'full', focus, from: el.getBoundingClientRect() })
   }
   return (
-    <div className={`card ${t.kind} st-${t.state}${t.inferred ? ' inferred' : ''}${twig ? ' twig' : ''}${sel ? ' sel' : ''}`} data-id={t.id}
+    <div className={`card ${t.kind} st-${t.state}${t.inferred ? ' inferred' : ''}${twig ? ' twig' : ''}${sel ? ' sel' : ''}`} data-id={t.id} data-group={t.group}
       style={{ left: x, top: y, height: t.h, width: w }}
       onMouseEnter={e => onHover((e.currentTarget as HTMLElement).getBoundingClientRect())}
       onMouseMove={e => { if (!hovered && (e.movementX || e.movementY)) onHover((e.currentTarget as HTMLElement).getBoundingClientRect()) }}

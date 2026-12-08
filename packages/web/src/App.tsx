@@ -126,6 +126,17 @@ export function App() {
   // the open chat's title bar sits in the top bar, between the search and the buttons
   const [barSlot, setBarSlot] = useState<HTMLDivElement | null>(null)
   const canvas = useRef<CanvasApi | null>(null)
+  const toggleListRef = useRef(() => {})
+  useEffect(() => {                                  // b, on the canvas: the file list, shown or hidden
+    const k = (e: KeyboardEvent) => {
+      if (e.key !== 'b' || e.metaKey || e.ctrlKey || e.altKey || e.repeat) return
+      const t = e.target as HTMLElement | null
+      if (t?.closest?.('input, textarea, select, [contenteditable], .cm-editor') || document.querySelector('.chatview.full')) return
+      e.preventDefault(); toggleListRef.current()
+    }
+    addEventListener('keydown', k)
+    return () => removeEventListener('keydown', k)
+  }, [])
   useEffect(() => {                                  // ⌘F / Ctrl-F: our search, not the browser's find bar
     const k = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 'f' || e.shiftKey || e.altKey) return
@@ -256,9 +267,9 @@ export function App() {
     if (!root || !g) return undefined
     const last = new Map<string, string>()
     for (const t of items) if (t.last_ts > (last.get(t.group) ?? '')) last.set(t.group, t.last_ts)
-    // a document alone in a Zotero storage/<KEY>/ folder hangs off storage/ (a folder per PDF says
-    // nothing); Work: the columns in the order they were opened (or dragged to)
-    return dirTree([...last].map(([group, l]) => ({ group, cwd: cwdOf.get(group), last: l })), root, gr => isDoc.has(gr) && /\/storage\/[A-Z0-9]{8}$/.test(cwdOf.get(gr) ?? ''),
+    // every folder shown as it is (a chain of empty ones as one, a/b/c); Work: the columns in the order
+    // they were opened (or dragged to)
+    return dirTree([...last].map(([group, l]) => ({ group, cwd: cwdOf.get(group), last: l })), root, false,
       work ? new Map(openList.map((gr, i) => [gr, i])) : undefined)
   }, [items, root, cwdOf, g, isDoc, work, openList])
   const shownRepos = useMemo(() => repos.filter(r => r.groups.some(inRoot)), [repos, inRoot])
@@ -278,6 +289,7 @@ export function App() {
   // the list sidebar (left): the workspace's chats, or its files
   const [listOn, setListOn] = useState(() => localStorage.getItem('pt.list') === '1')
   const toggleList = () => setListOn(v => { localStorage.setItem('pt.list', v ? '0' : '1'); return !v })
+  toggleListRef.current = toggleList
   // Work: the workspace's kept canvas, read when it opens (none kept: nothing open, the file list shown)
   useEffect(() => {
     if (!started || !work || !root) return
@@ -435,7 +447,7 @@ export function App() {
       <div className="panes" ref={panes} style={{ '--split': `${splitAt * 100}%` } as React.CSSProperties}>
       <div className="topbar">
           <div className="hud">
-            <button className={`round small${listOn ? ' on' : ''}`} title={work || docs ? 'Files (and the chats in each folder)' : 'All chats in the workspace'} onClick={toggleList}>
+            <button className={`round small${listOn ? ' on' : ''}`} title={`${work || docs ? 'Files (and the chats in each folder)' : 'All chats in the workspace'} (b)`} onClick={toggleList}>
               <svg viewBox="0 0 24 24" width="17" height="17"><path d="M3.5 7.2c0-1 .8-1.7 1.7-1.7h4.1l2 2.2h7.5c1 0 1.7.8 1.7 1.7v8.4c0 1-.8 1.7-1.7 1.7H5.2c-1 0-1.7-.8-1.7-1.7z" /></svg>
             </button>
             <div className={`searchbox${q ? ' has-q' : ''}`}>
@@ -452,12 +464,10 @@ export function App() {
               {q && <button className="clear" title="Clear (Esc)" onClick={() => setQ('')}>×</button>}
               {!work && !inChat && <KindFilter kinds={kinds} set={setKinds} />}
             </div>
+            {!inChat && <ModeSwitch mode={wmode} set={setWmode} />}
           </div>
           <div className="tb-mid" ref={setBarSlot}>
-            {!open || open.mode !== 'full' ? <div className="tb-ws">
-              <ModeSwitch mode={wmode} set={setWmode} />
-              <RootPicker root={root} home={home} docs={!work && kinds.has('pdf')} cwds={[...cwdOf.values()]} onPick={pickRoot} onNew={setNewIn} />
-            </div> : null}
+            {!open || open.mode !== 'full' ? <RootPicker root={root} home={home} docs={!work && kinds.has('pdf')} cwds={[...cwdOf.values()]} onPick={pickRoot} onNew={setNewIn} /> : null}
           </div>
           <div className="corner">
             {open && <button className={`round${zen ? ' on' : ''}`} title="Zen mode: the chrome slides away (back at the top edge), no wires" onClick={() => setZen(z => !z)}>
