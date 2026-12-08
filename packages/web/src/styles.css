@@ -8,12 +8,36 @@
 html, body, #root { margin: 0; height: 100%; overflow: hidden; background: var(--bg); }
 .boot { padding: 40px; color: var(--muted); }
 .app { display: flex; height: 100%; }
+.panes { position: relative; flex: 1; min-width: 0; height: 100%; display: flex; overflow: hidden; container: stage / inline-size; }
 .stage { position: relative; flex: 1; min-width: 0; height: 100%; overflow: hidden; }
 button { font: inherit; border: 1px solid var(--line); background: #fff; border-radius: 6px; padding: 2px 8px; cursor: pointer; color: var(--ink); }
 button:hover { background: #f0eee9; }
 
 /* ---- hud: search (top left), round buttons (top right), settings ---- */
-.hud { position: absolute; z-index: 40; left: 12px; top: 10px; display: flex; gap: 12px; align-items: center; white-space: nowrap; }
+/* the one top bar: search (left), the open chat's title (middle), round buttons (right). Over the canvas
+   it floats (no background); split, it runs across both halves, opaque, with the halves below it */
+.topbar { position: absolute; z-index: 40; left: 0; right: 0; top: 0; height: 56px; padding: 0 12px; display: flex; align-items: center; gap: 14px; pointer-events: none; }
+.topbar > * { pointer-events: auto; }
+.app.split .topbar { background: var(--bg); border-bottom: 1px solid var(--line); pointer-events: auto; }
+.app.split .panes { padding-top: 56px; transition: padding-top .35s ease; }
+.app.split.zen:not(.peek) .panes { padding-top: 0; }
+.app.split .searchbox, .app.split .round { box-shadow: none; }
+.hud { display: flex; gap: 12px; align-items: center; white-space: nowrap; flex: none; }
+.tb-mid { flex: 1; min-width: 0; display: flex; justify-content: center; }
+.tb-mid:empty { pointer-events: none; }
+/* the workspace's path: in the middle of the bar's free space, its folder browser hanging below */
+.tb-mid .rootpick { position: relative; left: auto; top: auto; transform: none; min-width: 0; max-width: 100%; }
+.tb-mid .rootpane { position: absolute; top: 100%; left: 50%; transform: translateX(-50%); }
+.tb-mid .rp-head { min-width: 0; max-width: 100%; }
+.tb-mid .rootpath { max-width: 100%; min-width: 0; }
+.tb-mid .chat-bar { position: static; margin: 0; width: min(820px, 100%); min-height: 36px; padding: 4px 8px 4px 14px; transition: opacity .15s; }
+.tb-mid .chat-bar.phase-enter, .tb-mid .chat-bar.phase-exit { opacity: 0; }
+/* the line between the halves: drag it */
+.splitter { position: absolute; z-index: 30; top: 56px; bottom: 0; left: var(--split, 50%); width: 10px; margin-left: -5px; cursor: col-resize; }
+.splitter:hover, body.resizing .splitter { background: linear-gradient(to right, transparent 4px, var(--accent) 4px, var(--accent) 6px, transparent 6px); }
+.app.zen:not(.peek) .splitter { top: 0; }
+body.resizing { cursor: col-resize; user-select: none; }
+body.resizing iframe, body.resizing canvas { pointer-events: none; }
 .searchbox { display: flex; align-items: center; gap: 6px; background: rgba(255,255,255,.94); backdrop-filter: blur(8px);
              border: 1px solid var(--line); border-radius: 18px; padding: 4px 10px; box-shadow: 0 2px 10px rgba(0,0,0,.06); }
 .searchbox input { border: 0; outline: 0; background: none; font: inherit; font-size: 13.5px; width: 260px; }
@@ -23,7 +47,7 @@ button:hover { background: #f0eee9; }
 .searchbox .clear { border: 0; background: none; padding: 0 2px; color: var(--muted); font-size: 16px; line-height: 1; }
 .stats { color: var(--muted); font-size: 12px; background: rgba(246,245,242,.85); padding: 2px 6px; border-radius: 6px; }
 .split .stats { display: none; }
-.corner { position: absolute; z-index: 40; right: 12px; top: 10px; display: flex; gap: 8px; }
+.corner { display: flex; gap: 8px; flex: none; }
 .round { width: 36px; height: 36px; border-radius: 50%; padding: 0; display: grid; place-items: center; background: rgba(255,255,255,.94);
          box-shadow: 0 2px 10px rgba(0,0,0,.08); }
 .round svg { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; }
@@ -147,7 +171,7 @@ button:hover { background: #f0eee9; }
 /* ---- chat: the node tree, zoomed all the way in ---- */
 .chatview { position: absolute; inset: 0; z-index: 20; overflow: hidden; }
 .chat-scroll { position: absolute; inset: 0; overflow-y: auto; overflow-x: hidden; }
-.chatview.half { position: relative; width: 50%; flex: none; height: 100%; border-right: 1px solid var(--line);
+.chatview.half { position: relative; width: var(--split, 50%); flex: none; height: 100%; border-right: 1px solid var(--line);
                  background: var(--bg) radial-gradient(circle, var(--grid) 1.1px, transparent 1.6px) 0 0 / 24px 24px; }
 .chat-content { position: relative; min-height: 100%; padding: 52px 0 50vh; transition: opacity .2s; }
 .chatview.phase-enter .chat-content, .chatview.phase-exit .chat-content,
@@ -383,7 +407,6 @@ button:hover { background: #f0eee9; }
 .rootpath { border: 0; background: none; color: var(--muted); font: inherit; font-size: 12.5px; padding: 2px 6px; cursor: pointer; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .rootpath { max-width: max(110px, calc(100vw - 800px)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; }   /* a long path: its end shows */
 .rootpath > bdi { direction: ltr; }
-.split .rootpick { left: auto; right: 190px; transform: none; align-items: flex-end; }   /* a narrow canvas: beside the buttons, clear of the search */
 .rootpath:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
 .rootpane { margin-top: 6px; width: 340px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 10px 30px rgba(0,0,0,.14);
             display: flex; flex-direction: column; overflow: hidden; }
@@ -414,7 +437,7 @@ button:hover { background: #f0eee9; }
 .dirlabel button:hover { background: #ebe8e1; color: var(--ink); }
 
 /* the folder tree and column titles, stuck to the top while the trees scroll beneath */
-.sticktop { position: absolute; left: 0; top: 0; width: 0; height: 0; will-change: transform; }
+.sticktop { position: absolute; z-index: 10; left: 0; top: 0; width: 0; height: 0; will-change: transform; }   /* over everything in the canvas, wires and hovered cards too */
 .stickfade { position: absolute; pointer-events: none; opacity: 0; transition: opacity .15s;
              background: linear-gradient(to bottom, var(--bg) 0, var(--bg) calc(100% - 46px / var(--z, 1)), rgba(246,245,242,0)); }
 .sticktop.stuck .stickfade { opacity: 1; }
@@ -619,11 +642,11 @@ span.src-el > .src-bar { top: -24px; right: auto; left: 0; }
 /* ---- zen mode (full screen): the chrome slides up (back while the mouse is at the top), the
    background darkens, no spine or wires (a passage's tether returns on hover), the minimap as lines ---- */
 .zen-ic { stroke-width: unset !important; }
-.hud, .corner, .chatview.full .chat-bar { transition: transform .35s ease, opacity .35s ease; }
-.app.zen:not(.peek) .hud, .app.zen:not(.peek) .corner { transform: translateY(-70px); opacity: 0; }
-.app.zen:not(.peek) .chatview.full .chat-bar { transform: translateY(-80px); opacity: 0; pointer-events: none; }
+.topbar { transition: transform .35s ease, opacity .35s ease; }
+.app.zen:not(.peek) .topbar { transform: translateY(-70px); opacity: 0; pointer-events: none; }
+.app.zen:not(.peek) .topbar > * { pointer-events: none; }
 .chatview { transition: background-color .4s; }
-.app.zen .chatview.full { background: #e6e4de; }
+.app.zen .chatview.full, .app.zen .chatview.half { background-color: #e6e4de; }
 .chatview.zen .chat-wires path, .chatview.zen .chat-wires circle, .chatview.zen .blabel { opacity: 0; transition: opacity .3s; pointer-events: none; }
 .chatview.zen .chat-wires .wire.tether.on { opacity: 1; }
 .chatview .chat-wires path, .chatview .chat-wires circle { transition: opacity .3s; }
@@ -702,7 +725,6 @@ span.src-el > .src-bar { top: -24px; right: auto; left: 0; }
 
 /* the search box gives way in a narrow canvas: shorter, then no count, then only its icon, which opens
    it (over whatever is beside it) on a click */
-.stage { container: stage / inline-size; }
 .searchbox .glass { cursor: pointer; }
 .searchbox input { transition: width .15s; }
 @container stage (max-width: 1250px) { .searchbox input { width: 180px; } .searchbox:has(.count) input { width: 130px; } }
@@ -740,7 +762,7 @@ span.src-el > .src-bar { top: -24px; right: auto; left: 0; }
 .lnone { color: var(--muted); font-size: 12.5px; padding: 8px 10px; }
 
 /* citations (documents): a dashed wire from the citing page to the cited document */
-.wires.cites { pointer-events: none; z-index: 2; }
+.wires.cites { pointer-events: none; }
 .wires .cite path { fill: none; stroke: #b8741f; stroke-width: 2.2; stroke-dasharray: 7 5; opacity: .9; vector-effect: non-scaling-stroke; }
 .wires .cite circle { fill: #c08a3e; opacity: .85; }
 .rvis .vimg { object-fit: cover; }   /* the minimap: crop a slight mismatch rather than show bars */
@@ -750,7 +772,7 @@ span.src-el > .src-bar { top: -24px; right: auto; left: 0; }
 .sticky[data-miss] > * { visibility: hidden; }
 
 /* split: a second chat over the canvas, beside the one in the left half */
-.sidepane { position: absolute; inset: 54px 0 0 0; z-index: 35; background: var(--bg); border-top: 1px solid var(--line); }
+.sidepane { position: absolute; inset: 0; z-index: 35; background: var(--bg); }
 .sidepane .chatview.half { width: 100%; border-right: 0; }
 .bline-row { display: flex; align-items: center; gap: 4px; margin: -4px 0 18px 20%; }
 .bline-row .bline { flex: 1; min-width: 0; width: auto; margin: 0; }
@@ -797,3 +819,7 @@ span.src-el > .src-bar { top: -24px; right: auto; left: 0; }
 /* what a fork was given besides its prompt: a document (and the passage), or the conversation above */
 .seed-chip { margin: 0 0 8px; padding: 7px 10px; border-radius: 8px; background: rgba(0,0,0,.035); border: 1px solid var(--line); font-size: 12.5px; line-height: 1.45; color: var(--muted); }
 .seed-chip b { color: inherit; font-weight: 600; }
+
+/* split: what sat under the floating top bar now starts at the halves' top */
+.app.split .stage .newchat { top: 10px; }
+.app.split .stage .diffview, .app.split .stage .scrubber { top: 8px; }

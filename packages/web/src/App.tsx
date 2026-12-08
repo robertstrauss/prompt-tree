@@ -103,12 +103,27 @@ export function App() {
   const [chatTime, setChatTime] = useState<CanvasApi | null>(null)   // a chat's times, for the git sidebar in timeline mode
   const chatTimeRef = useMemo(() => ({ current: chatTime }), [chatTime])
   const [peek, setPeek] = useState(false)             // zen: the mouse is at the top, the chrome is back
+  const zenOn = zen && !!open                         // zen is for reading: any chat or document open, full or split
   useEffect(() => {
-    if (!zen) { setPeek(false); return }
+    if (!zenOn) { setPeek(false); return }
     const m = (e: MouseEvent) => setPeek(p => (e.clientY < (p ? 64 : 28)))
     addEventListener('mousemove', m)
     return () => removeEventListener('mousemove', m)
-  }, [zen])
+  }, [zenOn])
+  // split: where the line between the halves is (a fraction of the width), dragged; double-click: the middle
+  const panes = useRef<HTMLDivElement>(null)
+  const [splitAt, setSplitAt] = useState(() => Math.min(0.8, Math.max(0.2, +(localStorage.getItem('pt.splitAt') ?? '') || 0.5)))
+  useEffect(() => { localStorage.setItem('pt.splitAt', String(splitAt)) }, [splitAt])
+  const dragSplit = (e: React.PointerEvent) => {
+    e.preventDefault()
+    const r = panes.current!.getBoundingClientRect()
+    const move = (ev: PointerEvent) => setSplitAt(Math.min(0.8, Math.max(0.2, (ev.clientX - r.left) / r.width)))
+    const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); document.body.classList.remove('resizing') }
+    addEventListener('pointermove', move); addEventListener('pointerup', up)
+    document.body.classList.add('resizing')
+  }
+  // the open chat's title bar sits in the top bar, between the search and the buttons
+  const [barSlot, setBarSlot] = useState<HTMLDivElement | null>(null)
   const canvas = useRef<CanvasApi | null>(null)
   // git sidebar: repositories, the one shown (followed or pinned), its commits, an open diff
   const [repos, setRepos] = useState<Repo[]>([])
@@ -324,95 +339,101 @@ export function App() {
   const conversations = new Set(items.map(t => t.group)).size
   const chat = open && (
     <ChatView key={open.key} doc={isDoc.has(open.turn.group)} turn={open.turn} focus={open.focus} from={open.from} mode={open.mode} compose={open.compose} title={g.trees.find(t => t.id === open.turn.group)?.title} turnsById={turnsById} kids={kids} titleOf={titleOf}
-      settings={settings} onOpen={onOpen} zoomCanvas={zoomCanvas} onLeave={onLeave} onClosed={onClosed} onSent={onSent} onRefresh={onRefresh} find={find} zen={zen && inChat} onTimeApi={setChatTime}
+      settings={settings} onOpen={onOpen} zoomCanvas={zoomCanvas} onLeave={onLeave} onClosed={onClosed} onSent={onSent} onRefresh={onRefresh} find={find} zen={zenOn} onTimeApi={setChatTime} barSlot={barSlot}
       onSplit={splitFrom(false)} noEsc={split} />
   )
   const sideChat = split && side && (
     <div className="sidepane">
       <ChatView key={side.key} doc={isDoc.has(side.turn.group)} turn={side.turn} focus={side.focus} mode="half" title={g.trees.find(t => t.id === side.turn.group)?.title} turnsById={turnsById} kids={kids} titleOf={titleOf}
-        settings={settings} zoomCanvas={zoomCanvas} onLeave={() => {}} onClosed={() => setSide(null)} onRefresh={onRefresh}
+        settings={settings} zen={zenOn} zoomCanvas={zoomCanvas} onLeave={() => {}} onClosed={() => setSide(null)} onRefresh={onRefresh}
         onOpen={(t, o) => (o.mode === 'full' ? (setSide(null), onOpen(t, o)) : setSide({ ...o, turn: t, key: ++openKey.current }))}
         onSent={turnId => getGraph().then(ng => { setG(ng); const t = ng.turns.find(x => x.id === turnId); if (t) setSide(o => o && { ...o, turn: t, focus: t.last, key: ++openKey.current }) }, () => {})}
         onSplit={splitFrom(true)} />
     </div>
   )
   return (
-    <div className={`app${open?.mode === 'half' ? ' split' : ''}${split ? ' split2' : ''}${gitOn ? ' git' : ''}${zen && inChat ? ` zen${peek ? ' peek' : ''}` : ''}`}>
+    <div className={`app${open?.mode === 'half' ? ' split' : ''}${split ? ' split2' : ''}${gitOn ? ' git' : ''}${zenOn ? ` zen${peek ? ' peek' : ''}` : ''}`}>
       {listOn && <ListSidebar docs={docs} root={root} home={home} items={items} trees={g.trees} openGroup={open?.turn.group}
         onOpen={openGroup} onClose={toggleList} />}
+      <div className="panes" ref={panes} style={{ '--split': `${splitAt * 100}%` } as React.CSSProperties}>
+      <div className="topbar">
+          <div className="hud">
+            <button className={`round small${listOn ? ' on' : ''}`} title={docs ? 'Files' : 'All chats in the workspace'} onClick={toggleList}>
+              <svg viewBox="0 0 24 24" width="17" height="17"><path d="M8.5 6.5h11M8.5 12h11M8.5 17.5h11" /><circle cx="4.6" cy="6.5" r=".9" /><circle cx="4.6" cy="12" r=".9" /><circle cx="4.6" cy="17.5" r=".9" /></svg>
+            </button>
+            <div className={`searchbox${q ? ' has-q' : ''}`}>
+              <span className="glass" title="Search" onMouseDown={e => { e.preventDefault(); (e.currentTarget.nextElementSibling as HTMLInputElement)?.focus() }}>⌕</span>
+              <input value={q} placeholder={inChat ? "Search this chat" : docs ? "Search documents" : "Search all chats"} spellCheck={false}
+                onChange={e => setQ(e.target.value)}
+                onKeyDown={e => {
+                  if (e.key === 'Escape') { setQ(''); (e.target as HTMLInputElement).blur() }
+                  if (e.key === 'Enter') jump(e.shiftKey ? -1 : 1)
+                }} />
+              {hits && <span className="count" title={semanticNote(hits.semantic)}>{chatHits ? (chatHits.length ? `${chatHits.length} ${unit}` : 'no matches') : hits.list.length ? `${hitAt >= 0 ? `${hitAt + 1} / ` : ''}${hits.list.length} ${unit}` : 'no matches'}
+                <span className={`sem${hits.semantic && !hits.semantic.error ? ' on' : ''}`}>{hits.semantic ? (hits.semantic.error ? '≈ !' : hits.semantic.done < hits.semantic.total ? `≈ ${Math.floor(100 * hits.semantic.done / hits.semantic.total)} %` : '≈') : ''}</span></span>}
+              {!hits && !inChat && <span className="count" title="What the canvas shows">{reading ? `reading ${reading.name} (${reading.done + 1} / ${reading.total}) · ` : ''}{conversations} {docs ? (conversations === 1 ? 'document' : 'documents') : (conversations === 1 ? 'conversation' : 'conversations')} · {items.filter(t => (t.kind as string) !== 'draft').length} {unit}</span>}
+              {q && <button className="clear" title="Clear (Esc)" onClick={() => setQ('')}>×</button>}
+            </div>
+            {!inChat && <select className="viewpick" value={view} onChange={e => setView(e.target.value as 'chats' | 'documents')} title="Chats, or documents (the PDFs under the workspace)">
+              <option value="chats">Chats</option><option value="documents">Documents</option>
+            </select>}
+          </div>
+          <div className="tb-mid" ref={setBarSlot}>
+            {!open || open.mode !== 'full' ? <RootPicker root={root} home={home} docs={docs} cwds={[...cwdOf.values()]} onPick={pickRoot} onNew={setNewIn} /> : null}
+          </div>
+          <div className="corner">
+            {open && <button className={`round${zen ? ' on' : ''}`} title="Zen mode: the chrome slides away (back at the top edge), no wires" onClick={() => setZen(z => !z)}>
+              <svg viewBox="0 0 24 24" width="18" height="18" className="zen-ic"><circle cx="12" cy="12" r="9" strokeWidth="2.2" /><circle cx="12" cy="12" r="5.6" strokeWidth="1.4" /><circle cx="12" cy="12" r="2.4" strokeWidth=".8" /></svg>
+            </button>}
+            <button className={`round${settings.gitSidebar ? ' on' : ''}`} title="Git history" onClick={() => set('gitSidebar', !settings.gitSidebar)}>
+              <svg viewBox="0 0 24 24" width="18" height="18"><circle cx="7" cy="5.5" r="2" /><circle cx="7" cy="18.5" r="2" /><circle cx="17" cy="8.5" r="2" /><path d="M7 7.5v9M17 10.5c0 4-10 2.5-10 6" /></svg>
+            </button>
+            <button className={`round${settings.timeline ? ' on' : ''}`} title="Show timestamp ruler" onClick={() => set('timeline', !settings.timeline)}>
+              <svg viewBox="0 0 24 24" width="18" height="18"><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" /></svg>
+            </button>
+            <button ref={settingsButton} className={`round${showSettings ? ' on' : ''}`} title="Settings" onClick={() => setShowSettings(s => !s)}>
+              <svg viewBox="0 0 24 24" width="19" height="19"><path d={GEAR} /><circle cx="12" cy="12" r="3.2" /></svg>
+            </button>
+          </div>
+          {showSettings && (
+            <div className="settings" ref={settingsPane}>
+              <div className="settings-head"><b>Settings</b>
+                <button className={`theme${settings.dark ? ' dark' : ''}`} role="switch" aria-checked={settings.dark} title={settings.dark ? 'Dark mode (click for light)' : 'Light mode (click for dark)'}
+                  onClick={() => set('dark', !settings.dark)}>{SUN}{MOON}<span className="tknob" /></button>
+              </div>
+              <div className="seg-row"><span className="slabel">New prompts</span><DefaultNew value={settings.defaultNew} set={v => set('defaultNew', v)} /></div>
+              {flag('expandCompacted')}
+              {flag('subagents')}
+              {docs && flag('citations')}
+              <div className="settings-sec">Appearance</div>
+              <div className="seg-row"><span className="slabel">Minimap density</span>
+                <span className="seg">{([[false, 'Compact'], [true, 'Big visuals']] as const).map(([v, l]) =>
+                  <button key={l} className={settings.railVisuals === v ? 'on' : ''} onClick={() => set('railVisuals', v)}>{l}</button>)}</span>
+              </div>
+              {flag('hoverPreview')}
+              {flag('dotGrid')}
+              {flag('previews')}
+              {settings.previews && <div className="kinds">
+                {KINDS.map(k => <label key={k.key}><input type="checkbox" checked={settings[k.key]} onChange={e => set(k.key, e.target.checked)} />{k.label}</label>)}
+              </div>}
+              <details className="advanced" onToggle={e => setConnOpen((e.currentTarget as HTMLDetailsElement).open)}>
+                <summary>Connections</summary>
+                {connOpen && <Connections />}
+              </details>
+              <details className="advanced">
+                <summary>Advanced</summary>
+                {LABELS.filter(l => l.advanced).map(l => <Switch key={l.key} label={l.label} hint={l.hint} on={settings[l.key]} set={v => set(l.key, v)} />)}
+              </details>
+              <div className="shint keys">scroll to pan · pinch or ⌘-scroll to zoom · zoom into a card to enter it · pinch out, Esc or click the background to leave · f to fit · 1 for 100 %</div>
+            </div>
+          )}
+      </div>
       {open?.mode === 'half' && chat}
+      {open?.mode === 'half' && <div className="splitter" title="Drag to resize; double-click for half and half" onPointerDown={dragSplit} onDoubleClick={() => setSplitAt(0.5)} />}
       <div className="stage">
-        <div className="hud">
-          <button className={`round small${listOn ? ' on' : ''}`} title={docs ? 'Files' : 'All chats in the workspace'} onClick={toggleList}>
-            <svg viewBox="0 0 24 24" width="17" height="17"><path d="M8.5 6.5h11M8.5 12h11M8.5 17.5h11" /><circle cx="4.6" cy="6.5" r=".9" /><circle cx="4.6" cy="12" r=".9" /><circle cx="4.6" cy="17.5" r=".9" /></svg>
-          </button>
-          <div className={`searchbox${q ? ' has-q' : ''}`}>
-            <span className="glass" title="Search" onMouseDown={e => { e.preventDefault(); (e.currentTarget.nextElementSibling as HTMLInputElement)?.focus() }}>⌕</span>
-            <input value={q} placeholder={inChat ? "Search this chat" : docs ? "Search documents" : "Search all chats"} spellCheck={false}
-              onChange={e => setQ(e.target.value)}
-              onKeyDown={e => {
-                if (e.key === 'Escape') { setQ(''); (e.target as HTMLInputElement).blur() }
-                if (e.key === 'Enter') jump(e.shiftKey ? -1 : 1)
-              }} />
-            {hits && <span className="count" title={semanticNote(hits.semantic)}>{chatHits ? (chatHits.length ? `${chatHits.length} ${unit}` : 'no matches') : hits.list.length ? `${hitAt >= 0 ? `${hitAt + 1} / ` : ''}${hits.list.length} ${unit}` : 'no matches'}
-              <span className={`sem${hits.semantic && !hits.semantic.error ? ' on' : ''}`}>{hits.semantic ? (hits.semantic.error ? '≈ !' : hits.semantic.done < hits.semantic.total ? `≈ ${Math.floor(100 * hits.semantic.done / hits.semantic.total)} %` : '≈') : ''}</span></span>}
-            {!hits && !inChat && <span className="count" title="What the canvas shows">{reading ? `reading ${reading.name} (${reading.done + 1} / ${reading.total}) · ` : ''}{conversations} {docs ? (conversations === 1 ? 'document' : 'documents') : (conversations === 1 ? 'conversation' : 'conversations')} · {items.filter(t => (t.kind as string) !== 'draft').length} {unit}</span>}
-            {q && <button className="clear" title="Clear (Esc)" onClick={() => setQ('')}>×</button>}
-          </div>
-          {!inChat && <select className="viewpick" value={view} onChange={e => setView(e.target.value as 'chats' | 'documents')} title="Chats, or documents (the PDFs under the workspace)">
-            <option value="chats">Chats</option><option value="documents">Documents</option>
-          </select>}
-        </div>
-        <div className="corner">
-          {inChat && <button className={`round${zen ? ' on' : ''}`} title="zen mode" onClick={() => setZen(z => !z)}>
-            <svg viewBox="0 0 24 24" width="18" height="18" className="zen-ic"><circle cx="12" cy="12" r="9" strokeWidth="2.2" /><circle cx="12" cy="12" r="5.6" strokeWidth="1.4" /><circle cx="12" cy="12" r="2.4" strokeWidth=".8" /></svg>
-          </button>}
-          <button className={`round${settings.gitSidebar ? ' on' : ''}`} title="Git history" onClick={() => set('gitSidebar', !settings.gitSidebar)}>
-            <svg viewBox="0 0 24 24" width="18" height="18"><circle cx="7" cy="5.5" r="2" /><circle cx="7" cy="18.5" r="2" /><circle cx="17" cy="8.5" r="2" /><path d="M7 7.5v9M17 10.5c0 4-10 2.5-10 6" /></svg>
-          </button>
-          <button className={`round${settings.timeline ? ' on' : ''}`} title="Show timestamp ruler" onClick={() => set('timeline', !settings.timeline)}>
-            <svg viewBox="0 0 24 24" width="18" height="18"><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" /></svg>
-          </button>
-          <button ref={settingsButton} className={`round${showSettings ? ' on' : ''}`} title="Settings" onClick={() => setShowSettings(s => !s)}>
-            <svg viewBox="0 0 24 24" width="19" height="19"><path d={GEAR} /><circle cx="12" cy="12" r="3.2" /></svg>
-          </button>
-        </div>
-        {showSettings && (
-          <div className="settings" ref={settingsPane}>
-            <div className="settings-head"><b>Settings</b>
-              <button className={`theme${settings.dark ? ' dark' : ''}`} role="switch" aria-checked={settings.dark} title={settings.dark ? 'Dark mode (click for light)' : 'Light mode (click for dark)'}
-                onClick={() => set('dark', !settings.dark)}>{SUN}{MOON}<span className="tknob" /></button>
-            </div>
-            <div className="seg-row"><span className="slabel">New prompts</span><DefaultNew value={settings.defaultNew} set={v => set('defaultNew', v)} /></div>
-            {flag('expandCompacted')}
-            {flag('subagents')}
-            {docs && flag('citations')}
-            <div className="settings-sec">Appearance</div>
-            <div className="seg-row"><span className="slabel">Minimap density</span>
-              <span className="seg">{([[false, 'Compact'], [true, 'Big visuals']] as const).map(([v, l]) =>
-                <button key={l} className={settings.railVisuals === v ? 'on' : ''} onClick={() => set('railVisuals', v)}>{l}</button>)}</span>
-            </div>
-            {flag('hoverPreview')}
-            {flag('dotGrid')}
-            {flag('previews')}
-            {settings.previews && <div className="kinds">
-              {KINDS.map(k => <label key={k.key}><input type="checkbox" checked={settings[k.key]} onChange={e => set(k.key, e.target.checked)} />{k.label}</label>)}
-            </div>}
-            <details className="advanced" onToggle={e => setConnOpen((e.currentTarget as HTMLDetailsElement).open)}>
-              <summary>Connections</summary>
-              {connOpen && <Connections />}
-            </details>
-            <details className="advanced">
-              <summary>Advanced</summary>
-              {LABELS.filter(l => l.advanced).map(l => <Switch key={l.key} label={l.label} hint={l.hint} on={settings[l.key]} set={v => set(l.key, v)} />)}
-            </details>
-            <div className="shint keys">scroll to pan · pinch or ⌘-scroll to zoom · zoom into a card to enter it · pinch out, Esc or click the background to leave · f to fit · 1 for 100 %</div>
-          </div>
-        )}
         <Canvas scope={`${view}:${root}`} items={items} extraStamps={gitStamps} commitsByTurn={commitsByTurn} onCommit={openDiff} trees={g.trees} settings={settings} selected={open?.turn.id} entered={entered} api={canvas}
-          onOpen={openFromOutside} onFold={onFold} dirs={dirs} onDir={pickRoot} cites={cites} />
+          onOpen={openFromOutside} onFold={onFold} dirs={dirs} onDir={pickRoot} cites={cites} topPad={open?.mode === 'half' ? 6 : 58} />
         {sideChat}
-        {!open || open.mode !== 'full' ? <RootPicker root={root} home={home} docs={docs} cwds={[...cwdOf.values()]} onPick={pickRoot} onNew={setNewIn} /> : null}
         {newIn !== null && (!open || open.mode !== 'full') && <NewChat key={newIn + view} dir={newIn} home={home} doc={docs} onClose={() => setNewIn(null)}
           onStarted={turn => getGraph().then(ng => {
             setG(ng); setNewIn(null)
@@ -421,6 +442,7 @@ export function App() {
           })} />}
         {open?.mode === 'full' && chat}
         {diff && <DiffView sha={diff.sha} text={diff.text} onClose={() => setDiff(null)} />}
+      </div>
       </div>
       {gitOn && (
         <GitSidebar api={inChat && chatTime ? chatTimeRef : canvas} timeline={settings.timeline} repos={shownRepos} home={home} repo={repo.root} pinned={repo.pinned} commits={commits} error={gitErr}

@@ -69,6 +69,8 @@ export interface CanvasProps {
   scope?: string
   /** Citations (documents): a wire from the citing page to the cited document's first page. */
   cites?: { from: string; to?: string; title: string }[]
+  /** how far below the screen's top the stuck folder tree and titles sit (under a floating top bar, or not) */
+  topPad?: number
   /** The cards on screen and within half a screen around it, nearest first (on screen before the rest). */
   onNear?: (ids: string[]) => void
 }
@@ -84,7 +86,7 @@ const dirTop = (height: number) => HEAD_H + 22 + height * DIR_ROW + DIR_LABEL   
 const dirRows = (D: { tree: DirNode; height: number }) => D.height - 1
 const hsOf = (z: number) => Math.min(5, Math.max(1, 0.85 / z))
 
-export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, settings, selected, entered, api, onOpen, onFold, dirs, onDir, scope, cites, onNear }: CanvasProps) {
+export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, settings, selected, entered, api, onOpen, onFold, dirs, onDir, scope, cites, onNear, topPad = 58 }: CanvasProps) {
   const nearCb = useRef(onNear)
   nearCb.current = onNear
   const nearT = useRef(0)
@@ -209,6 +211,7 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
     for (const f of listeners) f()
   }
   const listeners = useMemo(() => new Set<() => void>(), [])
+  const topPadRef = useRef(topPad); topPadRef.current = topPad
   // the folder tree and the titles stay at the top of the screen (below the search bar) once the
   // canvas is panned down past them, tighter (no dates), the trees fading out beneath them
   const stickTop = () => {
@@ -216,7 +219,7 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
     if (!st || !fd) return
     const v = view.current, hs = hsOf(v.z), D = dirsRef.current
     const top = -HEAD_H - hs * (D && D.height ? dirTop(dirRows(D)) : HEAD_H + 16)     // world y of the block's top
-    const pad = 58 / v.z
+    const pad = topPadRef.current / v.z
     const shift = Math.max(0, v.y + pad - top)
     st.style.transform = shift ? `translateY(${shift}px)` : ''
     st.classList.toggle('stuck', shift > 0)
@@ -225,6 +228,7 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
     fd.style.top = `${top - pad}px`
     fd.style.height = `${-HEAD_H - (top - pad) + 46 / v.z}px`
   }
+  useEffect(() => { stickTop() }, [topPad])          // eslint-disable-line react-hooks/exhaustive-deps
   // folder labels: over the middle of what they hold, or if that is off screen, as near it as the
   // screen allows without leaving their span
   const placeDirs = () => {
@@ -747,8 +751,9 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
             {timeLines?.lines}{wires}{dots}
           </svg>
           {timeLines?.labels}
-          {cards}
+          {/* citations too run behind the cards, and under the stuck folder tree and titles */}
           {citeWires.length > 0 && <svg className="wires cites" width={1} height={1} style={{ overflow: 'visible', position: 'absolute', left: 0, top: 0 }}>{citeWires}</svg>}
+          {cards}
           <div ref={stick} className="sticktop">
             <div ref={fade} className="stickfade" />
             {dirTree}

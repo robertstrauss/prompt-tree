@@ -4,6 +4,7 @@
 // agent. On the right, a prompt rail: the whole linear chat as small cards, centred on the turn on
 // screen. Entering zooms the canvas into the card until it is the column; leaving (click the
 // background, pinch out, Esc, ✕) zooms back out from the turn on screen.
+import { createPortal } from 'react-dom'
 import { Fragment, createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { blobUrl, deleteNode, getGraph, getPath, insertNode, modelBadge, newChat, runEvents, sendPrompt, setSticky, when, type PathNode, type Turn } from './api.ts'
 import { Composer, EDITOR } from './Composer.tsx'
@@ -55,6 +56,8 @@ interface Props {
   find?: { q: string; ids: Set<string>; step: number }
   /** zen mode: no wires, the minimap as thin lines */
   zen?: boolean
+  /** full screen: where the title bar goes (the top bar's middle, between the search and the buttons) */
+  barSlot?: HTMLElement | null
   /** Timeline: where times are in this chat (the git sidebar's rows follow it, as they follow the canvas). */
   onTimeApi?: (api: CanvasApi | null) => void
   /** a document: its pages are a sequence a note can be inserted into */
@@ -108,7 +111,7 @@ const hash = (s: string) => { let h = 5381; for (let i = 0; i < s.length; i++) h
 const lerp = (a: DOMRect, b: DOMRect, e: number) =>
   new DOMRect(a.x + (b.x - a.x) * e, a.y + (b.y - a.y) * e, a.width + (b.width - a.width) * e, a.height + (b.height - a.height) * e)
 
-export function ChatView({ turn, focus, from, mode, compose, title, turnsById, kids, settings, onOpen, zoomCanvas, onLeave, onClosed, onSent, onRefresh, find, zen, onTimeApi, doc, onSplit, noEsc, titleOf }: Props) {
+export function ChatView({ turn, focus, from, mode, compose, title, turnsById, kids, settings, onOpen, zoomCanvas, onLeave, onClosed, onSent, onRefresh, find, zen, onTimeApi, doc, onSplit, noEsc, titleOf, barSlot }: Props) {
   const [nodes, setNodes] = useState<PathNode[] | null>(null)
   const nodesRef = useRef(nodes); nodesRef.current = nodes
   const [error, setError] = useState<string | null>(null)
@@ -869,9 +872,10 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
 
   // full screen: the title bar stays at the size of the window's other controls, over the column (not in
   // its zoom); a gesture moves it along (step)
-  const floatBar = mode === 'full' && !!W
+  const inBar = mode === 'full' && !!barSlot
+  const floatBar = mode === 'full' && !!W && !inBar
   const bar = (
-    <div ref={barRef} className={`chat-bar${floatBar ? ' float' : ''}`} style={floatBar ? { left: colLeft, width: V } : undefined}>
+    <div ref={barRef} className={`chat-bar${floatBar ? ' float' : ''}${inBar ? ` inbar phase-${phase}` : ''}`} style={floatBar ? { left: colLeft, width: V } : undefined}>
       <span className="chat-title">{title ?? turn.title}</span>
       {models.map(m => <span key={m.label} className={`badge ${m.hue}`}>{m.label}</span>)}
       {mode === 'full'
@@ -886,13 +890,14 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
       onPointerDown={e => { down.current = { x: e.clientX, y: e.clientY } }} onClick={onBackgroundClick}>
       {ghostStyle && <div className="ghost" style={ghostStyle} />}
       {floatBar && bar}
+      {inBar && createPortal(bar, barSlot!)}
       <div ref={scroller} className="chat-scroll">
         <div ref={content} className="chat-content" onMouseUp={onMouseUp}>
           {rules.map(r => <div key={r.key} className="trule" style={{ top: r.y }}><span>{when(r.ts)}</span></div>)}
           <svg className="chat-wires under" width={1} height={1}>{under}</svg>
           <PdfNav.Provider value={pdfNav}><Ops.Provider value={ops}><EditOpener.Provider value={setEditing}><PromptEditor.Provider value={editPrompt}>
           <div ref={col} className="chat-col" style={colStyle}>
-            {mode === 'full' && W ? <div className="chat-bar-space" style={{ height: 50 / Math.max(zMin, zoom.z) }} /> : bar}
+            {mode === 'full' && (W || inBar) ? <div className="chat-bar-space" style={{ height: 50 / Math.max(zMin, zoom.z) }} /> : bar}
             {error && <div className="err">{error} <button onClick={() => setAttempt(a => a + 1)}>Retry</button></div>}
             {!nodes && !error && <div className="loading">loading…</div>}
             {fork && first === forkAt && <ForkFrom parent={turnsById.get(fork.parent)} titleOf={titleOf}
