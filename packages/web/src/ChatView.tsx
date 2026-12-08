@@ -350,8 +350,20 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
     }
     pendingScroll.current = null
   }, [zoom])
+  // The zoom is a transform of a column laid out at its width for zoom 1, so the text never reflows (CSS
+  // `zoom` lays it out again at rounded font sizes, which moves line breaks) and a change of zoom is only
+  // a raster, never a layout of the chat. The margin below gives the scroll height the scaled size.
+  const [colH, setColH] = useState(0)
+  useLayoutEffect(() => {
+    const c = col.current
+    if (!c || mode !== 'full') return
+    const ro = new ResizeObserver(() => setColH(c.offsetHeight))
+    ro.observe(c)
+    return () => ro.disconnect()
+  }, [mode])
+  const zc = Math.max(zMin, zoom.z)
   const colStyle: React.CSSProperties | undefined = mode === 'full' && W
-    ? { width: base, minWidth: 0, zoom: Math.max(zMin, zoom.z), marginLeft: colLeft / Math.max(zMin, zoom.z) } : undefined
+    ? { width: base, minWidth: 0, marginLeft: colLeft, transform: zc === 1 ? undefined : `scale(${zc})`, transformOrigin: '0 0', marginBottom: colH * (zc - 1) } : undefined
 
   // ---- leave: zoom out from the turn on screen ------------------------------------------------------
   const leaving = useRef(false)
