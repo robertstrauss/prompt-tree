@@ -15,6 +15,7 @@ export interface Settings {
   gitSidebar: boolean
   automated: boolean         // task notifications, slash commands and their output: thin lines (off: hidden)
   dark: boolean              // dark mode
+  citations: boolean         // documents: wires from a reference list to the documents it cites
   renderTools: boolean       // offer Claude Code the pt-render tools (charts, diagrams, widgets) when sending
   railVisuals: boolean       // minimap density: visuals at full width under each title (off: compact)
   /** What a new chat's prompt field sends to: 'editor', 'shell', or a model id. In a chat, its fields
@@ -33,7 +34,7 @@ export interface Settings {
 
 export const DEFAULTS: Settings = {
   expandCompacted: false, subagents: true, guessedLinks: true, previews: true, cardMeta: false,
-  hoverPreview: true, axisSnap: true, dotGrid: true, timeline: false, gitSidebar: false, automated: false, dark: false, renderTools: false, railVisuals: false, defaultNew: 'claude-opus-5-5',
+  hoverPreview: true, axisSnap: true, dotGrid: true, timeline: false, gitSidebar: false, automated: false, dark: false, renderTools: false, citations: true, railVisuals: false, defaultNew: 'claude-opus-5-5',
   showImages: true, showEquations: true, showWidgets: true, showPdfs: true, showMarkdown: true, showFiles: true, showTables: true, showCode: true,
 }
 
@@ -60,6 +61,7 @@ export const visualKind = (v: Visual): Flag =>
 export const LABELS: { key: Flag; label: string; hint?: string; advanced?: boolean }[] = [
   { key: 'expandCompacted', label: 'Show compacted context' },
   { key: 'subagents', label: 'Show subagent branches' },
+  { key: 'citations', label: 'Citation wires', hint: 'Documents: a wire from a reference list to each document it cites (titles and DOIs, from Zotero when there is a library)' },
   { key: 'hoverPreview', label: 'Hover preview' },
   { key: 'dotGrid', label: 'Dot grid' },
   { key: 'previews', label: 'Card previews' },

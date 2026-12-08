@@ -66,6 +66,8 @@ export interface CanvasProps {
   onDir?: (path: string) => void
   /** The workspace: when it changes, the view goes to its chats (top left) instead of tweening. */
   scope?: string
+  /** Citations (documents): a wire from the citing page to the cited document's first page. */
+  cites?: { from: string; to?: string; title: string }[]
 }
 
 // folder tree above the headers, in header units (scaled by --hs with them, from the headers' bottom)
@@ -79,7 +81,7 @@ const dirTop = (height: number) => HEAD_H + 22 + height * DIR_ROW + DIR_LABEL   
 const dirRows = (D: { tree: DirNode; height: number }) => D.height - 1
 const hsOf = (z: number) => Math.min(5, Math.max(1, 0.85 / z))
 
-export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, settings, selected, entered, api, onOpen, onFold, dirs, onDir, scope }: CanvasProps) {
+export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, settings, selected, entered, api, onOpen, onFold, dirs, onDir, scope, cites }: CanvasProps) {
   const byId = useMemo(() => new Map(items.map(t => [t.id, t])), [items])
   const treeTitle = useMemo(() => new Map(trees.map(t => [t.id, t.title])), [trees])
   const colRank = dirs ? (root: string) => dirs.rank.get(byId.get(root)?.group ?? '') ?? 1e9 : undefined
@@ -528,6 +530,17 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
     return <path key={w.to} d={d} className={`wire${w.branch && ax !== bx ? ' branch' : ''}${w.spawn ? ' spawn' : ''}`}/>
   })
 
+  // citations: from the side of the citing card facing the cited one, to the cited card's facing side
+  const citeWires = (cites ?? []).filter(c => c.to && (shown.has(c.from) || shown.has(c.to))).map(c => {
+    const a = P(c.from), b = P(c.to!)
+    if (!a || !b) return null
+    const right = b.x > a.x
+    const ax = a.x + CARD_X + (right ? CARD_W : 0), ay = a.y + Math.min(a.h, CARD.line) / 2
+    const bx = b.x + CARD_X + (right ? 0 : CARD_W), by = b.y + Math.min(b.h, CARD.line) / 2
+    const k = Math.max(40, Math.abs(bx - ax) * 0.4) * (right ? 1 : -1)
+    return <g key={`${c.from}>${c.to}`} className="cite"><path d={`M${ax},${ay}C${ax + k},${ay} ${bx - k},${by} ${bx},${by}`} /><circle cx={bx} cy={by} r={3.5} /></g>
+  })
+
   const dots = visible.map(id => {
     const p = P(id), t = byId.get(id)
     if (!p || !t) return null
@@ -716,6 +729,7 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
           </svg>
           {timeLines?.labels}
           {cards}
+          {citeWires.length > 0 && <svg className="wires cites" width={1} height={1} style={{ overflow: 'visible', position: 'absolute', left: 0, top: 0 }}>{citeWires}</svg>}
           <div ref={stick} className="sticktop">
             <div ref={fade} className="stickfade" />
             {dirTree}

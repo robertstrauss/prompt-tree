@@ -12,6 +12,7 @@ import * as edit from './edit.ts'
 import * as modes from './modes.ts'
 import * as docs from './docs.ts'
 import * as conns from './connections.ts'
+import * as cites from './citations.ts'
 import { Embeddings, embedModel, fuse } from './embed.ts'
 import { Index, Store, ancestry, ulid, claudeCode, markdown, graph, path, seedPrompt, transcript, type Event, type Graph, type Node, type Tree } from '../../core/src/mod.ts'
 
@@ -44,6 +45,7 @@ export function serve(store: Store, port = 4777) {
   }
   let index: Index | null = null
   let emb: Embeddings | null = null
+  let citeCache: { key: string; works: cites.Work[]; out: ReturnType<typeof cites.citations> } | null = null
   let gitCache: { key: string; repos: gitx.Repo[]; calls: gitx.CommitCall[] } | null = null
   const gitInfo = () => {
     const g = currentGraph()
@@ -345,6 +347,11 @@ export function serve(store: Store, port = 4777) {
       }
       if (p === '/api/graph') return json(res, currentGraph())
       if (p === '/api/git') return json(res, { repos: gitInfo().repos })
+      if (p === '/api/citations') {                  // which documents cite which (their reference lists)
+        const g = currentGraph(), works = cites.zoteroWorks()
+        if (citeCache?.key !== graphKey || citeCache.works !== works) citeCache = { key: graphKey, works, out: cites.citations(store.treeIds().map(id => get(id).tree), g, works) }
+        return json(res, citeCache.out)
+      }
       if (p === '/api/git/log') {
         const root = knownRepo(url.searchParams.get('repo'))
         return json(res, gitx.linkCommits(root, gitx.log(root), gitInfo().calls))

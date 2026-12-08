@@ -148,6 +148,14 @@ export function App() {
   }, [docs, root])
 
   useEffect(() => { getGraph().then(setG, e => setErr((e as Error).message ?? String(e))) }, [])
+  // documents: which cite which (found on the server from their reference lists)
+  const [cites, setCites] = useState<{ from: string; to?: string; title: string }[]>([])
+  useEffect(() => {
+    if (!docs || !settings.citations || !g) { setCites([]); return }
+    let live = true
+    const t = setTimeout(() => fetch('/api/citations').then(r => r.json()).then(j => live && setCites(j.cites ?? []), () => {}), 400)
+    return () => { live = false; clearTimeout(t) }
+  }, [docs, settings.citations, g])
   useEffect(() => {
     if (!settings.gitSidebar || repos.length) return
     getRepos().then(rs => { setRepos(rs); setRepo(r => (r.root ? r : { root: rs[0]?.root ?? null, pinned: false })) }, e => setGitErr((e as Error).message))
@@ -347,6 +355,7 @@ export function App() {
             <div className="seg-row"><span className="slabel">New prompts</span><DefaultNew value={settings.defaultNew} set={v => set('defaultNew', v)} /></div>
             {flag('expandCompacted')}
             {flag('subagents')}
+            {docs && flag('citations')}
             <div className="settings-sec">Appearance</div>
             <div className="seg-row"><span className="slabel">Minimap density</span>
               <span className="seg">{([[false, 'Compact'], [true, 'Big visuals']] as const).map(([v, l]) =>
@@ -370,7 +379,7 @@ export function App() {
           </div>
         )}
         <Canvas scope={`${view}:${root}`} items={items} extraStamps={gitStamps} commitsByTurn={commitsByTurn} onCommit={openDiff} trees={g.trees} settings={settings} selected={open?.turn.id} entered={entered} api={canvas}
-          onOpen={onOpen} onFold={onFold} dirs={dirs} onDir={pickRoot} />
+          onOpen={onOpen} onFold={onFold} dirs={dirs} onDir={pickRoot} cites={cites} />
         {!open || open.mode !== 'full' ? <RootPicker root={root} home={home} docs={docs} cwds={[...cwdOf.values()]} onPick={pickRoot} onNew={setNewIn} /> : null}
         {newIn !== null && (!open || open.mode !== 'full') && <NewChat key={newIn + view} dir={newIn} home={home} doc={docs} onClose={() => setNewIn(null)}
           onStarted={turn => getGraph().then(ng => {

@@ -622,7 +622,16 @@ resources such as a Zotero library.
   is drawn at the column's width with a pdf.js text layer over it, so ask | note, the persistent
   highlights and the composers work as in chats. Fields there default to the editor (the page nodes
   are the editor's). ⊕ in this view writes a markdown note, which is a document too. Not yet:
-  citations as wires, sections as nodes, Zotero.
+  sections as nodes.
+- **Built (2026-12-08): citations as wires**, found locally (`/api/citations`, `citations.ts`). A
+  document's reference list (from its last "References"/"Bibliography" heading, else its last 40 %) is
+  searched for every other work's DOI and title (letters and digits only, so line breaks and hyphens
+  don't matter; titles of 24+ characters). Works are the Zotero library's items (titles, DOIs and their
+  PDFs, read from a copy of `zotero.sqlite`, deleted after), else the documents' own titles. A dashed
+  wire runs from the page holding the reference to the cited document's first page (setting "Citation
+  wires"). On a real library of 100 PDFs: 168 citations from 44 papers, 151 between documents both
+  shown. Not yet: the [not found in library] leaf and its search, in-text citation positions, bringing
+  cited works close.
 
 ### 14.2 Summaries by an agent
 
