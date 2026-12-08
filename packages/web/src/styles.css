@@ -769,3 +769,17 @@ span.src-el > .src-bar { top: -24px; right: auto; left: 0; }
 .lc-body { cursor: pointer; background: #fff; }
 .lc-body img { display: block; width: 100%; }
 .lc-wait { height: 230px; display: grid; place-items: center; color: var(--muted); }
+
+/* documents: a page's figures, tables and equations, cut from it (the card shows these, not the page) */
+.vimg.vcrop { background: #fff; object-fit: contain; }
+.vcell .vimg.vcrop { object-fit: cover; }
+.vcrop-eq { width: 100%; height: 100%; display: grid; place-items: center; background: #fff; overflow: hidden; }
+.vcrop-eq img { display: block; max-width: calc(100% - 8px); max-height: 100%; object-fit: contain; }
+.vstack-item .vcrop-eq { border-radius: 5px; }
+/* an equation in an open page: a faint box on hover, and </> to copy it as LaTeX */
+.pdfpage .eqbox { position: absolute; z-index: 3; pointer-events: none; border: 1px solid rgba(70, 110, 200, .28); border-radius: 4px; background: rgba(70, 110, 200, .035); }
+.pdfpage .eqcopy { position: absolute; right: -2px; top: -2px; transform: translateY(-100%); pointer-events: auto; font: 600 11px/1 ui-monospace, Menlo, monospace;
+  padding: 4px 7px; border-radius: 5px; border: 1px solid var(--line); background: #fff; color: #456; cursor: pointer; box-shadow: 0 1px 3px rgba(0,0,0,.08); white-space: nowrap; }
+.pdfpage .eqcopy:hover { background: #f2f5fb; }
+.pdfpage .eqcopy:disabled { cursor: progress; color: var(--muted); }
+.pdfpage .eqcopy.err { color: #a33; }

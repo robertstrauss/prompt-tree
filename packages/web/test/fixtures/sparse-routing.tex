@@ -1,0 +1,53 @@
+\documentclass[twocolumn,10pt]{article}
+\usepackage{amsmath,booktabs,tikz,pgfplots}
+\pgfplotsset{compat=1.18}
+\title{Sparse Routing in Toy Transformers}
+\author{A. Example \and B. Sample}
+\begin{document}
+\maketitle
+\section{Introduction}
+We study a small model of routing in which each token picks one of $K$ experts. The loss we minimise is the usual cross entropy with a load-balancing term, and we show how the balance weight trades accuracy against utilisation across a range of settings that we describe in detail below.
+\begin{equation}
+\mathcal{L}(\theta) = -\sum_{i=1}^{N} \log \frac{e^{f_\theta(x_i)_{y_i}}}{\sum_k e^{f_\theta(x_i)_k}} + \lambda \|\theta\|_2^2
+\end{equation}
+The router assigns token $x$ to expert $k^\star = \arg\max_k w_k^\top x$, and the balance term is
+\begin{equation}
+B = K \sum_{k=1}^{K} f_k \, p_k, \qquad f_k = \frac{1}{N}\sum_{i} \mathbb{1}[k^\star_i = k].
+\end{equation}
+Text continues here to make a paragraph of prose that fills the column with several lines of ordinary words so the layout analysis sees body text above and below the display equations and the figures.
+\section{Results}
+Figure~\ref{fig:a} shows accuracy against the balance weight. Prose continues for a while so there is ordinary text around the figure, which is what a real paper looks like in practice.
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}
+\begin{axis}[width=\columnwidth,height=4.2cm,xlabel={$\lambda$},ylabel={accuracy}]
+\addplot coordinates {(0,0.71)(0.01,0.74)(0.05,0.78)(0.1,0.77)(0.5,0.69)(1,0.62)};
+\addplot coordinates {(0,0.65)(0.01,0.70)(0.05,0.72)(0.1,0.74)(0.5,0.71)(1,0.66)};
+\end{axis}
+\end{tikzpicture}
+\caption{Accuracy against the balance weight $\lambda$ for two model sizes.}
+\label{fig:a}
+\end{figure}
+Table~\ref{tab:a} lists the numbers. More prose follows the figure so that the caption is separated from the next paragraph by ordinary body text of the usual size.
+\begin{table}[h]
+\centering
+\caption{Accuracy and utilisation by expert count.}
+\label{tab:a}
+\begin{tabular}{lccc}
+\toprule
+Experts & Acc. & Util. & Loss \\
+\midrule
+2 & 0.71 & 0.98 & 1.21 \\
+4 & 0.74 & 0.93 & 1.12 \\
+8 & 0.78 & 0.81 & 1.05 \\
+16 & 0.77 & 0.64 & 1.07 \\
+\bottomrule
+\end{tabular}
+\end{table}
+After the table the discussion continues with more ordinary sentences, describing what the numbers mean and why utilisation falls as the number of experts grows beyond eight in this toy setting.
+\section{Discussion}
+This page has only prose. It discusses limits of the toy model at length, with sentences that go on for a while so that the page has no figures, tables or display equations at all, which should make its card show only its first line of text and no preview.
+\newpage
+\section{Limits}
+Only words on this page. The toy setting leaves out many things that matter at scale, such as communication cost between devices, capacity factors and token dropping, and the interaction with other forms of parallelism. We leave those for later work and keep this page free of figures and equations.
+\end{document}

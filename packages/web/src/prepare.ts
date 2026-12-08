@@ -2,6 +2,16 @@
 // before a context compaction folded away, search states, and each card's height. Pure.
 import type { GraphTree, GraphTurn } from '../../core/src/forest.ts'
 import { visualKind, type Settings } from './settings.ts'
+import type { PageLayout, Region } from './layout.ts'
+
+/** A region of a document's page (a figure, a table, an equation; `wait` while the page is not read
+ *  yet), drawn from the PDF: what a page's card shows instead of the whole page. */
+export interface Crop { k: 'crop'; node: string; path: string; page: number; region: Region['k'] | 'wait'; r: Region; ar: number; pw: number }
+export type PVisual = GraphTurn['visuals'][number] | Crop
+const isEq = (v: PVisual) => v.k === 'eq' || (v.k === 'crop' && v.region === 'eq')
+const isGraphic = (v: PVisual) => GRAPHIC.has(v.k) || (v.k === 'crop' && v.region !== 'eq' && v.region !== 'wait')
+/** An equation crop's width: its print size at 1.5 px a point (about the chat's type), at most the box. */
+export const eqCropW = (v: Crop, width: number) => Math.min(width - 30, Math.round(v.r.w * v.pw * 1.5))
 
 export type State = 'normal' | 'hit' | 'path' | 'deadhead' | 'dead' | 'auto'
 
@@ -9,7 +19,7 @@ export interface Item extends GraphTurn {
   h: number
   gap?: number
   /** the visuals the card previews (kinds chosen in the settings; `visuals` keeps all, for the hover gallery) */
-  vis: GraphTurn['visuals']
+  vis: PVisual[]
   state: State
   /** a compaction with folded turns above it (`+ expand`), or one expanded (`− collapse`) */
   fold?: 'folded' | 'expanded'
@@ -31,7 +41,7 @@ export function eqRows(tex: string, avail: number): number {
 
 /** Room a box `width` wide gives a visual (box plus its 12px margins): images and widgets get the
  *  full height (236 on a card); an equation, a short markdown file or a file chip only what they need. */
-export function visualH(v: GraphTurn['visuals'][number], width: number = CARD.w): number {
+export function visualH(v: PVisual, width: number = CARD.w): number {
   const full = Math.round(Math.min(CARD.visual, width * 0.58))
   switch (v.k) {
     case 'eq': {
@@ -48,6 +58,9 @@ export function visualH(v: GraphTurn['visuals'][number], width: number = CARD.w)
     }
     case 'file': return 12 + 34
     case 'page': return 12 + Math.round((width - 30) * (v.ar ?? 1.294))   // the page's own shape, at the card's width
+    case 'crop': return v.region === 'wait' ? 12 + full
+      : v.region === 'eq' ? 12 + Math.min(full, Math.round(eqCropW(v, width) * v.ar) + 10)
+      : 12 + Math.min(full, Math.round((width - 30) * v.ar))
     default: return full
   }
 }
@@ -55,22 +68,22 @@ export function visualH(v: GraphTurn['visuals'][number], width: number = CARD.w)
 /** What a preview box `width` wide shows, and its height (with margins): its first visual, or, when
  *  that is an equation, as many of the turn's equations as fit the usual visual height, one under
  *  another (each is short, so several fit where one image would go). */
-export function previewOf(vis: GraphTurn['visuals'], width: number = CARD.w): { shown: GraphTurn['visuals']; h: number; hs: number[]; grid?: number } {
+export function previewOf(vis: PVisual[], width: number = CARD.w): { shown: PVisual[]; h: number; hs: number[]; grid?: number } {
   if (!vis.length) return { shown: [], h: 0, hs: [] }
   // several graphics: tiled, cropped to fill their cells, in up to a square of the box's width (two
   // side by side; three as one tall and two stacked; four in a 2×2); more than four would make each small
-  const g = vis.filter(v => GRAPHIC.has(v.k))
+  const g = vis.filter(isGraphic)
   if (g.length >= 2) {
     const n = Math.min(4, g.length), w = width - 2
     const h = 12 + Math.round(n === 2 ? w / 2 : n === 3 ? w * 2 / 3 : w)
     return { shown: g.slice(0, n), h, hs: [], grid: n }
   }
-  if (vis[0].k !== 'eq') return { shown: [vis[0]], h: visualH(vis[0], width), hs: [visualH(vis[0], width) - 12] }
+  if (!isEq(vis[0])) return { shown: [vis[0]], h: visualH(vis[0], width), hs: [visualH(vis[0], width) - 12] }
   const full = Math.round(Math.min(CARD.visual, width * 0.58)), gap = 6
-  const shown: GraphTurn['visuals'] = [], hs: number[] = []
+  const shown: PVisual[] = [], hs: number[] = []
   let h = 12
   for (const v of vis) {
-    if (v.k !== 'eq') continue
+    if (!isEq(v)) continue
     const eh = visualH(v, width) - 12
     if (shown.length && h + gap + eh > full) break
     h += (shown.length ? gap : 0) + eh
@@ -81,7 +94,26 @@ export function previewOf(vis: GraphTurn['visuals'], width: number = CARD.w): { 
 
 export interface Search { hits: Map<string, string> }    // turn id → snippet
 
-export function prepare(turns: GraphTurn[], trees: GraphTree[], s: Settings, expanded: Set<string>, search: Search | null): Item[] {
+/** A document page's previews from its layout: its figures, tables and equations (those the settings
+ *  show); none (the card is its first line) when it has none; the page itself for a scan; a blank box
+ *  of the usual size while it is not read yet. Undefined: not a page. */
+function pagePreview(t: GraphTurn, s: Settings, lay: (path: string, page: number) => PageLayout | undefined): { vis: PVisual[]; title?: string } | undefined {
+  const pv = t.visuals.find(v => v.k === 'page')
+  if (!pv || pv.k !== 'page') return undefined
+  if (!s.previews || !s.showPdfs) return { vis: [] }
+  const L = lay(pv.path, pv.page)
+  if (!L) return { vis: [{ k: 'crop', node: pv.node, path: pv.path, page: pv.page, region: 'wait', r: { k: 'figure', x: 0, y: 0, w: 1, h: 1 }, ar: 0.45, pw: 612 }] }
+  const title = L.line ? `p. ${pv.page} · ${L.line}` : undefined
+  if (L.scan) return { vis: [pv], title }
+  const flag = { figure: 'showPdfs', table: 'showTables', eq: 'showEquations' } as const
+  return {
+    vis: L.regions.filter(r => s[flag[r.k]]).map(r => ({ k: 'crop', node: pv.node, path: pv.path, page: pv.page, region: r.k, r, ar: (r.h * L.ph) / (r.w * L.pw), pw: L.pw })),
+    title,
+  }
+}
+
+export function prepare(turns: GraphTurn[], trees: GraphTree[], s: Settings, expanded: Set<string>, search: Search | null,
+  lay?: (path: string, page: number) => PageLayout | undefined): Item[] {
   const agent = new Set(trees.filter(t => t.agent).map(t => t.id))
   let ts: GraphTurn[] = turns.filter(t => s.subagents || !agent.has(t.group))
     .map(t => (!s.guessedLinks && t.spawn === 'cli?' ? { ...t, parent: null, spawn: undefined } : t))
@@ -148,9 +180,11 @@ export function prepare(turns: GraphTurn[], trees: GraphTree[], s: Settings, exp
   // matches get the room; rich previews only of the kinds chosen in the settings
   return ts.map(t => {
     const st = state.get(t.id) ?? (t.auto ? 'auto' : 'normal')
-    const vis = s.previews ? t.visuals.filter(v => s[visualKind(v)]) : []
-    if (st !== 'normal' && st !== 'hit') return { ...t, vis: [], h: CARD.thin, gap: CARD.thinGap, state: st }
+    const pg = lay && pagePreview(t, s, lay)
+    const vis: PVisual[] = pg ? pg.vis : s.previews ? t.visuals.filter(v => s[visualKind(v)]) : []
+    const title = pg?.title ?? t.title
+    if (st !== 'normal' && st !== 'hit') return { ...t, title, vis: [], h: CARD.thin, gap: CARD.thinGap, state: st }
     const h = CARD.line + (s.cardMeta ? CARD.meta : 0) + previewOf(vis).h
-    return { ...t, vis, h, state: st, ...(fold.has(t.id) ? { fold: fold.get(t.id) } : {}) }
+    return { ...t, title, vis, h, state: st, ...(fold.has(t.id) ? { fold: fold.get(t.id) } : {}) }
   })
 }

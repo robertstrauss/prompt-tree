@@ -6,16 +6,25 @@ import { createPortal } from 'react-dom'
 import * as pdfjs from 'pdfjs-dist'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { pdfUrl } from './api.ts'
+import { layoutOf, need, useLayoutVersion } from './pagework.ts'
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
 
+// open documents: the dozen used last stay open; older ones idle for a minute are closed (memory)
 const docs = new Map<string, Promise<pdfjs.PDFDocumentProxy>>()
+const used = new Map<string, number>()
 export function getDoc(path: string) {
   let d = docs.get(path)
+  used.set(path, Date.now())
   if (!d) {
-    d = pdfjs.getDocument({ url: pdfUrl(path) }).promise
+    // font names (fontExtraProperties) tell math from text, for the page's layout
+    d = pdfjs.getDocument({ url: pdfUrl(path), fontExtraProperties: true }).promise
     d.catch(() => docs.delete(path))
     docs.set(path, d)
+    if (docs.size > 12) {
+      const old = [...used].filter(([p, t]) => p !== path && Date.now() - t > 60_000).sort((a, b) => a[1] - b[1])
+      for (const [p] of old.slice(0, docs.size - 12)) { docs.get(p)?.then(x => x.loadingTask.destroy(), () => {}); docs.delete(p); used.delete(p) }
+    }
   }
   return d
 }
@@ -157,6 +166,57 @@ function LinkLayer({ path, links }: { path: string; links: Link[] }) {
   )
 }
 
+// ---- equations in a page: hover shows its box and </>, which copies it as LaTeX (MinerU, local) -----
+
+const latexCache = new Map<string, Promise<string>>()
+function EqLayer({ path, page, host }: { path: string; page: number; host: React.RefObject<HTMLDivElement | null> }) {
+  useLayoutVersion()
+  useEffect(() => need(path, page), [path, page])
+  const eqs = (layoutOf(path, page)?.regions ?? []).filter(r => r.k === 'eq')
+  const [at, setAt] = useState(-1)
+  const [state, setState] = useState<{ i: number; s: 'busy' | 'done' | string } | null>(null)
+  useEffect(() => {
+    const el = host.current
+    if (!el || !eqs.length) return
+    const move = (e: MouseEvent) => {
+      if ((e.target as HTMLElement).closest?.('.eqcopy')) return
+      const b = el.getBoundingClientRect(), x = (e.clientX - b.left) / b.width, y = (e.clientY - b.top) / b.height
+      const i = eqs.findIndex(r => x >= r.x - 0.01 && x <= r.x + r.w + 0.01 && y >= r.y - 0.006 && y <= r.y + r.h + 0.006)
+      setAt(i)
+    }
+    const leave = (e: MouseEvent) => { if (!(e.relatedTarget as HTMLElement | null)?.closest?.('.eqcopy')) setAt(-1) }
+    el.addEventListener('mousemove', move); el.addEventListener('mouseleave', leave)
+    return () => { el.removeEventListener('mousemove', move); el.removeEventListener('mouseleave', leave) }
+  }, [host, eqs.length, eqs.map(r => r.y).join()])   // eslint-disable-line react-hooks/exhaustive-deps
+  const copy = (i: number) => {
+    const r = eqs[i], key = `${path}#${page}:${r.x},${r.y}`
+    setState({ i, s: 'busy' })
+    let pr = latexCache.get(key)
+    if (!pr) {
+      pr = fetch('/api/eqlatex', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path, page, box: [r.x, r.y, r.w, r.h] }) })
+        .then(async res => { const j = await res.json(); if (!j.latex) throw new Error(j.error ?? 'no LaTeX'); return j.latex as string })
+      latexCache.set(key, pr)
+      pr.catch(() => latexCache.delete(key))
+    }
+    pr.then(async tex => { await navigator.clipboard.writeText(tex).catch(() => {}); setState({ i, s: 'done' }); setTimeout(() => setState(st => (st?.i === i && st.s === 'done' ? null : st)), 2200) },
+      e => setState({ i, s: (e as Error).message }))
+  }
+  const show = new Set([at, state?.i ?? -1].filter(i => i >= 0 && i < eqs.length))
+  return <>{[...show].map(i => {
+    const r = eqs[i], st = state?.i === i ? state.s : null
+    return (
+      <div key={i} className="eqbox" style={{ left: `${r.x * 100}%`, top: `${r.y * 100}%`, width: `${r.w * 100}%`, height: `${r.h * 100}%` }}>
+        <button className={`eqcopy${st && st !== 'busy' && st !== 'done' ? ' err' : ''}`} disabled={st === 'busy'}
+          title={st && st !== 'busy' && st !== 'done' ? st : 'Copy as LaTeX (read by MinerU on this machine; a few seconds the first time on a page)'}
+          onMouseLeave={e => { if (!host.current?.contains(e.relatedTarget as Node)) setAt(-1) }}
+          onClick={e => { e.stopPropagation(); copy(i) }}>
+          {st === 'busy' ? '…' : st === 'done' ? '✓ copied' : st ? '⚠' : '</>'}
+        </button>
+      </div>
+    )
+  })}</>
+}
+
 /** A page at the width of its column, with its text selectable over it. */
 export function PdfPage({ path, page }: { path: string; page: number }) {
   const box = useRef<HTMLDivElement>(null)
@@ -211,6 +271,7 @@ export function PdfPage({ path, page }: { path: string; page: number }) {
       <canvas ref={canvas} />
       <div className="textLayer" ref={text} />
       {links.length > 0 && <LinkLayer path={path} links={links} />}
+      <EqLayer path={path} page={page} host={box} />
       {err && <div className="pdferr">{err}</div>}
     </div>
   )

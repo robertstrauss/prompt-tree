@@ -13,6 +13,7 @@ import * as modes from './modes.ts'
 import * as docs from './docs.ts'
 import * as conns from './connections.ts'
 import * as cites from './citations.ts'
+import * as eqocr from './eqocr.ts'
 import { Embeddings, embedModel, fuse } from './embed.ts'
 import { Index, Store, ancestry, ulid, claudeCode, markdown, graph, path, seedPrompt, transcript, type Event, type Graph, type Node, type Tree } from '../../core/src/mod.ts'
 
@@ -180,6 +181,21 @@ export function serve(store: Store, port = 4777) {
             const r = docs.importDoc(store, file, texts, b.title ? String(b.title) : undefined, ars)
             return json(res, r)
           }
+          if (p === '/api/doclayout' && req.method === 'POST') { // pages' layouts, found by the browser: kept for next time
+            const file = resolve(String(b.path ?? ''))
+            if (!/\.pdf$/i.test(file) || !existsSync(file)) throw new Error(`no PDF at ${file}`)
+            if (!b.pages || typeof b.pages !== 'object') throw new Error('give the pages')
+            docs.writeLayout(store.home, file, Number(b.v) || 0, b.pages)
+            return json(res, { ok: true })
+          }
+          if (p === '/api/eqlatex' && req.method === 'POST') {  // an equation on a PDF page, as LaTeX (MinerU, local)
+            const file = resolve(String(b.path ?? ''))
+            if (!/\.pdf$/i.test(file) || !existsSync(file)) throw new Error(`no PDF at ${file}`)
+            const box = (Array.isArray(b.box) ? b.box.map(Number) : []) as [number, number, number, number]
+            if (box.length !== 4 || box.some(n => !isFinite(n))) throw new Error('give the equation\'s box')
+            const eq = eqocr.match(await eqocr.pageEquations(store.home, file, Math.max(1, Number(b.page) | 0)), box)
+            return json(res, eq ? { latex: eq.latex } : { error: 'MinerU found no equation there' }, eq ? 200 : 404)
+          }
           if (p === '/api/mkdir' && req.method === 'POST') {    // a new folder (and its parents) for a new chat
             const q = String(b.path ?? '').trim()
             if (!q) throw new Error('no folder given')
@@ -309,6 +325,11 @@ export function serve(store: Store, port = 4777) {
         const q = url.searchParams.get('root') || homedir()
         const changed = docs.syncNotebooks(store, resolve(q))     // and its markdown notebooks, read here
         return json(res, { docs: docs.listDocs(store, resolve(q)), changed })
+      }
+      if (p === '/api/doclayout') {                  // the layouts kept for a PDF's pages
+        const file = resolve(url.searchParams.get('path') ?? '')
+        if (!/\.pdf$/i.test(file) || !existsSync(file)) return json(res, { pages: {} })
+        return json(res, { pages: docs.readLayout(store.home, file, Number(url.searchParams.get('v')) || 0) })
       }
       if (p === '/api/zotero') return json(res, { storage: docs.zoteroStorage() })   // its PDFs, as a documents root
       if (p === '/api/pdf') {                        // a PDF's bytes, for the browser to draw (PDFs only)

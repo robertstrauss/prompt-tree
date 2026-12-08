@@ -3,7 +3,7 @@
 // text (for search and for an agent asked about it). Notes and questions branch off a page like any
 // turn. The browser reads the PDF (pdf.js) and sends the pages' text; the server stores them.
 import { createHash } from 'node:crypto'
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { markdown, ulid, type Event, type Node, type Store } from '../../core/src/mod.ts'
@@ -109,4 +109,22 @@ export function importDoc(store: Store, path: string, texts: string[], title?: s
   })
   store.append(tree, events)
   return { tree, added: texts.length - have }
+}
+
+// ---- page layouts (figures, tables, equations found by the browser), kept per PDF ------------------
+// One JSON file per PDF under the store's home, valid while the PDF and the analyzer's version are the
+// same; pages are added as they are read (only those that come near the screen).
+const layoutFile = (home: string, path: string) => join(home, 'layout', `${docTreeId(path)}.json`)
+const stampOf = (path: string, v: number) => { const st = statSync(path); return `${st.mtimeMs}:${st.size}:${v}` }
+export function readLayout(home: string, path: string, v: number): Record<string, unknown> {
+  try {
+    const j = JSON.parse(readFileSync(layoutFile(home, path), 'utf8'))
+    return j.stamp === stampOf(path, v) ? j.pages ?? {} : {}
+  } catch { return {} }
+}
+export function writeLayout(home: string, path: string, v: number, pages: Record<string, unknown>) {
+  const f = layoutFile(home, path), stamp = stampOf(path, v)
+  const have = readLayout(home, path, v)
+  mkdirSync(dirname(f), { recursive: true })
+  writeFileSync(f, JSON.stringify({ stamp, pages: { ...have, ...pages } }))
 }

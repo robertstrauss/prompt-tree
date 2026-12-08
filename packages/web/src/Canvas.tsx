@@ -4,14 +4,14 @@
 // of visible cards or the zoom band changes. Zooming in past the closest zoom on a card enters it (§5).
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { layout, type Layout, type Placed } from '../../core/src/layout.ts'
-import type { Visual } from '../../core/src/turns.ts'
 import { blobUrl, getTurn, modelBadge, prefetchPath, when, type PathNode, type TreeMeta, type Turn } from './api.ts'
 import { Fence } from './Fence.tsx'
-import { CARD, previewOf, type Item } from './prepare.ts'
+import { CARD, eqCropW, previewOf, type Crop, type Item, type PVisual } from './prepare.ts'
 import type { Settings } from './settings.ts'
 import { Md } from './md.tsx'
 import katex from 'katex'
 import { PdfThumb } from './pdf.tsx'
+import { useCrop } from './pagework.ts'
 import type { DirNode } from './dirtree.ts'
 
 export const LANE_W = 560, CARD_W = CARD.w, DOT_X = 12, CARD_X = 28, GAP = 14, INDENT = 34
@@ -68,6 +68,8 @@ export interface CanvasProps {
   scope?: string
   /** Citations (documents): a wire from the citing page to the cited document's first page. */
   cites?: { from: string; to?: string; title: string }[]
+  /** The cards on screen and within half a screen around it, nearest first (on screen before the rest). */
+  onNear?: (ids: string[]) => void
 }
 
 // folder tree above the headers, in header units (scaled by --hs with them, from the headers' bottom)
@@ -81,7 +83,10 @@ const dirTop = (height: number) => HEAD_H + 22 + height * DIR_ROW + DIR_LABEL   
 const dirRows = (D: { tree: DirNode; height: number }) => D.height - 1
 const hsOf = (z: number) => Math.min(5, Math.max(1, 0.85 / z))
 
-export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, settings, selected, entered, api, onOpen, onFold, dirs, onDir, scope, cites }: CanvasProps) {
+export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, settings, selected, entered, api, onOpen, onFold, dirs, onDir, scope, cites, onNear }: CanvasProps) {
+  const nearCb = useRef(onNear)
+  nearCb.current = onNear
+  const nearT = useRef(0)
   const byId = useMemo(() => new Map(items.map(t => [t.id, t])), [items])
   const treeTitle = useMemo(() => new Map(trees.map(t => [t.id, t.title])), [trees])
   const colRank = dirs ? (root: string) => dirs.rank.get(byId.get(root)?.group ?? '') ?? 1e9 : undefined
@@ -253,6 +258,19 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
       }
     }
     if (!tweening.current) nearMid.current = mids.sort((a, b) => a.d - b.d).slice(0, 60)
+    // what to read first (documents' pages): on screen, nearest the middle first; then the half screen around
+    if (nearCb.current) {
+      clearTimeout(nearT.current)
+      nearT.current = window.setTimeout(() => {
+        const sx0 = v.x, sx1 = v.x + W, sy0 = v.y, sy1 = v.y + H
+        const r = ids.map(id => {
+          const p = L.placed.get(id)!
+          const on = p.x + CARD_X + CARD_W > sx0 && p.x + CARD_X < sx1 && p.y + p.h > sy0 && p.y < sy1
+          return { id, d: (on ? 0 : 1e9) + Math.hypot(p.x + CARD_X + CARD_W / 2 - cx, p.y + p.h / 2 - cy) }
+        }).sort((a, b) => a.d - b.d)
+        nearCb.current?.(r.map(x => x.id))
+      }, 80)
+    }
     const key = ids.join(',')
     if (key !== lastKey.current) { lastKey.current = key; setVisible(ids) }
     const b = bandOf(v.z)
@@ -795,7 +813,7 @@ function Card({ t, x, y, twig, band, settings, parent, sel, hovered, commits, on
 /** A card's (or the minimap's) preview box: its first visual, or several equations stacked, each
  *  opening the chat at its own message; a count when there are more than it shows. */
 export function Preview({ vis, tree, live = true, width, className = 'cvis', onOpen }: {
-  vis: Visual[]; tree: string; live?: boolean; width?: number; className?: string
+  vis: PVisual[]; tree: string; live?: boolean; width?: number; className?: string
   onOpen?: (node: string) => (e: React.MouseEvent) => void
 }) {
   const p = previewOf(vis, width)
@@ -812,7 +830,7 @@ export function Preview({ vis, tree, live = true, width, className = 'cvis', onO
 }
 
 /** One rich output: an image, a markdown file written, a widget (sandboxed), or a file. */
-export function VisualView({ v, tree, live = true }: { v: Visual; tree: string; live?: boolean }) {
+export function VisualView({ v, tree, live = true }: { v: PVisual; tree: string; live?: boolean }) {
   switch (v.k) {
     case 'image': return <img className="vimg" src={blobUrl(v.blob, v.mime)} alt="" loading="lazy" draggable={false} />
     case 'md': return <div className="vmd"><div className="vname">📄 {v.name}</div><Md text={v.text} plain /></div>
@@ -826,7 +844,23 @@ export function VisualView({ v, tree, live = true }: { v: Visual; tree: string; 
       : <div className="vwidget stub">{v.lang === 'mermaid' ? '◇ diagram' : v.lang === 'html-widget' ? '◳ widget' : '▥ chart'}</div>
     case 'table': return <div className="vmd vtable"><Md text={v.md} plain /></div>
     case 'code': return <pre className="vcode"><code>{v.src}</code></pre>
+    case 'crop': return <CropView v={v} />
   }
+}
+
+/** A figure, table or equation cut from a document's page (a blank box while the page is read). */
+function CropView({ v }: { v: Crop }) {
+  if (v.region === 'wait') return <div className="pdfthumb wait">p. {v.page}</div>
+  return <CropImg v={v} />
+}
+function CropImg({ v }: { v: Crop }) {
+  const dpr = Math.min(3, devicePixelRatio || 1)
+  const eq = v.region === 'eq', w = eqCropW(v, CARD.w)
+  const src = useCrop(v.path, v.page, v.r, Math.ceil((eq ? w : CARD.w) * dpr))
+  if (src === 'error') return <div className="vfile">📄 p. {v.page} (could not be drawn)</div>
+  if (!src) return <div className="pdfthumb wait" />
+  return eq ? <div className="vcrop-eq"><img src={src} alt="" draggable={false} style={{ width: w }} /></div>
+    : <img className={`vimg vcrop ${v.region}`} src={src} alt="" draggable={false} />
 }
 
 /** An equation in a preview box: rendered so it can break at relations and operators, which stacks a

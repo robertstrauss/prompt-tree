@@ -636,6 +636,17 @@ resources such as a Zotero library.
   opens in a new tab; an internal link (a citation, a section or figure reference) goes to its place,
   and hovering it shows a card with that strip of the target page (◫ opens it in the other half).
   Asking about a passage starts an agent given the whole document.
+- **Built (2026-12-08): a page's figures, tables and equations as its preview.** Found in the browser
+  from what pdf.js reads (`layout.ts`: text with fonts and places, drawing operations; ~12 ms a page,
+  no model): a figure is the drawing grown from its "Figure n" caption (or a large captionless one), a
+  table what lies between its caption and the next gap or heading, an equation a line set mostly in
+  math fonts or ending in "(n)". A card shows their crops at the chat previews' sizes (two to four
+  graphics tiled; equations stacked); a page with none is its first line only; a scan keeps the page.
+  Only pages near the screen are read (`pagework.ts`): the cards on screen first, nearest the middle,
+  then those within half a screen around; two at a time; a page scrolled away before its turn is
+  dropped; layouts are kept on the server (`/api/doclayout`), so a page is read once. In an open page,
+  hovering an equation boxes it with `</>`, which copies it as LaTeX: MinerU (local) reads that page
+  once (~5–15 s) and the equation whose box overlaps it is taken (`eqocr.ts`, `/api/eqlatex`).
 
 ### 14.2 Summaries by an agent
 
