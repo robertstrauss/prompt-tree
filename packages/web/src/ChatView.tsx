@@ -216,7 +216,23 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
     if (!nodes) return
     const el = content.current?.querySelector(`[data-node="${target}"]`) as HTMLElement | null
     const b = el?.closest('.bubble') as HTMLElement | null
-    if (b) scrollTo((el!.closest('details') ? b : el!), 90)
+    if (!b) return
+    const at = el!.closest('details') ? b : el!
+    scrollTo(at, 90)
+    // held there while what is above it renders (rich bubbles, images, equations change its height),
+    // until the reader scrolls or a few seconds pass
+    const s = scroller.current, c = content.current
+    if (!s || !c) return
+    let held = true
+    const until = performance.now() + 4000
+    const ro = new ResizeObserver(() => { if (held && performance.now() < until && at.isConnected) scrollTo(at, 90) })
+    ro.observe(c)
+    const stop = () => { held = false; ro.disconnect() }
+    const t = setTimeout(stop, 4000)
+    s.addEventListener('wheel', stop, { passive: true, once: true })
+    s.addEventListener('pointerdown', stop, { once: true })
+    addEventListener('keydown', stop, { once: true })
+    return () => { stop(); clearTimeout(t); s.removeEventListener('wheel', stop); s.removeEventListener('pointerdown', stop); removeEventListener('keydown', stop) }
   }, [nodes, target]) // eslint-disable-line react-hooks/exhaustive-deps
   const jumpTo = (i: number) => {
     i = Math.max(0, Math.min(bubbles.length - 1, i))
