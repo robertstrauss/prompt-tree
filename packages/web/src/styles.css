@@ -757,3 +757,15 @@ span.src-el > .src-bar { top: -24px; right: auto; left: 0; }
 .bl-split { flex: none; border: 0; background: none; color: var(--muted); font-size: 13px; padding: 0 4px; opacity: 0; transition: opacity .12s; }
 .bline-row:hover .bl-split { opacity: 1; }
 .bl-split:hover { color: var(--ink); background: none; }
+
+/* links in a PDF page: over the text; an internal one previews where it goes */
+.linkLayer { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
+.linkLayer a { position: absolute; pointer-events: auto; cursor: pointer; border-radius: 2px; }
+.linkLayer a:hover { background: rgba(47,111,222,.12); outline: 1px solid rgba(47,111,222,.35); }
+.linkcard { position: fixed; z-index: 70; background: var(--card, #fff); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 10px 30px rgba(0,0,0,.16); overflow: hidden; }
+.lc-head { display: flex; align-items: center; justify-content: space-between; padding: 4px 6px 4px 12px; font-size: 11.5px; color: var(--muted); border-bottom: 1px solid var(--line); }
+.lc-head button { border: 0; background: none; color: var(--muted); padding: 0 6px; }
+.lc-head button:hover { color: var(--ink); }
+.lc-body { cursor: pointer; background: #fff; }
+.lc-body img { display: block; width: 100%; }
+.lc-wait { height: 230px; display: grid; place-items: center; color: var(--muted); }

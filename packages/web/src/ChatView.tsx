@@ -16,7 +16,7 @@ import { EditorPane } from './EditorPane.tsx'
 import { StickyNote, anchorY, highlight, stickyQuotes, type NoteKind } from './Sticky.tsx'
 import { CARD_W, Preview, SPAWN_TITLE, VisualView, type CanvasApi, type OpenOpts } from './Canvas.tsx'
 import { visualKind, type Settings } from './settings.ts'
-import { PdfPage } from './pdf.tsx'
+import { PdfNav, PdfPage } from './pdf.tsx'
 
 /** The width a minimap visual gets (the rail, less its line and padding). */
 const RAIL_VIS_W = 244
@@ -404,6 +404,22 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
   const noEscRef = useRef(noEsc); noEscRef.current = noEsc
   /** Open beside: the turn this chat shows now, so it stays there. */
   const besides = onSplit && ((t: Turn, focus?: string) => onSplit(t, focus, bubbles[cur.i]?.nodes[0]?.id))
+  // a document's internal links (citations, figure and section references): to its pages
+  const pdfNav = useMemo(() => {
+    const at = (page: number) => bubbles.findIndex(b => b.nodes.some(n => n.content.some(c => c.t === 'page' && c.page === page)))
+    return {
+      goto: (page: number, frac: number) => {
+        const i = at(page)
+        if (i < 0) return
+        jumpTo(i)
+        requestAnimationFrame(() => {
+          const el = content.current?.querySelector(`.bubble[data-index="${i}"] .pdfpage`) as HTMLElement | null, s = scroller.current
+          if (el && s) s.scrollTop += el.getBoundingClientRect().top + frac * el.offsetHeight - s.getBoundingClientRect().top - 90
+        })
+      },
+      split: besides && ((page: number) => { const b = bubbles[at(page)]; if (b?.turn) besides(b.turn, b.nodes[0].id) }),
+    }
+  }, [bubbles, besides]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -848,7 +864,7 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
         <div ref={content} className="chat-content" onMouseUp={onMouseUp}>
           {rules.map(r => <div key={r.key} className="trule" style={{ top: r.y }}><span>{when(r.ts)}</span></div>)}
           <svg className="chat-wires under" width={1} height={1}>{under}</svg>
-          <Ops.Provider value={ops}><EditOpener.Provider value={setEditing}><PromptEditor.Provider value={editPrompt}>
+          <PdfNav.Provider value={pdfNav}><Ops.Provider value={ops}><EditOpener.Provider value={setEditing}><PromptEditor.Provider value={editPrompt}>
           <div ref={col} className="chat-col" style={colStyle}>
             {mode === 'full' && W ? <div className="chat-bar-space" style={{ height: 50 / Math.max(zMin, zoom.z) }} /> : bar}
             {error && <div className="err">{error} <button onClick={() => setAttempt(a => a + 1)}>Retry</button></div>}
@@ -895,7 +911,7 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
                 onSend={(t, m, br) => send(lastIdx, t, m, br)} />
             </div>}
           </div>
-          </PromptEditor.Provider></EditOpener.Provider></Ops.Provider>
+          </PromptEditor.Provider></EditOpener.Provider></Ops.Provider></PdfNav.Provider>
           <svg className="chat-wires" width={1} height={1}>{wires}</svg>
           {labels}
           {ask && <span className="ask-btn" style={{ left: Math.min(ask.x, colRight - 60), top: ask.y - 34 }} onMouseDown={e => e.preventDefault()}>

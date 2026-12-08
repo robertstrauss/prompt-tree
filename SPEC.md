@@ -632,6 +632,10 @@ resources such as a Zotero library.
   wires"). On a real library of 100 PDFs: 168 citations from 44 papers, 151 between documents both
   shown. Not yet: the [not found in library] leaf and its search, in-text citation positions, bringing
   cited works close.
+- **Built (2026-12-08): links in a page.** A page's link annotations are a layer over its text: a URL
+  opens in a new tab; an internal link (a citation, a section or figure reference) goes to its place,
+  and hovering it shows a card with that strip of the target page (◫ opens it in the other half).
+  Asking about a passage starts an agent given the whole document.
 
 ### 14.2 Summaries by an agent
 

@@ -1,7 +1,8 @@
 // PDFs, drawn in the browser by pdf.js: thumbnails for the canvas's page cards (queued, cached as
 // images), the page itself in a chat with a text layer over it (so a passage can be selected, asked
 // about or noted, and stays highlighted), and the pages' text for importing a document.
-import { useEffect, useRef, useState } from 'react'
+import { createContext, useContext, useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import * as pdfjs from 'pdfjs-dist'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { pdfUrl } from './api.ts'
@@ -71,6 +72,91 @@ export function PdfThumb({ path, page }: { path: string; page: number }) {
   return src ? <img className="vimg pdfthumb" src={src} alt={`page ${page}`} draggable={false} /> : <div className="pdfthumb wait">p. {page}</div>
 }
 
+// ---- links in a page (citations, cross-references, URLs) --------------------------------------------
+
+/** Where a document's own pages are: what an internal link does (go there, or open it beside). */
+export const PdfNav = createContext<{ goto: (page: number, frac: number) => void; split?: (page: number, frac: number) => void } | null>(null)
+
+interface Link { x: number; y: number; w: number; h: number; url?: string; to?: { page: number; frac: number } }
+
+/** A link's target: its page and how far down it the place is (0 top, 1 bottom). */
+async function resolveDest(doc: pdfjs.PDFDocumentProxy, dest: unknown): Promise<{ page: number; frac: number } | undefined> {
+  try {
+    const d = typeof dest === 'string' ? await doc.getDestination(dest) : dest
+    if (!Array.isArray(d) || !d.length) return undefined
+    const idx = typeof d[0] === 'number' ? d[0] : await doc.getPageIndex(d[0])
+    const pg = await doc.getPage(idx + 1), [, , , top] = pg.view   // view: [x0, y0, x1, y1] (y up)
+    const kind = (d[1] as { name?: string })?.name
+    const y = kind === 'XYZ' ? d[3] : kind === 'FitH' || kind === 'FitBH' ? d[2] : kind === 'FitR' ? d[5] : null
+    return { page: idx + 1, frac: typeof y === 'number' ? Math.max(0, Math.min(1, (top - y) / (top - pg.view[1]))) : 0 }
+  } catch { return undefined }
+}
+
+const crops = new Map<string, Promise<string>>()
+/** A strip of a page around a place in it, as an image (for a link's hover card). */
+function crop(path: string, page: number, frac: number, width = 460, height = 230): Promise<string> {
+  const k = `${path}#${page}:${frac.toFixed(3)}`
+  let c = crops.get(k)
+  if (!c) {
+    c = (async () => {
+      const p = await (await getDoc(path)).getPage(page)
+      // the page without most of its side margins (a text column's width), at twice the card's pixels
+      const M = 0.1, v = p.getViewport({ scale: (width * 2) / ((1 - 2 * M) * p.getViewport({ scale: 1 }).width) })
+      const full = document.createElement('canvas')
+      full.width = Math.ceil(v.width); full.height = Math.ceil(v.height)
+      await p.render({ canvas: full, viewport: v }).promise
+      const out = document.createElement('canvas')
+      out.width = width * 2; out.height = height * 2
+      const y0 = Math.max(0, Math.min(full.height - out.height, frac * full.height - 24))
+      out.getContext('2d')!.drawImage(full, Math.round(M * full.width), y0, out.width, out.height, 0, 0, out.width, out.height)
+      return out.toDataURL('image/png')
+    })()
+    c.catch(() => crops.delete(k))
+    crops.set(k, c)
+  }
+  return c
+}
+
+/** The hover card of an internal link: the place it points to, like a footnote. Click goes there; ◫
+ *  opens it beside. */
+function LinkCard({ path, link, at, onEnter, onLeave }: { path: string; link: Link; at: DOMRect; onEnter: () => void; onLeave: () => void }) {
+  const nav = useContext(PdfNav)
+  const [src, setSrc] = useState<string | null>(null)
+  useEffect(() => { let live = true; crop(path, link.to!.page, link.to!.frac).then(s => live && setSrc(s), () => {}); return () => { live = false } }, [path, link])
+  const W = 460, below = at.bottom + 250 < innerHeight
+  const left = Math.max(8, Math.min(innerWidth - W - 8, at.left + at.width / 2 - W / 2))
+  return createPortal(
+    <div className="linkcard" style={{ left, top: below ? at.bottom + 6 : undefined, bottom: below ? undefined : innerHeight - at.top + 6, width: W }}
+      onMouseEnter={onEnter} onMouseLeave={onLeave}>
+      <div className="lc-head"><span>p. {link.to!.page}</span>
+        {nav?.split && <button title="Open beside: in the other half of the screen" onClick={() => nav.split!(link.to!.page, link.to!.frac)}>◫</button>}
+      </div>
+      <div className="lc-body" onClick={() => nav?.goto(link.to!.page, link.to!.frac)} title="Go there">
+        {src ? <img src={src} alt="" /> : <div className="lc-wait">…</div>}
+      </div>
+    </div>, document.body)
+}
+
+function LinkLayer({ path, links }: { path: string; links: Link[] }) {
+  const nav = useContext(PdfNav)
+  const [hover, setHover] = useState<{ link: Link; at: DOMRect } | null>(null)
+  const timer = useRef(0)
+  const show = (link: Link, el: HTMLElement) => { clearTimeout(timer.current); timer.current = window.setTimeout(() => setHover({ link, at: el.getBoundingClientRect() }), 250) }
+  const hide = () => { clearTimeout(timer.current); timer.current = window.setTimeout(() => setHover(null), 220) }
+  const keep = () => clearTimeout(timer.current)
+  useEffect(() => () => clearTimeout(timer.current), [])
+  return (
+    <div className="linkLayer">
+      {links.map((l, i) => l.url
+        ? <a key={i} href={l.url} target="_blank" rel="noopener noreferrer" title={l.url} style={{ left: l.x, top: l.y, width: l.w, height: l.h }} onClick={e => e.stopPropagation()} />
+        : <a key={i} role="link" style={{ left: l.x, top: l.y, width: l.w, height: l.h }}
+            onMouseEnter={e => show(l, e.currentTarget)} onMouseLeave={hide}
+            onClick={e => { e.stopPropagation(); e.preventDefault(); setHover(null); nav?.goto(l.to!.page, l.to!.frac) }} />)}
+      {hover?.link.to && <LinkCard path={path} link={hover.link} at={hover.at} onEnter={keep} onLeave={hide} />}
+    </div>
+  )
+}
+
 /** A page at the width of its column, with its text selectable over it. */
 export function PdfPage({ path, page }: { path: string; page: number }) {
   const box = useRef<HTMLDivElement>(null)
@@ -78,6 +164,7 @@ export function PdfPage({ path, page }: { path: string; page: number }) {
   const text = useRef<HTMLDivElement>(null)
   const [err, setErr] = useState<string | null>(null)
   const [w, setW] = useState(0)
+  const [links, setLinks] = useState<Link[]>([])
   useEffect(() => {
     const el = box.current
     if (!el) return
@@ -104,6 +191,17 @@ export function PdfPage({ path, page }: { path: string; page: number }) {
         t.style.setProperty('--scale-factor', String(scale)); t.style.setProperty('--total-scale-factor', String(scale))
         layer = new pdfjs.TextLayer({ textContentSource: p.streamTextContent(), container: t, viewport: v })
         await Promise.all([r.promise, layer.render()])
+        // its links: where each is on the page, and where it goes
+        const doc = await getDoc(path)
+        const ann = (await p.getAnnotations({ intent: 'display' })).filter((a: any) => a.subtype === 'Link' && (a.url || a.dest))
+        const ls = await Promise.all(ann.map(async (a: any): Promise<Link | null> => {
+          const [x1, y1] = v.convertToViewportPoint(a.rect[0], a.rect[1]), [x2, y2] = v.convertToViewportPoint(a.rect[2], a.rect[3])
+          const box = { x: Math.min(x1, x2), y: Math.min(y1, y2), w: Math.abs(x2 - x1), h: Math.abs(y2 - y1) }
+          if (a.url) return /^(https?|mailto):/i.test(a.url) ? { ...box, url: a.url } : null
+          const to = await resolveDest(doc, a.dest)
+          return to ? { ...box, to } : null
+        }))
+        if (live) setLinks(ls.filter((l): l is Link => !!l))
       } catch (e) { if (live && (e as Error).name !== 'RenderingCancelledException') setErr((e as Error).message) }
     })()
     return () => { live = false; task?.cancel(); layer?.cancel() }
@@ -112,6 +210,7 @@ export function PdfPage({ path, page }: { path: string; page: number }) {
     <div className="pdfpage" ref={box}>
       <canvas ref={canvas} />
       <div className="textLayer" ref={text} />
+      {links.length > 0 && <LinkLayer path={path} links={links} />}
       {err && <div className="pdferr">{err}</div>}
     </div>
   )
