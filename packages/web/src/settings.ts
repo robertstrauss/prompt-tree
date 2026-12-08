@@ -27,12 +27,14 @@ export interface Settings {
   showPdfs: boolean
   showMarkdown: boolean
   showFiles: boolean
+  showTables: boolean
+  showCode: boolean
 }
 
 export const DEFAULTS: Settings = {
   expandCompacted: false, subagents: true, guessedLinks: true, previews: true, cardMeta: false,
   hoverPreview: true, axisSnap: true, dotGrid: true, timeline: false, gitSidebar: false, automated: false, dark: false, renderTools: false, railVisuals: false, defaultNew: 'claude-opus-5-5',
-  showImages: true, showEquations: true, showWidgets: true, showPdfs: true, showMarkdown: true, showFiles: true,
+  showImages: true, showEquations: true, showWidgets: true, showPdfs: true, showMarkdown: true, showFiles: true, showTables: true, showCode: true,
 }
 
 /** The on/off settings. */
@@ -41,14 +43,17 @@ export type Flag = { [K in keyof Settings]: Settings[K] extends boolean ? K : ne
 export const KINDS: { key: Flag; label: string }[] = [
   { key: 'showImages', label: 'Images' },
   { key: 'showEquations', label: 'Equations' },
-  { key: 'showWidgets', label: 'Interactive widgets' },
+  { key: 'showWidgets', label: 'Widgets, charts, diagrams' },
+  { key: 'showTables', label: 'Tables' },
+  { key: 'showCode', label: 'Code blocks' },
   { key: 'showPdfs', label: 'PDFs' },
   { key: 'showMarkdown', label: 'Markdown files' },
   { key: 'showFiles', label: 'All other files' },
 ]
 
 export const visualKind = (v: Visual): Flag =>
-  v.k === 'image' ? 'showImages' : v.k === 'eq' ? 'showEquations' : v.k === 'widget' ? 'showWidgets' : v.k === 'md' ? 'showMarkdown'
+  v.k === 'image' ? 'showImages' : v.k === 'eq' ? 'showEquations' : v.k === 'widget' || v.k === 'fence' ? 'showWidgets' : v.k === 'md' ? 'showMarkdown'
+  : v.k === 'table' ? 'showTables' : v.k === 'code' ? 'showCode'
   : v.k === 'page' || /\.pdf$/i.test(v.name) ? 'showPdfs' : 'showFiles'
 
 /** Shown in the settings pane; `advanced` ones sit in a section that must be opened, with a hint. */

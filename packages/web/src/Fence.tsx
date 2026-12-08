@@ -31,14 +31,16 @@ export function Diagram({ src }: { src: string }) {
   return err ? <Failed src={src} err={err} /> : <div ref={box} className="fence diagram" />
 }
 
-export function Chart({ src, lang }: { src: string; lang: 'vega-lite' | 'vega' }) {
+export function Chart({ src, lang, fill }: { src: string; lang: 'vega-lite' | 'vega'; fill?: boolean }) {
   const box = useRef<HTMLDivElement>(null)
   const [err, setErr] = useState<string | null>(null)
   useEffect(() => {
     let live = true, done: (() => void) | undefined
     ;(async () => {
       try {
-        const spec = JSON.parse(src)
+        let spec = JSON.parse(src)
+        // in a preview box: the chart fills the box (Vega-Lite sizes to its container)
+        if (fill && lang === 'vega-lite') spec = { ...spec, width: 'container', height: 'container', autosize: { type: 'fit', contains: 'padding' } }
         const embed = (await import('vega-embed')).default
         if (!live || !box.current) return
         const r = await embed(box.current, spec, { mode: lang, actions: false, renderer: 'svg', theme: dark() ? 'dark' : undefined })
@@ -47,13 +49,13 @@ export function Chart({ src, lang }: { src: string; lang: 'vega-lite' | 'vega' }
       } catch (e) { if (live) setErr(String((e as Error).message ?? e).split('\n')[0]) }
     })()
     return () => { live = false; done?.() }
-  }, [src, lang])
+  }, [src, lang, fill])
   return err ? <Failed src={src} err={err} /> : <div ref={box} className="fence chart" />
 }
 
 /** No network: a content security policy allowing only what is inline (and data: images). */
 const CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:"
-export function HtmlWidget({ src }: { src: string }) {
+export function HtmlWidget({ src, fill }: { src: string; fill?: boolean }) {
   const frame = useRef<HTMLIFrameElement>(null)
   const [h, setH] = useState(120)
   useEffect(() => {                                // the page reports its height; the frame follows (60–800 px)
@@ -66,12 +68,13 @@ export function HtmlWidget({ src }: { src: string }) {
   }, [])
   const page = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${CSP}">
 <style>body { margin: 12px; font: 14px/1.45 -apple-system, system-ui, sans-serif; color: #1d1d1f; background: transparent; }</style>${src}
-<script>new ResizeObserver(() => parent.postMessage({ ptWidgetH: document.body.getBoundingClientRect().bottom + 12 }, '*')).observe(document.body)</script>`
-  return <iframe ref={frame} className="fence widget" style={{ height: h }} sandbox="allow-scripts" srcDoc={page} title="widget" />
+<script>addEventListener('error', e => { const t = e.target; if (t instanceof HTMLImageElement) t.style.display = 'none' }, true)   // a blocked network image: no broken icon
+new ResizeObserver(() => parent.postMessage({ ptWidgetH: document.body.getBoundingClientRect().bottom + 12 }, '*')).observe(document.body)</script>`
+  return <iframe ref={frame} className="fence widget" style={{ height: fill ? '100%' : h }} sandbox="allow-scripts" srcDoc={page} title="widget" />
 }
 
-export function Fence({ lang, src }: { lang: string; src: string }) {
+export function Fence({ lang, src, fill }: { lang: string; src: string; fill?: boolean }) {
   if (lang === 'mermaid') return <Diagram src={src} />
-  if (lang === 'vega-lite' || lang === 'vega') return <Chart src={src} lang={lang} />
-  return <HtmlWidget src={src} />
+  if (lang === 'vega-lite' || lang === 'vega') return <Chart src={src} lang={lang} fill={fill} />
+  return <HtmlWidget src={src} fill={fill} />
 }

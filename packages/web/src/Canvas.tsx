@@ -6,6 +6,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject }
 import { layout, type Layout, type Placed } from '../../core/src/layout.ts'
 import type { Visual } from '../../core/src/turns.ts'
 import { blobUrl, getTurn, modelBadge, prefetchPath, when, type PathNode, type TreeMeta, type Turn } from './api.ts'
+import { Fence } from './Fence.tsx'
 import { CARD, previewOf, type Item } from './prepare.ts'
 import type { Settings } from './settings.ts'
 import { Md } from './md.tsx'
@@ -771,7 +772,7 @@ function Card({ t, x, y, twig, band, settings, parent, sel, hovered, commits, on
           {badge && <span className={`badge ${badge.hue}`}>{badge.label}</span>}
           {t.tools > 0 && <span title="tool calls">⚒ {t.tools}</span>}
         </div>}
-        {rich && <Preview vis={t.vis} tree={t.tree} live={band === 'near'} onOpen={node => (e: React.MouseEvent) => open(e, node)} />}
+        {rich && <Preview vis={t.vis} tree={t.tree} onOpen={node => (e: React.MouseEvent) => open(e, node)} />}
       </>}
     </div>
   )
@@ -786,8 +787,9 @@ export function Preview({ vis, tree, live = true, width, className = 'cvis', onO
   const p = previewOf(vis, width)
   if (!p.shown.length) return null
   return (
-    <div className={`${className}${p.shown.length > 1 ? ' stack' : ''}`} style={{ height: p.h - 12 }} onClick={onOpen?.(p.shown[0].node)}>
-      {p.shown.length === 1 ? <VisualView v={p.shown[0]} tree={tree} live={live} />
+    <div className={`${className}${p.grid ? ` vgrid g${p.grid}` : p.shown.length > 1 ? ' stack' : ''}`} style={{ height: p.h - 12 }} onClick={onOpen?.(p.shown[0].node)}>
+      {p.grid ? p.shown.map((v, i) => <div key={i} className="vcell" onClick={e => { e.stopPropagation(); onOpen?.(v.node)(e) }}><VisualView v={v} tree={tree} live={live} /></div>)
+        : p.shown.length === 1 ? <VisualView v={p.shown[0]} tree={tree} live={live} />
         : p.shown.map((v, i) => <div key={i} className="vstack-item" style={{ height: p.hs[i] }}
             onClick={e => { e.stopPropagation(); onOpen?.(v.node)(e) }}><VisualView v={v} tree={tree} live={live} /></div>)}
       {vis.length > p.shown.length && <span className="vcount">{p.shown.length > 1 ? `${p.shown.length} of ${vis.length}` : `1 / ${vis.length}`}</span>}
@@ -806,6 +808,10 @@ export function VisualView({ v, tree, live = true }: { v: Visual; tree: string; 
     case 'file': return <div className="vfile">📎 {v.name}</div>
     case 'eq': return <EqView tex={v.tex} />
     case 'page': return <PdfThumb path={v.path} page={v.page} />
+    case 'fence': return live ? <div className="vfence"><Fence lang={v.lang} src={v.src} fill /></div>
+      : <div className="vwidget stub">{v.lang === 'mermaid' ? '◇ diagram' : v.lang === 'html-widget' ? '◳ widget' : '▥ chart'}</div>
+    case 'table': return <div className="vmd vtable"><Md text={v.md} plain /></div>
+    case 'code': return <pre className="vcode"><code>{v.src}</code></pre>
   }
 }
 

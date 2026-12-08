@@ -15,6 +15,8 @@ export interface Item extends GraphTurn {
   fold?: 'folded' | 'expanded'
 }
 
+const GRAPHIC = new Set(['image', 'widget', 'fence', 'page'])
+
 export const CARD = { w: 524, line: 34, meta: 18, visual: 236, thin: 6, thinGap: 4 }
 
 /** Rough rendered width of TeX at the previews' 15px (a command is one glyph; braces, scripts' marks none). */
@@ -40,6 +42,10 @@ export function visualH(v: GraphTurn['visuals'][number], width: number = CARD.w)
       const lines = v.text.split('\n').reduce((n, l) => n + Math.max(1, Math.ceil(l.length / (width / 6.7))), 0)
       return Math.min(full, 12 + 30 + lines * 18)
     }
+    case 'table': case 'code': {
+      const t = v.k === 'table' ? v.md : v.src
+      return Math.min(full, 12 + 16 + t.split('\n').length * (v.k === 'table' ? 25 : 17))
+    }
     case 'file': return 12 + 34
     case 'page': return 12 + Math.round((width - 30) * (v.ar ?? 1.294))   // the page's own shape, at the card's width
     default: return full
@@ -49,8 +55,16 @@ export function visualH(v: GraphTurn['visuals'][number], width: number = CARD.w)
 /** What a preview box `width` wide shows, and its height (with margins): its first visual, or, when
  *  that is an equation, as many of the turn's equations as fit the usual visual height, one under
  *  another (each is short, so several fit where one image would go). */
-export function previewOf(vis: GraphTurn['visuals'], width: number = CARD.w): { shown: GraphTurn['visuals']; h: number; hs: number[] } {
+export function previewOf(vis: GraphTurn['visuals'], width: number = CARD.w): { shown: GraphTurn['visuals']; h: number; hs: number[]; grid?: number } {
   if (!vis.length) return { shown: [], h: 0, hs: [] }
+  // several graphics: tiled, cropped to fill their cells, in up to a square of the box's width (two
+  // side by side; three as one tall and two stacked; four in a 2×2); more than four would make each small
+  const g = vis.filter(v => GRAPHIC.has(v.k))
+  if (g.length >= 2) {
+    const n = Math.min(4, g.length), w = width - 2
+    const h = 12 + Math.round(n === 2 ? w / 2 : n === 3 ? w * 2 / 3 : w)
+    return { shown: g.slice(0, n), h, hs: [], grid: n }
+  }
   if (vis[0].k !== 'eq') return { shown: [vis[0]], h: visualH(vis[0], width), hs: [visualH(vis[0], width) - 12] }
   const full = Math.round(Math.min(CARD.visual, width * 0.58)), gap = 6
   const shown: GraphTurn['visuals'] = [], hs: number[] = []

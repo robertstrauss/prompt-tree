@@ -58,6 +58,43 @@ export type Visual =
   | { k: 'file'; node: NodeId; name: string; blob: BlobRef }
   | { k: 'eq'; node: NodeId; tex: string }
   | { k: 'page'; node: NodeId; path: string; page: number; ar?: number }
+  /** a chart, diagram or html widget drawn from source: a fenced block or a pt-render call */
+  | { k: 'fence'; node: NodeId; lang: string; src: string }
+  | { k: 'table'; node: NodeId; md: string }
+  | { k: 'code'; node: NodeId; lang: string; src: string }
+
+const DRAWN = new Set(['mermaid', 'vega-lite', 'vega', 'html-widget'])
+/** pt-render's tools under any MCP prefix (SPEC §2.5). */
+const renderTool = (name: string) => name.match(/(?:^|__)(show_chart|show_table|show_math|show_diagram|run_and_show)$/)?.[1]
+const cellOf = (v: unknown) => (v == null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v)).replace(/\|/g, '\\|').replace(/\n/g, ' ')
+export function tableMd(columns: unknown[], rows: unknown[]): string {
+  return [`| ${columns.map(cellOf).join(' | ')} |`, `|${columns.map(() => ' --- |').join('')}`,
+    ...rows.slice(0, 40).map(r => `| ${(Array.isArray(r) ? r : columns.map(c => (r as Record<string, unknown>)?.[String(c)])).map(cellOf).join(' | ')} |`)].join('\n')
+}
+/** Fenced blocks and tables written in a message, outside code fences. */
+function blocksIn(md: string): { fences: { lang: string; src: string }[]; tables: string[] } {
+  const fences: { lang: string; src: string }[] = [], tables: string[] = []
+  const lines = md.split('\n')
+  for (let i = 0; i < lines.length; i++) {
+    const f = lines[i].match(/^\s*(`{3,}|~{3,})\s*([\w-]*)/)
+    if (f) {
+      const close = new RegExp(`^\\s*${f[1][0] === '`' ? '`' : '~'}{${f[1].length},}\\s*$`)
+      let j = i + 1
+      while (j < lines.length && !close.test(lines[j])) j++
+      const src = lines.slice(i + 1, j).join('\n')
+      if (src.trim()) fences.push({ lang: f[2].toLowerCase(), src })
+      i = j
+      continue
+    }
+    if (/^\s*\|.*\|\s*$/.test(lines[i]) && /^\s*\|?\s*:?-{3,}/.test(lines[i + 1] ?? '')) {
+      let j = i + 2
+      while (j < lines.length && /^\s*\|.*\|\s*$/.test(lines[j])) j++
+      tables.push(lines.slice(i, j).join('\n'))
+      i = j - 1
+    }
+  }
+  return { fences, tables }
+}
 
 /** Tools whose images are the agent looking (screenshots), not output worth previewing. */
 const LOOKING = /screenshot|computer|browser|preview_|zoom|simulator|read_page|navigate/i
@@ -121,7 +158,7 @@ function build(tree: Tree, ns: Node[]): Turn {
   const visuals: Visual[] = []
   const toolName = new Map<string, string>()
   let tools = 0
-  let answer = ''
+  let answer = '', said = ''
   const walkImages = (n: Node, bs: Node['content'], via?: string) => {
     for (const b of bs) {
       if (b.t === 'image') {
@@ -140,7 +177,15 @@ function build(tree: Tree, ns: Node[]): Turn {
       tools++
       toolName.set(b.id, b.name)
       const input = b.input as Record<string, unknown> | null
+      const rt = renderTool(b.name)
       if (isWidget(b.name, input)) visuals.push({ k: 'widget', node: n.id, i, title: String(input.title ?? 'widget') })
+      else if (rt && input) {
+        if (rt === 'show_chart' && input.vega_lite_spec && typeof input.vega_lite_spec === 'object') visuals.push({ k: 'fence', node: n.id, lang: 'vega-lite', src: JSON.stringify(input.vega_lite_spec) })
+        else if (rt === 'show_diagram' && typeof input.mermaid === 'string') visuals.push({ k: 'fence', node: n.id, lang: 'mermaid', src: input.mermaid })
+        else if (rt === 'show_math' && typeof input.latex === 'string') visuals.push({ k: 'eq', node: n.id, tex: input.latex.trim() })
+        else if (rt === 'show_table' && Array.isArray(input.columns) && Array.isArray(input.rows)) visuals.push({ k: 'table', node: n.id, md: tableMd(input.columns, input.rows) })
+        else if (rt === 'run_and_show' && typeof input.code === 'string') visuals.push({ k: 'code', node: n.id, lang: String(input.runtime ?? ''), src: clip(input.code, 1500) })
+      }
       else if (/^(Write|create_file)$/.test(b.name) && input && typeof input.file_path === 'string' && /\.(md|markdown)$/i.test(input.file_path)
         && typeof input.content === 'string')
         visuals.push({ k: 'md', node: n.id, name: input.file_path.split('/').pop()!, text: clip(input.content, 1500) })
@@ -148,7 +193,10 @@ function build(tree: Tree, ns: Node[]): Turn {
     walkImages(n, n.content)
     if (n.role === 'assistant') {
       const txt = n.content.filter(b => b.t === 'text').map(b => (b as { md: string }).md).join('\n').trim()
-      if (txt) answer = txt
+      if (txt) { answer = txt; said += txt + '\n' }
+      const { fences, tables } = blocksIn(txt)
+      for (const f of fences) visuals.push(DRAWN.has(f.lang) ? { k: 'fence', node: n.id, lang: f.lang, src: f.src } : { k: 'code', node: n.id, lang: f.lang, src: clip(f.src, 1500) })
+      for (const t of tables) visuals.push({ k: 'table', node: n.id, md: clip(t, 3000) })
       // display equations written in the answer (not trivial ones)
       for (const m of txt.matchAll(/\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]/g)) {
         const tex = (m[1] ?? m[2]).trim()
@@ -156,6 +204,8 @@ function build(tree: Tree, ns: Node[]): Turn {
       }
     }
   }
+  // a markdown file written is previewed only when the answer links or names it
+  const named = (v: Visual) => v.k !== 'md' || said.includes(v.name)
   const sticky = first.meta?.sticky as Turn['sticky'] | undefined
   const page = first.content.find(b => b.t === 'page') as { page: number; of: number } | undefined
   const kind: Turn['kind'] = first.kind === 'note' ? 'compact' : first.meta?.compact_summary ? 'compact'
@@ -165,7 +215,7 @@ function build(tree: Tree, ns: Node[]): Turn {
     first: first.id, last: last.id, nodes: ns.length,
     title: kind === 'compact' ? 'context compacted' : first.source?.adapter === 'markdown' ? oneLine(sectionTitle(textOf(first)), 140) : page ? oneLine(`p. ${page.page} · ${textOf(first) || 'no text'}`, 140) : oneLine((sticky ? stickyQuestion(textOf(first)) : textOf(first)) || commandOf(first) || answer, 140),
     preview: clip(answer, 600),
-    role: first.role ?? first.kind, models: [...models], images: images.slice(0, 4), visuals: dedupe(visuals).slice(0, 12), tools, kind,
+    role: first.role ?? first.kind, models: [...models], images: images.slice(0, 4), visuals: dedupe(visuals.filter(named)).slice(0, 12), tools, kind,
     ...(sticky ? { sticky } : {}),
     ...(first.meta?.ts_inferred ? { inferred: true } : {}),
     ...(kind === 'prompt' && isAutomated(textOf(first)) ? { auto: true } : {}),
@@ -201,5 +251,5 @@ const clip = (s: string, max: number) => (s.length > max ? s.slice(0, max - 1) +
 
 const dedupe = (vs: Visual[]) => {
   const seen = new Set<string>()
-  return vs.filter(v => { const k = v.k === 'image' || v.k === 'file' ? v.blob : `${v.node}:${v.k}:${v.k === 'widget' ? v.i : v.k === 'eq' ? v.tex : v.k === 'page' ? v.page : v.name}`; return !seen.has(k) && !!seen.add(k) })
+  return vs.filter(v => { const k = v.k === 'image' || v.k === 'file' ? v.blob : `${v.node}:${v.k}:${v.k === 'widget' ? v.i : v.k === 'eq' ? v.tex : v.k === 'page' ? v.page : v.k === 'fence' || v.k === 'code' ? v.src : v.k === 'table' ? v.md : v.name}`; return !seen.has(k) && !!seen.add(k) })
 }
