@@ -442,9 +442,8 @@ export function App() {
   const shownRef = useRef(shownFor); shownRef.current = shownFor
   // entering and leaving a chat zoom the canvas itself: in to the card until it is the column's width,
   // out from there to 100 %; `frame` gets the card's screen rect as it goes
-  // Leaving a chat goes back to the canvas as it was on entering: the same view if it ends at the card it
-  // was entered from; else centred on the card it ends at, at the zoom it was entered from (if that was
-  // all the way in, the push that entered it, the usual distance instead)
+  // Leaving a chat goes back to the canvas centred on the card it was left at, at the zoom it was entered
+  // from (if that was all the way in, the push that entered it, the usual distance instead)
   const entry = useRef<{ id: string; v: { z: number; cx: number; cy: number } } | null>(null)
   const zoomCanvas = useCallback((turnId: string, dir: 'in' | 'out', zColumn: number, frame: (r: DOMRect, e: number) => void) => {
     const id = shownRef.current(turnId), c = canvas.current
@@ -453,8 +452,8 @@ export function App() {
     const was = entry.current
     entry.current = null
     setEntered(false); c.focus(id, zColumn)
-    const same = was?.id === id, z = !was || was.v.z >= 2 ? 1 : was.v.z
-    return c.animate(id, same && was.v.z < 2 ? was.v.z : z, 460, frame, same && was.v.z < 2 ? was.v : undefined).then(() => true)
+    const z = !was || was.v.z >= 2 ? 1 : was.v.z
+    return c.animate(id, z, 460, frame).then(() => true)
   }, [])
   const onLeave = useCallback(() => setEntered(false), [])
   const onClosed = useCallback(() => setOpen(null), [])
@@ -510,13 +509,19 @@ export function App() {
     focusGroup.current = null
     requestAnimationFrame(() => canvas.current?.focus(first.id, 0.9))
   }, [items])
-  /** From the list: Work puts it on the canvas; Explore opens a chat at its latest turn, a document at its first page. */
-  const openGroup = (group: string) => {
-    if (work) { addToCanvas(group); return }
+  /** From the list, a click: shown on the canvas (Work puts it there first); if it has no card there
+   *  (filtered out in Explore), opened. A double-click opens it: a chat at its latest turn, a document at its first page. */
+  const openGroupFull = (group: string) => {
     const ts = (g?.turns ?? []).filter(t => t.group === group)
     if (!ts.length) return
     const t = ts.reduce((a, b) => (isDoc.has(group) ? (b.ts < a.ts ? b : a) : (b.last_ts > a.last_ts ? b : a)))
     openFromOutside(t, { mode: 'full', from: canvas.current?.rectOf(shownFor(t.id) ?? t.id) ?? undefined })
+  }
+  const openGroup = (group: string) => {
+    const card = items.filter(t => t.group === group).reduce<Item | null>((a, b) => (!a || b.ts < a.ts ? b : a), null)
+    if (card) { canvas.current?.focus(card.id, 0.9); return }
+    if (work) { addToCanvas(group); return }       // shown once it is laid out
+    openGroupFull(group)
   }
   const unit = (inChat ? isDoc.has(open!.turn.group) : docs) ? 'pages' : 'turns'      // what a document's turns are
   const chatHits = inChat && hits ? hits.list.filter(h => turnsById.get(h.id)?.group === open!.turn.group) : null
@@ -550,7 +555,7 @@ export function App() {
   return (
     <div className={`app${started ? '' : ' starting'}${open?.mode === 'half' ? ' split' : ''}${split ? ' split2' : ''}${gitOn ? ' git' : ''}${zenOn ? ` zen${peek ? ' peek' : ''}` : ''}`}>
       {listOn && started && <ListSidebar docs={docs || work} work={work} root={root} home={home} items={items} trees={g.trees} openGroup={open?.turn.group} onCanvas={work ? openSet : undefined}
-        onOpen={openGroup} onOpenPdf={openPdf} onClose={toggleList} />}
+        onOpen={openGroup} onOpenFull={openGroupFull} onOpenPdf={openPdf} onClose={toggleList} />}
       <div className="panes" ref={panes} style={{ '--split': `${splitAt * 100}%` } as React.CSSProperties}>
       <div className="topbar" ref={sideRoom}>
           <div className="hud">
