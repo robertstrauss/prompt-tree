@@ -12,6 +12,7 @@ import { drafts, useDrafts } from './drafts.ts'
 import type { Block } from '../../core/src/types.ts'
 import { oneLine, seedInfo, splitSeed, stickyQuote } from '../../core/src/turns.ts'
 import { Md } from './md.tsx'
+import { LiveView, liveInit, liveStep, type Live } from './live.tsx'
 import { EditCtx, Src, imageFormat, type EditOpen } from './Source.tsx'
 import { EditorPane } from './EditorPane.tsx'
 import * as keys from './keys.ts'
@@ -93,7 +94,7 @@ interface NodeOps {
 const Ops = createContext<NodeOps | null>(null)
 
 /** A prompt on its way: what was sent, and the reply as it streams in. */
-interface Reply { model: string; out: string[]; tools: string[]; error?: string; done?: boolean; turn?: string }
+interface Reply { model: string; live: Live; error?: string; done?: boolean; turn?: string }
 /** A prompt being sent, and its replies as they come: one, or one per model when sent to several. */
 interface Pending { after: number; prompt: string; runs: Reply[] }
 /** What a field after this turn sends to by default: the turn's model, or its editor or shell. */
@@ -190,7 +191,7 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
    *  first reply that came opens. */
   const send = async (i: number, text: string, models: string[], branch: boolean) => {
     const b = bubbles[i], node = b.nodes.at(-1)!, key = b.turn?.id ?? b.key
-    setPending({ after: i, prompt: text, runs: models.map(model => ({ model, out: [], tools: [] })) })
+    setPending({ after: i, prompt: text, runs: models.map(model => ({ model, live: liveInit() })) })
     const upd = (k: number, f: (r: Reply) => Reply) => setPending(p => p && { ...p, runs: p.runs.map((r, j) => (j === k ? f(r) : r)) })
     let left = models.length
     const turns: (string | undefined)[] = []          // each run's new turn, in the order of `models`
@@ -205,20 +206,12 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
     ids.forEach((run, k) => {
       if (!run) return
       stopRuns.current.push(runEvents(run, e => {
-        if (e.type === 'pt_text') {                  // a local model or an API: the reply so far
-          upd(k, r => ({ ...r, out: [e.text] }))
-        } else if (e.type === 'assistant') {
-          const c = e.message?.content ?? []
-          const txt = c.filter((x: any) => x.type === 'text').map((x: any) => x.text).join('\n\n')
-          const tools = c.filter((x: any) => x.type === 'tool_use').map((x: any) => x.name)
-          upd(k, r => ({ ...r, out: txt ? [...r.out, txt] : r.out, tools: [...r.tools, ...tools] }))
-        } else if (e.type === 'result' && e.is_error) {
-          upd(k, r => ({ ...r, error: String(e.result ?? 'the agent reported an error') }))
-        } else if (e.type === 'pt_done') {
+        if (e.type === 'result' && e.is_error) upd(k, r => ({ ...r, error: String(e.result ?? 'the agent reported an error') }))
+        else if (e.type === 'pt_done') {
           upd(k, r => ({ ...r, done: true, error: e.error ?? r.error, turn: e.turn }))
           if (!e.error) turns[k] = e.turn
           finished()
-        }
+        } else upd(k, r => ({ ...r, live: liveStep(r.live, e) }))
       }))
     })
   }
@@ -228,7 +221,7 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
   const [folder, setFolder] = useState(() => fresh ? tildeOf(fresh.dir, fresh.home) : '')
   const startNew = async (text: string, models: string[]) => {
     if (!fresh) return
-    setPending({ after: -1, prompt: text, runs: models.map(model => ({ model, out: [], tools: [] })) })
+    setPending({ after: -1, prompt: text, runs: models.map(model => ({ model, live: liveInit() })) })
     const upd = (k: number, f: (r: Reply) => Reply) => setPending(p => p && { ...p, runs: p.runs.map((r, j) => (j === k ? f(r) : r)) })
     let opened = false
     try {
@@ -236,17 +229,11 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
       const ids = await Promise.all(models.map(model => newChat({ cwd: path, text, model, ...(fresh.doc ? { doc: true } : {}) })))
       drafts.remove(fresh.key)
       ids.forEach((run, k) => stopRuns.current.push(runEvents(run, e => {
-        if (e.type === 'pt_text') upd(k, r => ({ ...r, out: [e.text] }))
-        else if (e.type === 'assistant') {
-          const c = e.message?.content ?? []
-          const txt = c.filter((x: any) => x.type === 'text').map((x: any) => x.text).join('\n\n')
-          const tools = c.filter((x: any) => x.type === 'tool_use').map((x: any) => x.name)
-          upd(k, r => ({ ...r, out: txt ? [...r.out, txt] : r.out, tools: [...r.tools, ...tools] }))
-        } else if (e.type === 'result' && e.is_error) upd(k, r => ({ ...r, error: String(e.result ?? 'the agent reported an error') }))
+        if (e.type === 'result' && e.is_error) upd(k, r => ({ ...r, error: String(e.result ?? 'the agent reported an error') }))
         else if (e.type === 'pt_done') {
           upd(k, r => ({ ...r, done: true, error: e.error ?? (e.turn ? r.error : r.error ?? 'nothing was written'), turn: e.turn }))
           if (e.turn && !e.error && !opened) { opened = true; onSent(e.turn) }
-        }
+        } else upd(k, r => ({ ...r, live: liveStep(r.live, e) }))
       })))
     } catch (e) { upd(0, r => ({ ...r, error: (e as Error).message, done: true })) }
   }
@@ -1013,10 +1000,8 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
                 <div className={`msg user${pending.runs[0]?.model === 'shell' ? ' shell' : ''}`}>{pending.runs[0]?.model === 'shell' ? <pre>$ {pending.prompt}</pre> : <Md text={pending.prompt} />}</div></div>
               <div className="replies">{pending.runs.map(r => <div key={r.model} className="bubble reply">
                 {pending.runs.length > 1 && <div className="bubble-head"><span className={`badge ${modelBadge(r.model)?.hue ?? 'other'}`}>{modelBadge(r.model)?.label ?? r.model}</span></div>}
-                {r.tools.length > 0 && <div className="steps-live">⚒ {r.tools.length} steps: {[...new Set(r.tools)].join(', ')}</div>}
-                {r.out.map((o, k) => r.model === 'shell' ? <div key={k} className="msg shell"><pre>{o}</pre></div> : <div key={k} className="msg assistant"><Md text={o} /></div>)}
-                {r.error ? <div className="err">{r.error}</div>
-                  : !r.done ? <div className="typing"><span /><span /><span /></div> : null}
+                {r.model === 'shell' ? r.live.out.map((o, k) => <div key={k} className="msg shell"><pre>{o}</pre></div>) : <LiveView l={r.live} done={r.done || !!r.error} />}
+                {r.error && <div className="err">{r.error}</div>}
               </div>)}</div>
             </div>}
             {fresh && !pending && <div className="composer-slot end fresh">

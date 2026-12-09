@@ -918,3 +918,22 @@ span.src-el > .src-bar { top: -24px; right: auto; left: 0; }
 .chat-title.fresh input { min-width: 0; width: 26ch; border: 1px solid var(--line); border-radius: 6px; padding: 3px 7px; font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; background: transparent; color: var(--ink); }
 .composer-slot.end.fresh { margin-top: 18vh; }
 .composer-slot.end.fresh .cm-editor { min-height: 120px; }
+
+/* a reply as it comes: thinking (one line, opens on click), steps, to-dos, then the text */
+.live-think { margin: 4px 0 8px; padding: 6px 10px; border-left: 2px solid var(--line); color: var(--muted); font-size: 12.5px; cursor: pointer; }
+.live-think .lbl { font-weight: 600; margin-right: 8px; }
+.live-think.now .lbl { animation: blink 1.4s infinite ease-in-out; }
+.live-think .line { font-style: italic; }
+.live-think.open .body { margin-top: 4px; font-style: italic; max-height: 320px; overflow: auto; }
+.live-steps { margin: 4px 0 8px; font-size: 12.5px; color: var(--muted); }
+.live-steps .step { padding: 1px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.live-steps .step .v { color: var(--ink); opacity: .75; }
+.live-steps .step .a { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; }
+.live-steps .step.now .v { animation: blink 1.4s infinite ease-in-out; }
+.live-steps .step.done .v::before { content: '✓ '; opacity: .6; }
+.live-steps .step.err .v::before { content: '✗ '; color: #b5523b; }
+.live-todos { list-style: none; margin: 4px 0 10px; padding: 0; font-size: 12.5px; }
+.live-todos li { display: flex; gap: 8px; padding: 1px 0; color: var(--muted); }
+.live-todos li.in_progress { color: var(--ink); font-weight: 500; }
+.live-todos li.completed { text-decoration: line-through; opacity: .6; }
+.live-todos .box { width: 13px; height: 13px; border: 1px solid var(--line); border-radius: 3px; font-size: 10px; line-height: 12px; text-align: center; flex: none; margin-top: 2px; }

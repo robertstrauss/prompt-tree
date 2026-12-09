@@ -8,6 +8,7 @@ import { Composer, EDITOR } from './Composer.tsx'
 import { getTurn, rewriteNode, runEvents, sendPrompt, setSticky, type PathNode, type Turn } from './api.ts'
 import { drafts } from './drafts.ts'
 import { stickyPrompt, stickyQuestion } from '../../core/src/turns.ts'
+import { liveInit, liveStep, liveStatus, liveText } from './live.tsx'
 import { Md } from './md.tsx'
 
 export type NoteKind = 'ask' | 'note'
@@ -133,16 +134,9 @@ export function StickyNote({ id, index, quote, style, kind = 'ask', defaultModel
     setRun({ q: text, out: '' })
     try {
       const r = await sendPrompt({ tree: send.tree, node: send.node, text: stickyPrompt(quote, text), model, branch: true })
+      let l = liveInit()
       runEvents(r, e => {
-        if (e.type === 'pt_text') setRun(p => p && { ...p, out: e.text, status: undefined })
-        else if (e.type === 'pt_thinking') setRun(p => p && { ...p, status: lastLine(e.text) })
-        else if (e.type === 'assistant') {                 // Claude Code: its text, else what it is doing
-          const c: any[] = e.message?.content ?? []
-          const t = c.filter(x => x.type === 'text').map(x => x.text).join('\n\n')
-          const th = c.filter(x => x.type === 'thinking').map(x => x.thinking).join('\n')
-          const tool = c.find(x => x.type === 'tool_use')
-          setRun(p => p && { ...p, out: t ? (p.out ? `${p.out}\n\n${t}` : t) : p.out,
-            status: tool ? `${toolVerb(tool.name)}${toolArg(tool.input)}` : th ? lastLine(th) : t ? undefined : p.status })
+        if (e.type !== 'pt_done') { l = liveStep(l, e); const out = liveText(l), status = liveStatus(l); setRun(p => p && { ...p, out, status: status || undefined })
         } else if (e.type === 'pt_done') {
           setRun(p => p && { ...p, done: true, error: e.error })
           if (e.turn && !e.error) onMade?.(e.turn).catch(err => setRun(p => p && { ...p, error: (err as Error).message }))
@@ -212,6 +206,3 @@ export function StickyNote({ id, index, quote, style, kind = 'ask', defaultModel
   )
 }
 
-const lastLine = (t: string) => t.trim().split('\n').filter(Boolean).at(-1)?.replace(/^[#*\s]+|\*+$/g, '').slice(0, 90) ?? ''
-const toolVerb = (n: string) => ({ Read: 'Reading', Grep: 'Searching', Glob: 'Looking for files', Bash: 'Running', WebSearch: 'Searching the web', WebFetch: 'Reading a page', Edit: 'Editing', Write: 'Writing' } as Record<string, string>)[n] ?? `Using ${n}`
-const toolArg = (i: any) => { const v = i?.file_path ?? i?.pattern ?? i?.query ?? i?.url ?? i?.description; return v ? ` ${String(v).split('/').at(-1)!.slice(0, 50)}` : '' }

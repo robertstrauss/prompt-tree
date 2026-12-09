@@ -102,7 +102,7 @@ export function startRun(r: SendReq, sync: (file: string) => string | undefined)
   emit(JSON.stringify({ type: 'pt_start', branch, file: s.file }))
 
   const cwd = r.cwd && existsSync(r.cwd) ? r.cwd : homedir()
-  const child = spawn(bin(), ['-p', '--resume', s.sessionId, '--model', r.model, '--output-format', 'stream-json', '--verbose', ...renderFlags(r.render)],
+  const child = spawn(bin(), ['-p', '--resume', s.sessionId, '--model', r.model, '--output-format', 'stream-json', '--verbose', '--include-partial-messages', ...renderFlags(r.render)],
     { cwd, stdio: ['pipe', 'pipe', 'pipe'], env: process.env })
   child.stdin.end(r.text)
   let buf = '', err = ''
@@ -152,7 +152,7 @@ export function startSeededRun(r: SeedReq, sync: (file: string) => string | unde
   const cwd = r.cwd && existsSync(r.cwd) ? r.cwd : homedir()
   const run = newRun(''), emit = run.emit
   emit(JSON.stringify({ type: 'pt_start', branch: true, seeded: true }))
-  const child = spawn(bin(), ['-p', '--session-id', sessionId, '--model', r.model, '--output-format', 'stream-json', '--verbose', ...renderFlags(r.render)],
+  const child = spawn(bin(), ['-p', '--session-id', sessionId, '--model', r.model, '--output-format', 'stream-json', '--verbose', '--include-partial-messages', ...renderFlags(r.render)],
     { cwd, stdio: ['pipe', 'pipe', 'pipe'], env: process.env })
   child.stdin.end(r.prompt)
   let buf = '', err = '', file: string | undefined
