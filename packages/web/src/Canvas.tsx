@@ -323,7 +323,8 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
     const cur = tweenRef.current
     const from: Frozen = cur ? freeze(cur.from, cur.to, cur.t) : freeze(prev, prev, 1)
     // keep the card at the middle still, or (if it went: a search, a setting) the nearest one that stayed
-    const a = anchor.current && L.placed.has(anchor.current.id) ? anchor.current : nearMid.current.find(m => L.placed.has(m.id)) ?? null
+    // (not while a column is dragged: the others slide under a still view)
+    const a = colDrag.current ? null : anchor.current && L.placed.has(anchor.current.id) ? anchor.current : nearMid.current.find(m => L.placed.has(m.id)) ?? null
     const t0 = performance.now()
     let raf = 0, was = a ? at(from, L, a.id, 0) : null
     tweening.current = true
@@ -591,47 +592,88 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
   // another column, that one moves out of the way (the dragged one takes its place), as in any list
   // that rearranges by drag. Everything of the dragged group is moved by one transform each frame:
   // where the pointer wants it, less where the layout (tweening to the new order) has drawn it.
-  const colDrag = useRef<{ g: string; x0: number; col0: number; last: string | null; cx?: number } | null>(null)
+  const colDrag = useRef<{ g: string; off: number; cx: number; wait: Layout | null; edge: number; tried?: string } | null>(null)
   const headLeft = (g: string) => {
     const h = layer.current?.querySelector<HTMLElement>(`.colhead[data-group="${CSS.escape(g)}"]`)
     return h ? parseFloat(h.style.left) : NaN
   }
-  const applyDrag = (clientX?: number) => {
+  const worldX = (clientX: number) => view.current.x + (clientX - (host.current?.getBoundingClientRect().left ?? 0)) / view.current.z
+  // the dragged group drawn under the pointer: moved by one transform each, from where the layout (or
+  // its tween to the new order) draws it to where the pointer holds it
+  const applyDrag = () => {
     const d = colDrag.current, el = layer.current
     if (!d || !el) return
-    if (clientX !== undefined) d.cx = clientX
-    const cx = d.cx ?? d.x0
-    const want = d.col0 + (cx - d.x0) / view.current.z, now = headLeft(d.g)
-    const dx = isNaN(now) ? 0 : want - now
+    const now = headLeft(d.g), dx = isNaN(now) ? 0 : worldX(d.cx) + d.off - now
     for (const n of el.querySelectorAll<HTMLElement | SVGElement>(`[data-group="${CSS.escape(d.g)}"]`)) {
       n.style.transform = `translateX(${dx}px)`
       n.classList.add('dragging')
     }
   }
   useLayoutEffect(() => { if (colDrag.current) applyDrag() })      // after each render (the order changed, a tween frame)
+  /** Each group's span on the row (its columns, branches included), left to right. */
+  const spans = (L: Layout) => {
+    const m = new Map<string, [number, number]>()
+    for (const c of L.columns) {
+      const g = byId.get(c.root)?.group
+      if (!g) continue
+      const s = m.get(g), a = c.x, b = c.x + c.lanes * LANE_W
+      m.set(g, s ? [Math.min(s[0], a), Math.max(s[1], b)] : [a, b])
+    }
+    const row = [...m].sort((x, y) => x[1][0] - y[1][0])
+    // (a column's last lane can reach under the next group's header: each ends where the next begins)
+    row.forEach((r, i) => { if (row[i + 1]) r[1][1] = Math.min(r[1][1], row[i + 1][1][0]) })
+    return row
+  }
+  // Moving: the group takes another's place as soon as the pointer is well into it: a narrower
+  // neighbour at once, a wider one once the pointer is past the part that would still be under it
+  // after the swap (so the two can't trade back and forth). The others slide; the view stays.
+  const dragStep = () => {
+    const d = colDrag.current
+    if (!d || !onMoveGroup) return
+    const L = LR.current
+    if (d.wait === L) return                           // the last move not laid out yet
+    d.wait = null
+    const row = spans(L), i = row.findIndex(([g]) => g === d.g)
+    if (i < 0) return
+    const px = worldX(d.cx), w = row[i][1][1] - row[i][1][0]
+    const reach = (k: number) => Math.max(8, (row[k][1][1] - row[k][1][0] - w) / 2 + 8)
+    const to = i + 1 < row.length && px > row[i + 1][1][0] + reach(i + 1) ? [row[i + 1][0], true] as const
+      : i > 0 && px < row[i - 1][1][1] - reach(i - 1) ? [row[i - 1][0], false] as const : null
+    const key = to && `${i}:${to[0]}:${to[1]}`
+    if (!to || key === d.tried) return                 // (a move the layout didn't make, across folders: not again)
+    d.tried = key!; d.wait = L
+    onMoveGroup(d.g, to[0], to[1])
+  }
   const dragHead = (e: React.PointerEvent, group: string) => {
     if (e.button !== 0 || !onMoveGroup) return
     e.stopPropagation(); e.preventDefault()
-    colDrag.current = { g: group, x0: e.clientX, col0: headLeft(group), last: null }
-    const move = (ev: PointerEvent) => {
+    colDrag.current = { g: group, off: headLeft(group) - worldX(e.clientX), cx: e.clientX, wait: null, edge: 0 }
+    // near the screen's left or right edge, the view scrolls that way, faster the nearer
+    const edgeScroll = () => {
       const d = colDrag.current, h = host.current
       if (!d || !h) return
-      applyDrag(ev.clientX)
-      // the column under the pointer (its place in the new layout), if another's: take its place
-      const v = view.current, wx = v.x + (ev.clientX - h.getBoundingClientRect().left) / v.z
-      const L = LR.current, mine = L.columns.filter(c => byId.get(c.root)?.group === group)
-      const over = L.columns.find(c => wx >= c.x && wx < c.x + c.lanes * LANE_W)
-      const og = over && byId.get(over.root)?.group
-      if (!over || !og || og === group) { d.last = null; return }
-      if (og === d.last) return
-      d.last = og
-      onMoveGroup(group, og, over.x > (mine[0]?.x ?? 0))
+      const r = h.getBoundingClientRect(), m = 70
+      const k = d.cx < r.left + m ? -(r.left + m - d.cx) / m : d.cx > r.right - m ? (d.cx - (r.right - m)) / m : 0
+      if (k) {
+        view.current = { ...view.current, x: view.current.x + k * 14 / view.current.z }
+        apply(); applyDrag(); dragStep()
+      }
+      d.edge = requestAnimationFrame(edgeScroll)
+    }
+    colDrag.current.edge = requestAnimationFrame(edgeScroll)
+    const move = (ev: PointerEvent) => {
+      const d = colDrag.current
+      if (!d) return
+      d.cx = ev.clientX
+      applyDrag(); dragStep()
     }
     const up = () => {
       removeEventListener('pointermove', move); removeEventListener('pointerup', up)
-      const g = colDrag.current?.g
+      const d = colDrag.current
       colDrag.current = null
-      if (g) for (const n of layer.current?.querySelectorAll<HTMLElement | SVGElement>(`[data-group="${CSS.escape(g)}"]`) ?? []) { n.style.transform = ''; n.classList.remove('dragging') }
+      if (!d) return
+      cancelAnimationFrame(d.edge)
+      for (const n of layer.current?.querySelectorAll<HTMLElement | SVGElement>(`[data-group="${CSS.escape(d.g)}"]`) ?? []) { n.style.transform = ''; n.classList.remove('dragging') }
     }
     addEventListener('pointermove', move); addEventListener('pointerup', up)
   }
