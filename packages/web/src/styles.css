@@ -901,3 +901,8 @@ span.src-el > .src-bar { top: -24px; right: auto; left: 0; }
 .keys-reset { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 14px; }
 .keys-reset:disabled { opacity: .25; cursor: default; }
 .keys-foot { margin-top: 10px; font-size: 11.5px; color: var(--muted); }
+
+.colhead .reveal { border: 0; background: none; color: var(--muted); padding: 2px; cursor: pointer; opacity: 0; transition: opacity .15s; display: grid; place-items: center; }
+.colhead:hover .reveal { opacity: .8; }
+.colhead .reveal:hover { color: var(--accent); opacity: 1; }
+.chat-bar .reveal { display: grid; place-items: center; color: var(--muted); }

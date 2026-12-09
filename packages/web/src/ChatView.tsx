@@ -6,7 +6,7 @@
 // background, pinch out, Esc, ✕) zooms back out from the turn on screen.
 import { createPortal } from 'react-dom'
 import { Fragment, createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { blobUrl, deleteNode, getGraph, getPath, insertNode, modelBadge, newChat, runEvents, sendPrompt, setSticky, when, type PathNode, type Turn } from './api.ts'
+import { blobUrl, deleteNode, getGraph, getPath, insertNode, modelBadge, newChat, runEvents, sendPrompt, setSticky, when, type PathNode, type Turn, reveal as revealFile } from './api.ts'
 import { Composer, EDITOR } from './Composer.tsx'
 import { drafts, useDrafts } from './drafts.ts'
 import type { Block } from '../../core/src/types.ts'
@@ -16,7 +16,7 @@ import { EditCtx, Src, imageFormat, type EditOpen } from './Source.tsx'
 import { EditorPane } from './EditorPane.tsx'
 import * as keys from './keys.ts'
 import { StickyNote, anchorY, highlight, stickyQuotes, type NoteKind } from './Sticky.tsx'
-import { CARD_W, Preview, SPAWN_TITLE, VisualView, type CanvasApi, type OpenOpts } from './Canvas.tsx'
+import { CARD_W, REVEAL, Preview, SPAWN_TITLE, VisualView, type CanvasApi, type OpenOpts } from './Canvas.tsx'
 import { visualKind, type Settings } from './settings.ts'
 import { PdfNav, PdfPage } from './pdf.tsx'
 
@@ -922,6 +922,7 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
   const bar = (
     <div ref={barRef} className={`chat-bar${floatBar ? ' float' : ''}${inBar ? ` inbar phase-${phase}` : ''}`} style={floatBar ? { left: colLeft, width: V } : undefined}>
       <span className="chat-title">{title ?? turn.title}</span>
+      <button className="reveal" title="Show its file in the file manager" onClick={() => revealFile(turn.group).catch(() => {})}>{REVEAL}</button>
       {models.map(m => <span key={m.label} className={`badge ${m.hue}`}>{m.label}</span>)}
       {mode === 'full'
         ? <button title="Open beside the canvas" onClick={() => onOpen(turn, { mode: 'half' })}>◧</button>

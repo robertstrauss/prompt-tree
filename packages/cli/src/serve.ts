@@ -1,4 +1,5 @@
 // pt serve: JSON API over the store, and the built web UI. Local only (127.0.0.1).
+import { spawn } from 'node:child_process'
 import { createServer, type ServerResponse } from 'node:http'
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -241,6 +242,17 @@ export function serve(store: Store, port = 4777) {
             if (!b.root || !existsSync(root) || !statSync(root).isDirectory()) throw new Error(`no folder at ${root}`)
             workspace.writeWorkspace(root, b)
             return json(res, { ok: true, ...syncNotes(root) })
+          }
+          if (p === '/api/reveal' && req.method === 'POST') {   // a chat's or document's file shown in the system's file manager
+            const t = get(String(b.tree)).tree
+            const u = t.info.uri ?? '', uri = isAbsolute(u) && existsSync(u) ? u : null
+            const cwd = typeof t.meta.cwd === 'string' && existsSync(t.meta.cwd) ? t.meta.cwd : null
+            const f = uri ?? cwd
+            if (!f) throw new Error('it has no file or folder here')
+            const [cmd, args] = process.platform === 'darwin' ? ['open', uri ? ['-R', f] : [f]]
+              : process.platform === 'win32' ? ['explorer', uri ? [`/select,${f}`] : [f]] : ['xdg-open', [uri ? dirname(f) : f]]
+            spawn(cmd as string, args as string[], { detached: true, stdio: 'ignore' }).unref()
+            return json(res, { ok: true, path: f })
           }
           if (p === '/api/notes/sync' && req.method === 'POST') {   // the note files read back (edited, deleted, added by hand), then written out
             const root = resolve(String(b.root ?? ''))

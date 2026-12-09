@@ -205,4 +205,6 @@ export const getWorkspace = (root: string): Promise<{ open: string[]; sidebar?: 
   get(`/api/workspace?root=${encodeURIComponent(root)}`).then(r => r.json()).then(j => j.ws ?? null)
 export const saveWorkspace = (root: string, ws: { open: string[]; sidebar: boolean }): Promise<{ changed?: boolean }> => write('POST', '/api/workspace', { root, ...ws })
 /** The workspace's note files and the notes kept the same (the files win); `changed`: the notes changed. */
+/** Show a chat's or document's file (else its folder) in the system's file manager. */
+export const reveal = (tree: string) => write('POST', '/api/reveal', { tree })
 export const syncNotes = (root: string): Promise<{ changed?: boolean }> => write('POST', '/api/notes/sync', { root })

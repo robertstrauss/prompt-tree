@@ -4,7 +4,7 @@
 // of visible cards or the zoom band changes. Zooming in past the closest zoom on a card enters it (§5).
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { layout, type Layout, type Placed } from '../../core/src/layout.ts'
-import { blobUrl, getTurn, modelBadge, prefetchPath, when, type PathNode, type TreeMeta, type Turn } from './api.ts'
+import { blobUrl, getTurn, modelBadge, prefetchPath, when, type PathNode, type TreeMeta, type Turn, reveal } from './api.ts'
 import { Fence } from './Fence.tsx'
 import { CARD, eqCropW, isSmall, previewOf, slidesOf, type Crop, type Item, type PVisual } from './prepare.ts'
 import type { Settings } from './settings.ts'
@@ -83,6 +83,8 @@ export interface CanvasProps {
 }
 
 // folder tree above the headers, in header units (scaled by --hs with them, from the headers' bottom)
+/** An external-link mark (a box, an arrow out of its corner): show the file in the system's file manager. */
+export const REVEAL = <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"><path d="M9.5 2.5h4v4M13.5 2.5 7.5 8.5M11.5 9.5v3a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1h3" /></svg>
 const PIN_KEY = 'pt.pinned'
 const PIN = <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round"><path d="M6 2h4l-.6 4 2.6 2.4H4L6.6 6zM8 8.4V14" /></svg>
 const HEAD_H = 34, DIR_ROW = 32, DIR_LABEL = 18
@@ -692,6 +694,8 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
             title={onMoveGroup ? 'Drag to move it left or right' : undefined}>{treeTitle.get(root.group) ?? root.title}</span>
             {onCloseGroup && <button className="colx" title="Close: take it off the canvas (it stays in its folder; the file list opens it again)"
               onClick={e => { e.stopPropagation(); onCloseGroup(root.group) }} onPointerDown={e => e.stopPropagation()}>×</button>}
+            <button className="reveal" title="Show its file in the file manager" onPointerDown={e => e.stopPropagation()}
+              onClick={e => { e.stopPropagation(); reveal(root.group).catch(() => {}) }}>{REVEAL}</button>
             <button className={`pin${pinned.includes(c.root) ? ' on' : ''}`} title={pinned.includes(c.root) ? 'Unpin this column' : 'Pin this column to the left'}
               onClick={e => { e.stopPropagation(); togglePin(c.root) }} onPointerDown={e => e.stopPropagation()}>{PIN}</button></div>
           <span className="coldate">{when(c.last_ts)}</span>
