@@ -782,7 +782,7 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
   const headers = L.columns.filter(c => colX(c) + c.lanes * LANE_W > hx0 && colX(c) < hx1).map(c => {
     const root = byId.get(c.root)!
     return (
-      <div key={c.root} className={`colhead${(graph ? onPlace : onMoveGroup) ? ' movable' : ''}${moving?.id === c.root ? ' moving' : ''}`} data-group={root.group} style={{ left: colX(c), top: graph ? (L.placed.get(c.root)?.y ?? 0) - 84 : -84, ['--cw' as string]: `${c.lanes * LANE_W - 20}px` }}>
+      <div key={c.root} className={`colhead${(graph ? onPlace : onMoveGroup) ? ' movable' : ''}${moving?.id === c.root ? ' moving' : ''}`} data-group={root.group} style={{ left: graph ? (P(c.root)?.x ?? c.x) : colX(c), top: graph ? (P(c.root)?.y ?? 0) - 84 : -84, ['--cw' as string]: `${c.lanes * LANE_W - 20}px` }}>
         <div className="colhead-in">
           <div className="coltop"><span className="coltitle" onPointerDown={graph && onPlace ? e => dragNode(e, c.root) : onMoveGroup ? e => dragHead(e, root.group) : undefined}
             title={graph && onPlace ? 'Drag to move it' : onMoveGroup ? 'Drag to move it left or right' : undefined}>{treeTitle.get(root.group) ?? root.title}</span>
