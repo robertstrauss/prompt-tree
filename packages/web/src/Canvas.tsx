@@ -712,7 +712,7 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
   }
   const dragHead = (e: React.PointerEvent, group: string) => {
     if (e.button !== 0 || !onMoveGroup) return
-    e.stopPropagation(); e.preventDefault()
+    e.stopPropagation(); e.preventDefault(); noSelect(true)
     colDrag.current = { g: group, off: headLeft(group) - worldX(e.clientX), cx: e.clientX, wait: null, edge: 0 }
     // near the screen's left or right edge, the view scrolls that way, faster the nearer
     const edgeScroll = () => {
@@ -736,7 +736,7 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
     const up = () => {
       removeEventListener('pointermove', move); removeEventListener('pointerup', up)
       const d = colDrag.current
-      colDrag.current = null
+      colDrag.current = null; noSelect(false)
       if (!d) return
       cancelAnimationFrame(d.edge)
       for (const n of layer.current?.querySelectorAll<HTMLElement | SVGElement>(`[data-group="${CSS.escape(d.g)}"]`) ?? []) { n.style.transform = ''; n.classList.remove('dragging') }
@@ -750,6 +750,7 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
     e.stopPropagation(); e.preventDefault()
     const h = host.current
     if (!h) return
+    noSelect(true)
     const world = (cx: number, cy: number) => { const r = h.getBoundingClientRect(), v = view.current; return { x: v.x + (cx - r.left) / v.z, y: v.y + (cy - r.top) / v.z } }
     const w0 = world(e.clientX, e.clientY)
     let cx = e.clientX, cy = e.clientY, dx = 0, dy = 0, raf = 0, live = true
@@ -767,7 +768,7 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
     raf = requestAnimationFrame(step)
     const move = (ev: PointerEvent) => { cx = ev.clientX; cy = ev.clientY }
     const up = () => {
-      live = false
+      live = false; noSelect(false)
       removeEventListener('pointermove', move); removeEventListener('pointerup', up)
       cancelAnimationFrame(raf)
       if (Math.abs(dx) + Math.abs(dy) > 2) onPlace?.(id, dx, dy)          // (its new place comes back as `graph`)
@@ -1247,4 +1248,10 @@ function freeze(from: Frozen | Layout, to: Layout, t: number): Frozen {
   for (const id of to.placed.keys()) placed.set(id, at(f, to, id, t)!)
   const cols = new Map(to.columns.map(c => { const a = f.cols.get(c.root); return [c.root, a === undefined ? c.x : a + (c.x - a) * ease(t)] }))
   return { placed, cols }
+}
+
+/** While something is dragged: no text is selected along the way (and any selection made is dropped). */
+function noSelect(on: boolean) {
+  document.body.classList.toggle('dragging-ui', on)
+  if (on) getSelection()?.removeAllRanges()
 }

@@ -133,7 +133,7 @@ export function App() {
   const sideRoom = useCallback((bar: HTMLDivElement | null) => {
     if (!bar) return
     const fit = () => {
-      const l = bar.querySelector<HTMLElement>('.mswitch')?.getBoundingClientRect().right ?? bar.querySelector<HTMLElement>('.hud')?.getBoundingClientRect().right ?? 0
+      const l = bar.querySelector<HTMLElement>('.hud')?.getBoundingClientRect().right ?? 0
       const r = bar.querySelector<HTMLElement>('.corner')?.getBoundingClientRect().left ?? innerWidth
       const b = bar.getBoundingClientRect(), mid = b.left + b.width / 2, room = Math.max(120, r - l - 24)
       bar.style.setProperty('--mid-room', `${room}px`)
@@ -591,12 +591,12 @@ export function App() {
               {q && <button className="clear" title="Clear (Esc)" onClick={() => setQ('')}>×</button>}
               {!work && !inChat && <KindFilter kinds={kinds} set={setKinds} />}
             </div>
-            {!inChat && <ModeSwitch mode={wmode} set={setWmode} />}
           </div>
           <div className="tb-mid" ref={setBarSlot}>
             {!open || open.mode !== 'full' ? <RootPicker root={root} home={home} docs={!work && kinds.has('pdf')} cwds={[...cwdOf.values()]} onPick={pickRoot} onNew={newIn_} /> : null}
           </div>
           <div className="corner">
+            {!inChat && <ModeSwitch mode={wmode} set={setWmode} />}
             {!inChat && <button className={`round viewtog${gmode ? ' graph' : ''}`} title={gmode ? 'Columns: each chat or document a column (now: the graph)' : 'Graph: one card per chat or document, wired by what links them (now: columns)'}
               onClick={() => setGmode(v => !v)}>
               {!gmode
