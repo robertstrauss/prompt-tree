@@ -36,13 +36,14 @@ function Chats({ items, trees, root, home, filter, openGroup, onOpen, onOpenFull
 }) {
   const list = useMemo(() => {
     const byId = new Map(trees.map(t => [t.id, t]))
-    const last = new Map<string, { ts: string; n: number }>()
+    const last = new Map<string, { ts: string; n: number; first: Item }>()
     for (const t of items) {
       if ((t.kind as string) === 'draft') continue
       const l = last.get(t.group)
-      last.set(t.group, { ts: !l || t.last_ts > l.ts ? t.last_ts : l.ts, n: (l?.n ?? 0) + 1 })
+      last.set(t.group, { ts: !l || t.last_ts > l.ts ? t.last_ts : l.ts, n: (l?.n ?? 0) + 1, first: !l || t.ts < l.first.ts ? t : l.first })
     }
-    return [...last].map(([g, l]) => ({ g, ...l, title: byId.get(g)?.title || '(untitled)', cwd: byId.get(g)?.cwd }))
+    // (untitled: named by its first turn)
+    return [...last].map(([g, l]) => ({ g, ts: l.ts, n: l.n, title: byId.get(g)?.title || l.first.title || '(untitled)', cwd: byId.get(g)?.cwd }))
       .sort((a, b) => (a.ts < b.ts ? 1 : -1))
   }, [items, trees])
   const f = filter.trim().toLowerCase()
