@@ -49,6 +49,7 @@ export function serve(store: Store, port = 4777) {
   }
   let index: Index | null = null
   let emb: Embeddings | null = null
+  let linkCache: { key: string; out: { from: string; to: string; kind: 'read' | 'wrote' }[] } | null = null
   let citeCache: { key: string; works: cites.Work[]; out: ReturnType<typeof cites.citations> } | null = null
   let gitCache: { key: string; repos: gitx.Repo[]; calls: gitx.CommitCall[] } | null = null
   const gitInfo = () => {
@@ -462,6 +463,35 @@ export function serve(store: Store, port = 4777) {
       }
       if (p === '/api/graph') return json(res, currentGraph())
       if (p === '/api/git') return json(res, { repos: gitInfo().repos })
+      if (p === '/api/links') {                      // which chats read or wrote which documents' files (graph mode's wires)
+        if (linkCache?.key !== graphKey) {
+          const g = currentGraph(), groupOf = new Map(g.turns.map(t => [t.tree, t.group]))
+          for (const t of g.trees) for (const m of t.merged) if (!groupOf.has(m)) groupOf.set(m, t.id)
+          const fileOf = new Map<string, string>()      // a document's file → its group
+          for (const id of store.treeIds()) {
+            const t = get(id).tree, f = (t.meta.doc as { path?: string } | undefined)?.path ?? (t.info.adapter === markdown.ADAPTER ? t.info.uri : undefined)
+            if (f && isAbsolute(f)) fileOf.set(resolve(f), groupOf.get(id) ?? id)
+          }
+          const seen = new Set<string>(), out: { from: string; to: string; kind: 'read' | 'wrote' }[] = []
+          for (const id of store.treeIds()) {
+            const t = get(id).tree
+            if (t.info.adapter !== 'claude-code') continue
+            const from = groupOf.get(id) ?? id
+            for (const n of t.nodes.values()) for (const b of n.content) {
+              if (b.t !== 'tool_use') continue
+              const i = b.input as Record<string, unknown> | null
+              const f = typeof i?.file_path === 'string' ? i.file_path : typeof i?.notebook_path === 'string' ? i.notebook_path : null
+              const to = f && isAbsolute(f) ? fileOf.get(resolve(f)) : undefined
+              if (!to || to === from) continue
+              const kind = /^(Write|Edit|MultiEdit|NotebookEdit)$/.test(b.name) ? 'wrote' : 'read'
+              const k = `${from}>${to}>${kind}`
+              if (!seen.has(k)) { seen.add(k); out.push({ from, to, kind }) }
+            }
+          }
+          linkCache = { key: graphKey, out }
+        }
+        return json(res, linkCache.out)
+      }
       if (p === '/api/citations') {                  // which documents cite which (their reference lists)
         const g = currentGraph(), works = cites.zoteroWorks()
         if (citeCache?.key !== graphKey || citeCache.works !== works) citeCache = { key: graphKey, works, out: cites.citations(store.treeIds().map(id => get(id).tree), g, works) }

@@ -80,11 +80,33 @@ export interface CanvasProps {
   topPad?: number
   /** The cards on screen and within half a screen around it, nearest first (on screen before the rest). */
   onNear?: (ids: string[]) => void
+  /** Graph mode: each item (one card per chat or document) where it is, and the wires between them
+   *  (a branch or subagent, a side question, a citation, a file a chat read or wrote) */
+  graph?: { pos: Map<string, { x: number; y: number }>; links: GraphLink[] }
 }
+export interface GraphLink { from: string; to: string; kind: 'branch' | 'spawn' | 'note' | 'cites' | 'read' | 'wrote' }
 
 // folder tree above the headers, in header units (scaled by --hs with them, from the headers' bottom)
 /** An external-link mark (a box, an arrow out of its corner): show the file in the system's file manager. */
 export const REVEAL = <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"><path d="M9.5 2.5h4v4M13.5 2.5 7.5 8.5M11.5 9.5v3a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1h3" /></svg>
+const GLABEL: Record<GraphLink['kind'], string> = { branch: 'a branch', spawn: 'started by the other (a subagent, a headless run)', note: 'a side question or note',
+  cites: 'cites', read: 'the chat read this file', wrote: 'the chat wrote this file' }
+/** Graph mode: each item where it was placed, one card, no columns' rows. */
+function placedLayout(items: Item[], pos: Map<string, { x: number; y: number }>): Layout {
+  const placed = new Map<string, Placed>(), columns: Layout['columns'] = []
+  let minX = Infinity, minY = Infinity
+  for (const t of items) { const p = pos.get(t.id); if (p) { minX = Math.min(minX, p.x); minY = Math.min(minY, p.y) } }
+  let width = 0, height = 0
+  items.forEach((t, i) => {
+    const p = pos.get(t.id)
+    if (!p) return
+    const x = p.x - minX, y = p.y - minY + 40
+    placed.set(t.id, { id: t.id, col: i, lane: 0, row: 0, x, y, h: t.h, twig: false })
+    columns.push({ root: t.id, x, lanes: 1, rows: 1, last_ts: t.last_ts, y1: y + t.h })
+    width = Math.max(width, x + LANE_W); height = Math.max(height, y + t.h)
+  })
+  return { placed, wires: [], columns, width, height }
+}
 const PIN_KEY = 'pt.pinned'
 const PIN = <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round"><path d="M6 2h4l-.6 4 2.6 2.4H4L6.6 6zM8 8.4V14" /></svg>
 const HEAD_H = 34, DIR_ROW = 32, DIR_LABEL = 18
@@ -95,7 +117,7 @@ const dirTop = (height: number) => HEAD_H + 22 + height * DIR_ROW + DIR_LABEL   
 const dirRows = (D: { tree: DirNode; height: number }) => D.height - 1
 const hsOf = (z: number) => Math.min(5, Math.max(1, 0.85 / z))
 
-export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, settings, selected, entered, api, onOpen, onFold, dirs, onDir, scope, cites, onNear, topPad = 58, onCloseGroup, onMoveGroup }: CanvasProps) {
+export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, settings, selected, entered, api, onOpen, onFold, dirs, onDir, scope, cites, onNear, topPad = 58, onCloseGroup, onMoveGroup, graph }: CanvasProps) {
   const nearCb = useRef(onNear)
   nearCb.current = onNear
   const nearT = useRef(0)
@@ -110,14 +132,15 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
     return next
   })
   const opts = { laneW: LANE_W, rowH: CARD.line + GAP, gap: GAP, twigs: true, indent: INDENT, colRank, pinned }
-  const L0: Layout = useMemo(() => layout(items, opts), [items, dirs, pinned])   // eslint-disable-line react-hooks/exhaustive-deps
+  const L0: Layout = useMemo(() => graph ? placedLayout(items, graph.pos) : layout(items, opts), [items, dirs, pinned, graph])   // eslint-disable-line react-hooks/exhaustive-deps
+  const graphRef = useRef(graph); graphRef.current = graph
 
   // timeline: rows are the distinct timestamps of the cards near the screen horizontally (so gaps
   // don't scale with time, and only what is on screen or about to be makes room)
   const [inView, setInView] = useState('')        // ids of cards near the screen, for the timeline
   const tl = useRef<{ rank: (ts: string) => number; extra: Set<string>; has: Set<string>; stamps: string[] } | null>(null)
   const L: Layout = useMemo(() => {
-    if (!settings.timeline) { tl.current = null; return L0 }
+    if (!settings.timeline || graph) { tl.current = null; return L0 }
     const near = new Set(inView.split(',').filter(Boolean))
     const own = [...new Set(items.filter(t => near.size === 0 || near.has(t.id)).map(t => t.ts))].sort()
     // aligned times (commits) within the span of the chats in view, plus a margin
@@ -235,7 +258,7 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
   // canvas is panned down past them, tighter (no dates), the trees fading out beneath them
   const stickTop = () => {
     const st = stick.current, fd = fade.current
-    if (!st || !fd) return
+    if (!st || !fd || graphRef.current) return
     const v = view.current, hs = hsOf(v.z), D = dirsRef.current
     const top = -HEAD_H - hs * (D && D.height ? dirTop(dirRows(D)) : HEAD_H + 16)     // world y of the block's top
     const pad = topPadRef.current / v.z
@@ -576,6 +599,22 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
     return <path key={w.to} d={d} data-group={g === byId.get(w.from)?.group ? g : undefined} className={`wire${w.branch && ax !== bx ? ' branch' : ''}${w.spawn ? ' spawn' : ''}`}/>
   })
 
+  // graph mode: a wire between two cards' facing sides, styled by what links them
+  const graphWires = !graph ? [] : graph.links.map((l, i) => {
+    const a = P(l.from), b = P(l.to)
+    if (!a || !b || (!shown.has(l.from) && !shown.has(l.to))) return null
+    const ax0 = a.x + CARD_X, bx0 = b.x + CARD_X, acx = ax0 + CARD_W / 2, bcx = bx0 + CARD_W / 2, acy = a.y + a.h / 2, bcy = b.y + b.h / 2
+    let d: string
+    if (Math.abs(bcx - acx) > (CARD_W + Math.abs(bcy - acy) * 0.6)) {          // side by side: from the facing sides
+      const s = bcx > acx ? 1 : -1, x1 = s > 0 ? ax0 + CARD_W : ax0, x2 = s > 0 ? bx0 : bx0 + CARD_W, k = Math.max(60, Math.abs(x2 - x1) / 2)
+      d = `M${x1},${acy}C${x1 + s * k},${acy} ${x2 - s * k},${bcy} ${x2},${bcy}`
+    } else {                                                                    // above or below
+      const s = bcy > acy ? 1 : -1, y1 = s > 0 ? a.y + a.h : a.y, y2 = s > 0 ? b.y : b.y + b.h, k = Math.max(60, Math.abs(y2 - y1) / 2)
+      d = `M${acx},${y1}C${acx},${y1 + s * k} ${bcx},${y2 - s * k} ${bcx},${y2}`
+    }
+    return <path key={`${l.from}>${l.to}>${l.kind}>${i}`} d={d} className={`gwire ${l.kind}`} markerEnd={l.kind === 'read' || l.kind === 'wrote' || l.kind === 'cites' ? 'url(#gw-arrow)' : undefined}><title>{GLABEL[l.kind]}</title></path>
+  })
+
   // citations: from the side of the citing card facing the cited one, to the cited card's facing side
   const citeWires = (cites ?? []).filter(c => c.to && (shown.has(c.from) || shown.has(c.to))).map(c => {
     const a = P(c.from), b = P(c.to!)
@@ -688,9 +727,9 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
   const headers = L.columns.filter(c => colX(c) + c.lanes * LANE_W > hx0 && colX(c) < hx1).map(c => {
     const root = byId.get(c.root)!
     return (
-      <div key={c.root} className={`colhead${onMoveGroup ? ' movable' : ''}`} data-group={root.group} style={{ left: colX(c), top: -84, ['--cw' as string]: `${c.lanes * LANE_W - 20}px` }}>
+      <div key={c.root} className={`colhead${onMoveGroup && !graph ? ' movable' : ''}`} data-group={root.group} style={{ left: colX(c), top: graph ? (L.placed.get(c.root)?.y ?? 0) - 84 : -84, ['--cw' as string]: `${c.lanes * LANE_W - 20}px` }}>
         <div className="colhead-in">
-          <div className="coltop"><span className="coltitle" onPointerDown={onMoveGroup ? e => dragHead(e, root.group) : undefined}
+          <div className="coltop"><span className="coltitle" onPointerDown={onMoveGroup && !graph ? e => dragHead(e, root.group) : undefined}
             title={onMoveGroup ? 'Drag to move it left or right' : undefined}>{treeTitle.get(root.group) ?? root.title}</span>
             {onCloseGroup && <button className="colx" title="Close: take it off the canvas (it stays in its folder; the file list opens it again)"
               onClick={e => { e.stopPropagation(); onCloseGroup(root.group) }} onPointerDown={e => e.stopPropagation()}>×</button>}
@@ -872,21 +911,25 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
       <div ref={host} className={`canvas ${band}${settings.dotGrid ? ' grid' : ''}${entered ? ' entered' : ''}`}
         onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onMouseMove={onScrubMove}>
         <div ref={layer} className="layer">
-          {band !== 'far' && ghosts}
+          {band !== 'far' && !graph && ghosts}
           {/* zero-size with overflow: a world-sized SVG (tens of thousands of px) can exhaust GPU memory */}
           <svg className="wires" width={1} height={1} style={{ overflow: 'visible', position: 'absolute', left: 0, top: 0 }}>
             {timeLines?.lines}{wires}{dots}
           </svg>
           {timeLines?.labels}
           {/* citations too run behind the cards, and under the stuck folder tree and titles */}
+          {graphWires.length > 0 && <svg className="wires gwires" width={1} height={1} style={{ overflow: 'visible', position: 'absolute', left: 0, top: 0 }}>
+            <defs><marker id="gw-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,1L9,5L0,9z" /></marker></defs>
+            {graphWires}</svg>}
           {citeWires.length > 0 && <svg className="wires cites" width={1} height={1} style={{ overflow: 'visible', position: 'absolute', left: 0, top: 0 }}>{citeWires}</svg>}
           {/* pages' thumbnails as wide as the zoom shows them: far out, small ones load fast */}
           <ThumbW.Provider value={band === 'far' ? 200 : band === 'mid' ? 400 : 800}>{cards}</ThumbW.Provider>
-          <div ref={stick} className="sticktop">
-            <div ref={fade} className="stickfade" />
-            {dirTree}
-            {headers}
-          </div>
+          {graph ? <div className="graphheads">{headers}<div ref={stick} /><div ref={fade} /></div>
+            : <div ref={stick} className="sticktop">
+                <div ref={fade} className="stickfade" />
+                {dirTree}
+                {headers}
+              </div>}
         </div>
       </div>
       {settings.timeline && !entered && <div ref={scrubBox} className="scrubber" title="The time under the pointer. Scroll here to step through time row by row">

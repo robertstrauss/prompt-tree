@@ -906,3 +906,15 @@ span.src-el > .src-bar { top: -24px; right: auto; left: 0; }
 .colhead:hover .reveal { opacity: .8; }
 .colhead .reveal:hover { color: var(--accent); opacity: 1; }
 .chat-bar .reveal { display: grid; place-items: center; color: var(--muted); }
+
+/* graph mode: wires between cards, by what links them */
+.gwire { fill: none; stroke: var(--wire); stroke-width: 2; }
+.gwire.spawn { stroke-dasharray: 6 5; }
+.gwire.note { stroke: #c4a43a; }
+.gwire.cites { stroke: var(--accent); stroke-dasharray: 2 4; stroke-linecap: round; opacity: .8; }
+.gwire.read { stroke: #7f9c86; stroke-width: 1.5; }
+.gwire.wrote { stroke: #5f8f6a; stroke-width: 2.2; }
+.gwires marker path { fill: var(--muted); }
+.gwires { pointer-events: none; }
+.graphheads .colhead { pointer-events: auto; }
+.viewtog svg { fill: none; stroke: currentColor; stroke-width: 1.6; }

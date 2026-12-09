@@ -722,3 +722,16 @@ is too. Explore never writes there.
 Every folder shows as it is (a chain of empty ones as one); each folder's row counts up from the
 headers by the depth of what is under it, so a shallow folder sits just above its columns instead
 of a long drop to headers that deeper folders elsewhere pushed down.
+
+## 16. Graph mode
+
+A button left of the top-right ones (on the canvas only) switches between columns (each chat or document
+a column of its turns or pages) and a graph: one card per chat (its latest turn) or document (its first
+page), anywhere on the canvas, wired by what links them. Wires: a branch or subagent started from
+another chat (dashed), a side question or note (yellow), a citation between documents (dotted, arrow),
+a file a chat read or wrote that is a document here (green, arrow; from the session's tool calls,
+`/api/links`). Imports between scripts and notebooks join when those are documents.
+
+Places come from a force layout (graphlayout.ts): linked cards pull together, all push apart, a folder's
+cards gather; then no two overlap. It is deterministic, and kept per workspace by chat or document, so
+a card once placed stays where it was; only new ones are placed (around the others).

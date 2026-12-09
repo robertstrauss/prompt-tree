@@ -1,8 +1,8 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Canvas, type CanvasApi, type OpenOpts } from './Canvas.tsx'
+import { Canvas, LANE_W, type CanvasApi, type GraphLink, type OpenOpts } from './Canvas.tsx'
 import { ChatView } from './ChatView.tsx'
 import { DiffView, GitSidebar } from './GitSidebar.tsx'
-import { getDirs, getGraph, getLog, getRepos, getShow, search as searchApi, getAgents, type Agent, type SearchHit, type Semantic, type Commit, type Graph, type Repo, type Turn, listDocs, importDoc, getWorkspace, saveWorkspace, syncNotes } from './api.ts'
+import { getDirs, getGraph, getLog, getRepos, getShow, search as searchApi, getAgents, type Agent, type SearchHit, type Semantic, type Commit, type Graph, type Repo, type Turn, listDocs, importDoc, getWorkspace, saveWorkspace, syncNotes, getLinks } from './api.ts'
 import { EmptyHint, KindFilter, ModeSwitch, type Kind, type Mode } from './Workspace.tsx'
 import { pageTexts } from './pdf.tsx'
 import { CARD, prepare, type Item, type Search } from './prepare.ts'
@@ -16,6 +16,7 @@ import { ListSidebar } from './ListSidebar.tsx'
 import { Connections } from './Connections.tsx'
 import { NewChat, newKey, parseNewKey } from './NewChat.tsx'
 import { KeysDialog } from './KeysDialog.tsx'
+import { graphLayout, type Pos } from './graphlayout.ts'
 import * as keys from './keys.ts'
 
 // the root folder ('' = every chat, coding or not); unset: the folder holding every session's
@@ -198,6 +199,12 @@ export function App() {
   const setKinds = (k: Set<Kind>) => { localStorage.setItem('pt.kinds', JSON.stringify([...k])); setKindsState(k) }
   const kindOf = useMemo(() => new Map((g?.trees ?? []).map(t => [t.id, (t.doc ? t.docKind ?? 'pdf' : 'chats') as Kind])), [g])
   const isDoc = useMemo(() => new Set((g?.trees ?? []).filter(t => t.doc).map(t => t.id)), [g])
+  // the canvas as columns (each chat or document a column of its turns or pages) or as a graph (one
+  // card each, anywhere, wired by what links them)
+  const [gmode, setGmode] = useState(() => localStorage.getItem('pt.graph') === '1')
+  useEffect(() => { localStorage.setItem('pt.graph', gmode ? '1' : '0') }, [gmode])
+  const [fileLinks, setFileLinks] = useState<{ from: string; to: string; kind: 'read' | 'wrote' }[]>([])
+  useEffect(() => { if (gmode && g) getLinks().then(setFileLinks, () => {}) }, [gmode, g])
   // Work: what is open on the canvas, left to right, and the file list; kept in the workspace's .prompt-tree/
   const [openList, setOpenList] = useState<string[]>([])
   const [wsLoaded, setWsLoaded] = useState<string | null>(null)   // the root whose .prompt-tree was read
@@ -296,6 +303,38 @@ export function App() {
     })
     return ghosts.length || fresh.length ? [...base, ...ghosts, ...fresh] : base
   }, [g, settings, expanded, search, allDrafts, root, inRoot, work, openSet, kinds, kindOf, started])
+  const graphView = useMemo(() => {
+    if (!gmode || !g) return null
+    // one card each: a document's first page, a chat's latest turn
+    const rep = new Map<string, Item>()
+    for (const t of items) {
+      if (t.id.startsWith('draft:') && t.parent) continue
+      const r = rep.get(t.group)
+      const better = !r ? true : isDoc.has(t.group) ? (!t.parent && r.parent) || (!!t.parent === !!r.parent && t.ts < r.ts) : t.last_ts > r.last_ts && !t.sticky
+      if (better) rep.set(t.group, t)
+    }
+    const nodes = [...rep.values()].map(t => ({ ...t, parent: null }))
+    const groupOf = new Map(g.turns.map(t => [t.id, t.group]))
+    const links: GraphLink[] = [], seen = new Set<string>()
+    const link = (a: string | undefined, b: string | undefined, kind: GraphLink['kind']) => {
+      const ra = a && rep.get(a), rb = b && rep.get(b)
+      if (!ra || !rb || a === b || seen.has(`${a}>${b}>${kind}`)) return
+      seen.add(`${a}>${b}>${kind}`); links.push({ from: ra.id, to: rb.id, kind })
+    }
+    for (const t of g.turns) if (t.parent) { const pg = groupOf.get(t.parent); if (pg && pg !== t.group) link(pg, t.group, t.sticky ? 'note' : t.spawn ? 'spawn' : 'branch') }
+    for (const c of cites) if (c.to) link(groupOf.get(c.from), groupOf.get(c.to), 'cites')
+    for (const l of fileLinks) l.kind === 'wrote' ? link(l.from, l.to, 'wrote') : link(l.from, l.to, 'read')
+    // where each is: kept (per workspace, by chat or document) once placed
+    const KEY = `pt.gpos:${root}`
+    let known: Pos = new Map()
+    try { known = new Map(Object.entries(JSON.parse(localStorage.getItem(KEY) ?? '{}'))) } catch { /* none */ }
+    const gOf = new Map(nodes.map(n => [n.id, n.group]))
+    const box = (t: Item) => ({ id: t.group, w: LANE_W, h: t.h + 84, cluster: cwdOf.get(t.group) ?? parseNewKey(t.group.slice(6))?.dir ?? '' })
+    const at = graphLayout(nodes.map(box), links.map(l => ({ from: gOf.get(l.from) ?? l.from, to: gOf.get(l.to) ?? l.to })), known)
+    localStorage.setItem(KEY, JSON.stringify(Object.fromEntries(at)))
+    const pos = new Map(nodes.map(t => { const p = at.get(t.group)!; return [t.id, { x: p.x, y: p.y + 84 }] }))
+    return { items: nodes, graph: { pos, links } }
+  }, [gmode, g, items, isDoc, cites, fileLinks, root, cwdOf])
   const dirs = useMemo(() => {
     if (!root || !g) return undefined
     const last = new Map<string, string>()
@@ -521,6 +560,12 @@ export function App() {
             {!open || open.mode !== 'full' ? <RootPicker root={root} home={home} docs={!work && kinds.has('pdf')} cwds={[...cwdOf.values()]} onPick={pickRoot} onNew={newIn_} /> : null}
           </div>
           <div className="corner">
+            {!inChat && <button className={`round viewtog${gmode ? ' graph' : ''}`} title={gmode ? 'Graph: one card per chat or document, wired by what links them (click for columns)' : 'Columns: each chat or document a column (click for the graph)'}
+              onClick={() => setGmode(v => !v)}>
+              {gmode
+                ? <svg viewBox="0 0 24 24" width="18" height="18"><circle cx="6" cy="7" r="2.4" /><circle cx="18" cy="6" r="2.4" /><circle cx="12" cy="17.5" r="2.4" /><path d="M8.2 8.3 10.4 15.4M15.9 7.6 13.4 15.5M8.4 6.8 15.6 6.2" /></svg>
+                : <svg viewBox="0 0 24 24" width="18" height="18"><rect x="3.5" y="4" width="4.6" height="16" rx="1.2" /><rect x="9.7" y="4" width="4.6" height="11" rx="1.2" /><rect x="15.9" y="4" width="4.6" height="13.5" rx="1.2" /></svg>}
+            </button>}
             {open && <button className={`round${zen ? ' on' : ''}`} title="Zen mode: the chrome slides away (back at the top edge), no wires" onClick={() => setZen(z => !z)}>
               <svg viewBox="0 0 24 24" width="18" height="18" className="zen-ic"><circle cx="12" cy="12" r="9" strokeWidth="2.2" /><circle cx="12" cy="12" r="5.6" strokeWidth="1.4" /><circle cx="12" cy="12" r="2.4" strokeWidth=".8" /></svg>
             </button>}
@@ -571,9 +616,9 @@ export function App() {
       {open?.mode === 'half' && chat}
       {open?.mode === 'half' && <div className="splitter" title="Drag to resize; double-click for half and half" onPointerDown={dragSplit} onDoubleClick={() => setSplitAt(0.5)} />}
       <div className="stage">
-        <Canvas scope={`${view}:${root}`} items={items} extraStamps={gitStamps} commitsByTurn={commitsByTurn} onCommit={openDiff} trees={g.trees} settings={settings} selected={open?.turn.id} entered={entered} api={canvas}
-          onOpen={openFromOutside} onFold={onFold} dirs={dirs} onDir={pickRoot} cites={cites}
-          onCloseGroup={work ? closeGroup : undefined} onMoveGroup={work ? moveGroup : undefined} topPad={open?.mode === 'half' ? 6 : 58} />
+        <Canvas scope={`${view}:${root}${gmode ? ':graph' : ''}`} items={graphView?.items ?? items} graph={graphView?.graph} extraStamps={gitStamps} commitsByTurn={commitsByTurn} onCommit={openDiff} trees={g.trees} settings={settings} selected={open?.turn.id} entered={entered} api={canvas}
+          onOpen={openFromOutside} onFold={onFold} dirs={graphView ? undefined : dirs} onDir={pickRoot} cites={graphView ? undefined : cites}
+          onCloseGroup={work ? closeGroup : undefined} onMoveGroup={work && !graphView ? moveGroup : undefined} topPad={open?.mode === 'half' ? 6 : 58} />
         {sideChat}
         {started && work && !openList.length && !open && wsLoaded === root && <EmptyHint />}
         {!started && <div className="startup">
