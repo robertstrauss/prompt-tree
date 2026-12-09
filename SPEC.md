@@ -582,8 +582,9 @@ On the same data: 90 trees, 999 cards.
    zoom band changes. Measured: ~70 fps sustained while panning and zooming over all 999 cards
    (worst frame 25–33 ms warm; 158 ms once, cold). Layout of all cards: 2 ms.
 6. **Not done yet:** semantic zoom beyond "cards drop their text when far" (no expansion into
-   individual messages), horizontal snap to the column grid (§4.4), pinning columns from the UI,
-   local-model titles (titles are the prompt's first line).
+   individual messages), horizontal snap to the column grid (§4.4). Titles: a session's own
+   (Claude Code's `ai-title`), and chats started here get one from a short Haiku call after the first
+   reply (`aiTitle`); per-node summaries are §14.2.
 
 ## 13. Duplicate trees and sessions started by agents (2026-12-06)
 
@@ -672,15 +673,9 @@ resources such as a Zotero library.
 - Summaries are saved (in `derived`, keyed by node id), so they cost nothing to show again.
 - Summaries are searchable, alongside the nodes' own text (§4.3).
 
-### 14.3 Notebooks as trees (Jupyter, marimo)
+### 14.3 Notebooks as trees
 
-A notebook generalised from a linear list of cells to an arbitrary tree. **All branches share one
-kernel.**
-
-- **Explored on the canvas:** a cell can be inserted between two nodes, or started as a branch.
-- **The user sets the structure.** The main lines and branches are where the user put them. Data
-  dependencies between cells are drawn as dashed lines but don't decide the layout. This is unlike
-  marimo's graph view, which is laid out from the dependencies.
+Moved to §18.
 
 ### 14.4 Moving nodes between branches
 
@@ -699,7 +694,7 @@ Two ways to use the canvas, chosen on the startup screen (a switch over the fold
 the top bar, left of the workspace's path:
 
 - **Explore**: everything in the workspace folder, of the kinds the search box's filter allows (chats,
-  PDFs, markdown notes; any mix). For surveying: a big library, every session of a project.
+  PDFs, markdown notes, code and text files; any mix). For surveying: a big library, every session of a project.
 - **Work**: a blank canvas (one fixed hint: "Open a document or chat to start"). The file list opens
   by default; it shows each folder's files and the chats that worked there. A click puts one on the
   canvas, hanging from the folder tree, which holds only the folders of what is open (a chain of
@@ -735,3 +730,115 @@ a file a chat read or wrote that is a document here (green, arrow; from the sess
 Places come from a force layout (graphlayout.ts): linked cards pull together, all push apart, a folder's
 cards gather; then no two overlap. It is deterministic, and kept per workspace by chat or document, so
 a card once placed stays where it was; only new ones are placed (around the others).
+
+## 17. Scripts and other text files (built 2026-12-09)
+
+Any text file a language is known for (`script.ts`: Python, C/C++, CUDA, JS/TS, Rust, Go, Java,
+Kotlin, Scala, Swift, C#, PHP, Dart, R, shell, CSS, Julia, Ruby, Lua, MATLAB; and as one node each:
+JSON, YAML, TOML, SQL, HTML/XML, LaTeX/BibTeX, Makefile, Dockerfile, plain text, …) is a document:
+a column whose nodes are its **top-level scopes** in file order. A scope is a function, a class or
+another top-level block, with the comments and decorators right above it; the code between two
+definitions (imports, constants, a script's main lines) is one node. How a scope ends depends on the
+language: the next line at column 0 (Python), where its braces close (C-like, R, shell), a line that
+is just `end` (Julia, Ruby, Lua, MATLAB). A small lexer skips strings and comments, so a brace or an
+unindented line inside a docstring doesn't count.
+
+- **Editable by default.** In the chat view each scope is a CodeMirror field filling the card to its
+  rounded edges (like a PDF page), syntax-highlighted; a click puts the cursor there and typing goes
+  straight into the file (after 0.7 s still, or when the field is left). The file is the source of
+  truth, as with markdown notebooks (§7): the scope is rewritten in the file, then the file is read
+  again. A node's id is its scope's name (code between: the name of the scope before it), so editing a
+  function keeps its node and its notes.
+- **Cards** show the scope's first lines, highlighted: the signature and the docstring (at most 9
+  lines). The title is the signature (the first line that isn't a comment, decorator or docstring).
+- **Found** where markdown notebooks are (up to 600 under the workspace in Explore; each when its
+  folder is listed in Work); files over 1 MB or binary are left out. The search filter has
+  "Code & text files".
+- **Shell turns** are drawn white on black on the canvas too, as in the chat view.
+
+Not yet: nested scopes as their own nodes (a long class as a branch of its methods); a new scope typed
+in the composer under a node (today the composer under a script still writes a note); a file
+created from the app.
+
+## 18. Notebooks (planned)
+
+A notebook is a document whose nodes are cells, in one interface with the rest: no separate Jupyter
+server to start, as in VS Code.
+
+**Files.** `.ipynb` (read and written with its JSON, outputs kept; cell ids are node ids), marimo
+`.py` notebooks (`@app.cell` functions; marimo's own file format), and percent scripts (`# %%` cells
+in a `.py`, VS Code's and Jupytext's convention). The last is the cheapest: §17's script editor with
+cells as scopes plus a Run button.
+
+**Running code: find the environment, start a kernel, talk to it.**
+- **Environments**, in the order VS Code's Python extension prefers them: the workspace's own
+  (`.venv/`, `venv/`, `.conda/`, a `uv` project's `.venv`, a Pixi env), then the active one
+  (`$VIRTUAL_ENV`, `$CONDA_PREFIX`), then conda's (`conda env list --json`; also `~/miniforge3/envs`,
+  `~/mambaforge/envs`, `~/anaconda3/envs`, `~/miniconda3/envs`), pyenv's (`~/.pyenv/versions`), Homebrew's and
+  `python3` on PATH. Each is a Python binary; `python -c "import sys, ipykernel"` says whether it can
+  run cells. Julia (`IJulia`) and R (`IRkernel`) kernels come from `jupyter kernelspec list --json`
+  when installed.
+- **The kernel picker** is the composer's second dropdown (§2.1, already split as kind | option):
+  kind "Notebook", option the environment. The choice is kept per notebook (`.ipynb`: its
+  `metadata.kernelspec`; others: `.prompt-tree/workspace.json`).
+- **Starting it:** the server runs `python -m ipykernel_launcher -f <connection file>` in that
+  environment and speaks the Jupyter messaging protocol over ZeroMQ, as VS Code does
+  (`zeromq` npm package; `execute_request`, then `stream`, `display_data`, `execute_result`, `error`
+  on IOPub). A Python bridge (`jupyter_client` over stdio) is the fallback if the native package won't
+  build. No Jupyter server, no browser tab, no token.
+- **Missing ipykernel:** one button runs `<python> -m pip install ipykernel` (or `uv pip`/`conda
+  install`), shown as the command it will run; never without the click.
+- **marimo:** its own runtime (`marimo` installed in the environment), which keeps its reactive
+  re-runs; prompt-tree shows its cells and outputs.
+
+**One kernel per notebook, all branches share it** (§14.3 as first written): running a cell on a
+branch runs it in the same process, so a branch is an experiment on the shared state, not a separate
+copy. Outputs are stored on the cell's node (images, HTML, tables, charts: the existing previews) and
+written back into the `.ipynb`.
+
+**Branching** — open; two candidates:
+- **From data dependencies (my recommendation):** a cell's parent is the latest cell it reads a name
+  from (marimo already computes this; for Jupyter, a defined/used-names analysis, as ipyflow does). A
+  shared setup becomes the trunk and two experiments that use only it become separate branches, with
+  no extra decision.
+- **Where the user put them** (the first version of §14.3): the order and branches are the user's;
+  dependencies are drawn as dashed lines only. Editable through §19.
+
+## 19. Editing a tree's structure (proposed)
+
+- **Edit mode per item.** A pencil on a column's title (on hover). While on: a click selects instead
+  of opening (shift-click a range); dragging a card, with what hangs below it, onto another card moves
+  it under that card; dropping it between two cards puts it there; clicking a wire cuts it, so a new
+  branch starts at that card. Esc or ✓ leaves. Outside edit mode nothing moves.
+- **Edits are changes to the automatic structure,** so "Reset to automatic" is always there. They are
+  kept in the file, invisibly: Jupyter cell metadata (`prompt_tree.after: <cell id>`), an HTML comment
+  under a markdown heading (`<!-- pt: after "setup" -->`), a comment line in a script; marimo has no
+  cell metadata, so its go in `.prompt-tree/`.
+- Which trees: as §14.4 (files and local-model chats move freely; PDFs and remote chats only copy out).
+
+## 20. Splitting markdown (proposed)
+
+Today a markdown file is nodes only at timestamped headings (§7). Any `.md`:
+- Split at the highest heading level that gives at least two sections; split a section further at its
+  subheadings only if it is long (over about a screen) and has at least two.
+- Text before the first heading is its own node; very short sections merge into the one before.
+- One chain by default (sibling headings are reading order, not alternatives); branches come from
+  §19's edits.
+
+## 21. Other file types (recommended next)
+
+In order of use to a researcher, each reusing §17's editor or §2.5's previews:
+1. **Jupyter and percent scripts** (§18).
+2. **LaTeX** (`.tex`): nodes at `\section`/`\subsection`; cards preview the section's display equations
+   rendered (KaTeX, as chats do); `\input`/`\include` and `\cite` keys as wires to other documents (the
+   cited PDF when its BibTeX key or DOI matches the library, §14.1).
+3. **Data files** (`.csv`, `.tsv`, `.parquet`, `.json` lines): one node; the card a table preview of the
+   first rows, the chat view a scrolling table.
+4. **Images and figures** (`.png`, `.svg`, `.pdf` figures in a repo): one node each, shown as the image;
+   wired to the script that wrote them (from the chat's tool calls, §16).
+5. **Typst, reStructuredText, Org**: headings as nodes, like §20.
+6. **Lean, Coq**: top-level declarations as scopes (§17's `text` family today).
+
+Graph mode (§16) gains from these with no new code: a script a chat edited is wired to it already
+(green); imports between scripts (`import x`, `#include "x.h"`, `using X`) and `\input` become wires
+once read.
