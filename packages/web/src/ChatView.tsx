@@ -436,18 +436,18 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
   // under where the minimap is (one many pages away is no reason to hide it)
   const [noteAt, setNoteAt] = useState<{ id: string; top: number; anchor: number }[]>([])    // sticky notes, placed
   const [noteUnder, setNoteUnder] = useState(false)
+  const [notesInView, setNotesInView] = useState(false)     // any note beside the text on screen (top to bottom)
   const overRail = W > 0 && (colLeft + V > W - railW - 8 || (noteUnder && colLeft + E > W - railW - 8))
   useEffect(() => {
     const sc = scroller.current
-    if (!sc || !extra || !railW) { setNoteUnder(false); return }
+    if (!sc || !extra) { setNoteUnder(false); setNotesInView(false); return }
     let raf = 0
     const check = () => {
       raf = 0
       const r = sc.getBoundingClientRect(), edge = r.right - railW - 8
-      setNoteUnder([...sc.querySelectorAll<HTMLElement>('.sticky')].some(n => {
-        const b = n.getBoundingClientRect()
-        return b.bottom > r.top + 60 && b.top < r.bottom - 12 && b.right > edge
-      }))
+      const shown = [...sc.querySelectorAll<HTMLElement>('.sticky')].map(n => n.getBoundingClientRect()).filter(b => b.bottom > r.top + 60 && b.top < r.bottom - 12)
+      setNotesInView(shown.length > 0)
+      setNoteUnder(!!railW && shown.some(b => b.right > edge))
     }
     const on = () => { if (!raf) raf = requestAnimationFrame(check) }
     check()
@@ -455,7 +455,7 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
     return () => { sc.removeEventListener('scroll', on); cancelAnimationFrame(raf) }
   }, [extra, railW, noteAt, zoom, W])
   // (full screen and a half of a split are the same view: everything here is for both)
-  const geom = useRef({ full: false, base, zMin, defLeft, W, extra }); geom.current = { full: W > 0, base, zMin, defLeft, W, extra }
+  const geom = useRef({ full: false, base, zMin, defLeft, W, extra, rail: railW, notes: false }); geom.current = { full: W > 0, base, zMin, defLeft, W, extra, rail: railW, notes: notesInView }
   const zoomRef = useRef(zoom); zoomRef.current = zoom
   // During a gesture the content is only transformed (visual position = t + s·layout position), which
   // the compositor does without layout or a render; a pause commits it as a real zoom, once.
@@ -542,8 +542,17 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
         const px = e.clientX, py = e.clientY
         if (!s || !c) return
         const l = gesture.current ?? (gesture.current = { s: 1, tx: 0, ty: 0, z0: C.z, l0: C.left ?? G.defLeft, timer: 0, px: 0, py: 0 })
+        const was = l.tx
         l.s *= r; l.tx = vx * (1 - r) + r * l.tx - dx; l.ty = vy * (1 - r) + r * l.ty
-        l.tx = clampLeft(l.tx + l.s * l.l0, G.base * l.z0 * l.s + G.extra, G.W) - l.s * l.l0
+        if (dx && r === 1) {
+          // sideways: only as far as brings the edge of what is on screen (the text, and the notes beside
+          // it when any are in view) inside the screen, short of the minimap; all of it in: no sideways move
+          const span = G.base * l.z0 * l.s + (G.notes ? G.extra : 0), lo = 16, hi = G.W - (G.rail ? G.rail + 8 : 0) - 16
+          const left = l.tx + l.s * l.l0, wasLeft = was + l.s * l.l0
+          const inside = (x: number) => x >= lo - 0.5 && x + span <= hi + 0.5
+          l.tx = (span <= hi - lo ? (inside(wasLeft) ? wasLeft : Math.max(lo, Math.min(hi - span, left)))
+            : Math.max(hi - span, Math.min(lo, left))) - l.s * l.l0
+        } else l.tx = clampLeft(l.tx + l.s * l.l0, G.base * l.z0 * l.s + G.extra, G.W) - l.s * l.l0
         c.style.transformOrigin = '0 0'; c.style.willChange = 'transform'
         c.style.transform = `translate(${l.tx}px,${l.ty}px) scale(${l.s})`
         const bar = barRef.current
@@ -554,7 +563,7 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
       }
       // full screen: a pinch over the column scales it (and its text), around the pointer; two fingers
       // sideways pan it once it is bigger than its smallest. Pinching out at the smallest leaves.
-      if (G.full && s && !(e.ctrlKey || e.metaKey) && Math.abs(dx) > Math.abs(dy) && (Z.z > G.zMin + 1e-3 || G.extra > 0) && (e.target as HTMLElement).closest?.('.chat-col')) {
+      if (G.full && s && !(e.ctrlKey || e.metaKey) && Math.abs(dx) > Math.abs(dy)) {
         e.preventDefault()
         step(1, 0, 0, dx)
         return
