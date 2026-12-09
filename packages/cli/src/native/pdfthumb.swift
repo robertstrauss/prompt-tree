@@ -27,8 +27,14 @@ while let line = readLine() {
     guard let ctx = CGContext(data: nil, width: W, height: H, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { print("err ctx"); return }
     ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1)); ctx.fill(CGRect(x: 0, y: 0, width: W, height: H))
     ctx.interpolationQuality = .high
-    let t = page.getDrawingTransform(.cropBox, rect: CGRect(x: 0, y: 0, width: W, height: H), rotate: 0, preserveAspectRatio: true)
-    ctx.concatenate(t); ctx.drawPDFPage(page)
+    // (not getDrawingTransform: it never scales up, so a page drawn wider than its size in points sat
+    // small in the middle of the image)
+    ctx.translateBy(x: CGFloat(W) / 2, y: CGFloat(H) / 2)
+    ctx.rotate(by: -CGFloat(page.rotationAngle) * .pi / 180)
+    ctx.scaleBy(x: s, y: s)
+    ctx.translateBy(x: -box.midX, y: -box.midY)
+    ctx.clip(to: box)
+    ctx.drawPDFPage(page)
     guard let img = ctx.makeImage(), let dest = CGImageDestinationCreateWithURL(URL(fileURLWithPath: f[3]) as CFURL, UTType.jpeg.identifier as CFString, 1, nil) else { print("err encode"); return }
     CGImageDestinationAddImage(dest, img, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
     print(CGImageDestinationFinalize(dest) ? "ok" : "err write")

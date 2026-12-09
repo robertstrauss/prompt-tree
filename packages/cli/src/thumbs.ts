@@ -21,7 +21,7 @@ const which = (b: string) => new Promise<boolean>(ok => execFile('/usr/bin/env',
 
 function findEngine(home: string): Promise<Engine> {
   return engine ??= (async () => {
-    const bin = join(home, 'bin', 'pdfthumb-v1')
+    const bin = join(home, 'bin', 'pdfthumb-v2')
     if (process.platform === 'darwin' && (existsSync(bin) || (await which('swiftc') && await new Promise<boolean>(ok => {
       mkdirSync(dirname(bin), { recursive: true })
       execFile('swiftc', ['-O', SRC, '-o', bin + '.tmp'], { timeout: 120_000 }, e => { if (!e) renameSync(bin + '.tmp', bin); ok(!e) })
@@ -86,7 +86,7 @@ const next = () => { while (queue.length) { const j = queue.pop()!; if (!j.dead)
 /** The thumbnail file of a page at (about) width `w`, drawn if need be. `cancelled` says whether the
  *  asker is gone. Rejects with 'no renderer' when nothing here can draw it. */
 export async function thumb(home: string, path: string, page: number, w: number, cancelled: () => boolean): Promise<string> {
-  const W = widthFor(w), out = thumbFile(home, path, page, W)
+  const W = widthFor(w), out = thumbFile(home, path, page, W).replace(/\.jpg$/, '-n2.jpg')   // (n2: drawn to size)
   if (existsSync(out)) return out
   const kind = await findEngine(home)
   if (!kind) throw new Error('no renderer')
