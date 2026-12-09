@@ -6,7 +6,7 @@
 // background, pinch out, Esc, ✕) zooms back out from the turn on screen.
 import { createPortal } from 'react-dom'
 import { Fragment, createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { blobUrl, deleteNode, getGraph, getPath, insertNode, modelBadge, newChat, makeDir, runEvents, sendPrompt, setSticky, when, type PathNode, type Turn, reveal as revealFile } from './api.ts'
+import { blobUrl, deleteNode, getGraph, getPath, insertNode, modelBadge, newChat, makeDir, runEvents, sendPrompt, setSticky, when, type PathNode, type Turn, reveal as revealFile, setTitle } from './api.ts'
 import { Composer, EDITOR } from './Composer.tsx'
 import { drafts, useDrafts } from './drafts.ts'
 import type { Block } from '../../core/src/types.ts'
@@ -218,6 +218,17 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
 
   // a new chat's first prompt: a chat of its own in the folder (one per model, if sent to several; the
   // first to answer opens here), then the view is that chat's
+  // the title: double-click to rename; saved on Enter or when the field is left (Esc: unchanged)
+  const [renaming, setRenaming] = useState<string | null>(null)
+  const [renamed, setRenamed] = useState<string | null>(null)
+  const shownTitle = renamed ?? title ?? turn.title
+  const saveTitle = () => {
+    const t = renaming?.trim()
+    setRenaming(null)
+    if (!t || t === shownTitle) return
+    setRenamed(t)
+    setTitle(turn.group, t).then(() => onRefresh?.(), () => setRenamed(null))
+  }
   const [folder, setFolder] = useState(() => fresh ? tildeOf(fresh.dir, fresh.home) : '')
   const startNew = async (text: string, models: string[]) => {
     if (!fresh) return
@@ -942,7 +953,11 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
       {fresh
         ? <span className="chat-title fresh">{fresh.doc ? 'New note in' : 'New chat in'}
             <input value={folder} spellCheck={false} onChange={e => setFolder(e.target.value)} title="The folder it works in (made if it doesn't exist)" /></span>
-        : <span className="chat-title">{title ?? turn.title}</span>}
+        : renaming !== null
+          ? <input className="chat-title edit" autoFocus value={renaming} size={Math.min(80, Math.max(16, renaming.length + 2))} spellCheck={false} onChange={e => setRenaming(e.target.value)}
+              onFocus={e => e.currentTarget.select()} onBlur={saveTitle}
+              onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter') e.currentTarget.blur(); else if (e.key === 'Escape') { setRenaming(null) } }} />
+          : <span className="chat-title" title="Double-click to rename" onDoubleClick={() => setRenaming(shownTitle ?? '')}>{shownTitle}</span>}
       {!fresh && <button className="reveal" title="Show its file in the file manager" onClick={() => revealFile(turn.group).catch(() => {})}>{REVEAL}</button>}
       {models.map(m => <span key={m.label} className={`badge ${m.hue}`}>{m.label}</span>)}
       {mode === 'full'

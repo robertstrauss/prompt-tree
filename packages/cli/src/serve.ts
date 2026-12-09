@@ -275,6 +275,13 @@ export function serve(store: Store, port = 4777) {
             workspace.writeWorkspace(root, b)
             return json(res, { ok: true, ...syncNotes(root) })
           }
+          if (p === '/api/title' && req.method === 'POST') {    // a chat or document renamed
+            const id = String(b.tree ?? ''), title = String(b.title ?? '').trim().slice(0, 200)
+            if (!store.hasTree(id)) throw new Error('no such chat')
+            if (!title) throw new Error('empty title')
+            store.append(id, [{ e: 'meta', id, ts: new Date().toISOString(), set: { title, title_by: 'user' } }]); get(id)
+            return json(res, { ok: true })
+          }
           if (p === '/api/reveal' && req.method === 'POST') {   // a chat's or document's file shown in the system's file manager
             const t = get(String(b.tree)).tree
             const u = t.info.uri ?? '', uri = isAbsolute(u) && existsSync(u) ? u : null

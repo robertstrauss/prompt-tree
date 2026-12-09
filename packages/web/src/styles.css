@@ -940,3 +940,5 @@ span.src-el > .src-bar { top: -24px; right: auto; left: 0; }
 .live-todos li.in_progress { color: var(--ink); font-weight: 500; }
 .live-todos li.completed { text-decoration: line-through; opacity: .6; }
 .live-todos .box { width: 13px; height: 13px; border: 1px solid var(--line); border-radius: 3px; font-size: 10px; line-height: 12px; text-align: center; flex: none; margin-top: 2px; }
+.kf-pop input[type="checkbox"], .searchbox .kf-pop input[type="checkbox"] { width: auto; min-width: 0; flex: none; margin: 0; padding: 0; accent-color: var(--accent); }
+.chat-title.edit { font: inherit; font-weight: 600; color: var(--ink); border: 1px solid var(--accent); border-radius: 6px; padding: 1px 6px; background: var(--card); min-width: 0; max-width: 60vw; outline: none; }

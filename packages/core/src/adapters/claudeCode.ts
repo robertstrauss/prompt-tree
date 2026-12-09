@@ -138,7 +138,8 @@ export function importClaudeCode(store: Store, file: string): ImportResult {
   const title = [...objs].reverse().find(o => o?.type === 'custom-title')?.customTitle
     ?? [...objs].reverse().find(o => o?.type === 'ai-title')?.aiTitle
   const current = (tree?.meta.title as string | undefined) ?? tree?.info.title
-  if (title && title !== current) events.push({ e: 'meta', id: treeId, ts: now, set: { title } })
+  // (a title given in prompt-tree stays)
+  if (title && title !== current && tree?.meta.title_by !== 'user') events.push({ e: 'meta', id: treeId, ts: now, set: { title } })
 
   // what linking sessions needs (see links.ts): who this session is, and which agents it spawned
   const cc = sessionFacts(file, objs, nodeOf)

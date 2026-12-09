@@ -137,8 +137,12 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
     return next
   })
   const opts = { laneW: LANE_W, rowH: CARD.line + GAP, gap: GAP, twigs: true, indent: INDENT, colRank, pinned }
-  const [moving, setMoving] = useState<{ id: string; dx: number; dy: number } | null>(null)    // graph: a card dragged by its title
-  const L0: Layout = useMemo(() => graph ? placedLayout(items, graph.pos, moving) : layout(items, opts), [items, dirs, pinned, graph, moving])   // eslint-disable-line react-hooks/exhaustive-deps
+  // graph: a card dragged by its title (over the places it had when picked up: once its drop is saved
+  // and the places come back, it is where they say)
+  const [moving, setMoving] = useState<{ id: string; dx: number; dy: number; base: unknown } | null>(null)
+  const movingRef = useRef(false)          // while dragged and as it lands: no easing, no view-follow
+  const L0: Layout = useMemo(() => graph ? placedLayout(items, graph.pos, moving?.base === graph ? moving : null) : layout(items, opts), [items, dirs, pinned, graph, moving])
+  useEffect(() => { if (moving && moving.base !== graph) { setMoving(null); requestAnimationFrame(() => { movingRef.current = false }) } }, [graph, moving])   // eslint-disable-line react-hooks/exhaustive-deps
   const graphRef = useRef(graph); graphRef.current = graph
 
   // timeline: rows are the distinct timestamps of the cards near the screen horizontally (so gaps
@@ -217,9 +221,17 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
     if (bottom === -Infinity) bottom = L.height
     return { xlo: Math.min(xlo, xhi), xhi: Math.max(xlo, xhi), ylo, yhi: Math.max(ylo, bottom - H / 2) }
   }
+  // the view, kept per workspace and mode, so a reload comes back to it
+  const saveT = useRef(0)
+  const scopeRef = useRef(scope); scopeRef.current = scope
+  const saveView = () => {
+    clearTimeout(saveT.current)
+    saveT.current = window.setTimeout(() => { if (scopeRef.current) localStorage.setItem(`pt.view:${scopeRef.current}`, JSON.stringify(view.current)) }, 400)
+  }
   const apply = () => {
     const el = layer.current, h = host.current
     if (!el || !h) return
+    saveView()
     // bounds: not above the roots' headers, not past either end of the row of trees, not below the
     // bottom of the trees on screen (any card can still be centered). A move that leaves them is
     // stopped there; when the bounds themselves move (a horizontal pan past a long tree's end, a
@@ -356,8 +368,13 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
     const moved = prevScope.current !== scope
     prevScope.current = scope
     // start (or, in another workspace, start again) with the folders and the first chats in view
-    if (!prev || moved) { view.current = { ...view.current, x: -40 }; view.current = { ...view.current, y: boundsOf(view.current).ylo + 40 / view.current.z } }
-    if (!prev || prev === L || moved) { tweenRef.current = null; setTween(null); apply(); return }
+    if (!prev || moved) {
+      let kept: View | null = null
+      try { const v = JSON.parse(localStorage.getItem(`pt.view:${scope}`) ?? 'null'); if (v && [v.x, v.y, v.z].every(Number.isFinite)) kept = v } catch { /* none */ }
+      if (kept) view.current = kept
+      else { view.current = { ...view.current, x: -40 }; view.current = { ...view.current, y: boundsOf(view.current).ylo + 40 / view.current.z } }
+    }
+    if (!prev || prev === L || moved || movingRef.current) { tweenRef.current = null; setTween(null); apply(); return }
     const cur = tweenRef.current
     const from: Frozen = cur ? freeze(cur.from, cur.to, cur.t) : freeze(prev, prev, 1)
     // keep the card at the middle still, or (if it went: a search, a setting) the nearest one that stayed
@@ -730,21 +747,35 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
     }
     addEventListener('pointermove', move); addEventListener('pointerup', up)
   }
-  // graph: a card moves freely with its title; where it is dropped is kept
+  // graph: a card moves freely with its title, held under the pointer (no easing); pushed against an
+  // edge, the view scrolls and it goes along; where it is dropped is kept
   const dragNode = (e: React.PointerEvent, id: string) => {
     if (e.button !== 0) return
     e.stopPropagation(); e.preventDefault()
-    const x0 = e.clientX, y0 = e.clientY
-    let dx = 0, dy = 0, raf = 0
-    const move = (ev: PointerEvent) => {
-      dx = (ev.clientX - x0) / view.current.z; dy = (ev.clientY - y0) / view.current.z
-      if (!raf) raf = requestAnimationFrame(() => { raf = 0; setMoving({ id, dx, dy }) })
+    const h = host.current
+    if (!h) return
+    const world = (cx: number, cy: number) => { const r = h.getBoundingClientRect(), v = view.current; return { x: v.x + (cx - r.left) / v.z, y: v.y + (cy - r.top) / v.z } }
+    const w0 = world(e.clientX, e.clientY)
+    let cx = e.clientX, cy = e.clientY, dx = 0, dy = 0, raf = 0, live = true
+    movingRef.current = true
+    const step = () => {
+      if (!live) return
+      const r = h.getBoundingClientRect(), m = 60
+      const ex = cx < r.left + m ? -(r.left + m - cx) / m : cx > r.right - m ? (cx - (r.right - m)) / m : 0
+      const ey = cy < r.top + m ? -(r.top + m - cy) / m : cy > r.bottom - m ? (cy - (r.bottom - m)) / m : 0
+      if (ex || ey) { view.current = { ...view.current, x: view.current.x + ex * 16 / view.current.z, y: view.current.y + ey * 16 / view.current.z }; apply() }
+      const w = world(cx, cy), nx = w.x - w0.x, ny = w.y - w0.y
+      if (nx !== dx || ny !== dy) { dx = nx; dy = ny; setMoving({ id, dx, dy, base: graphRef.current }) }
+      raf = requestAnimationFrame(step)
     }
+    raf = requestAnimationFrame(step)
+    const move = (ev: PointerEvent) => { cx = ev.clientX; cy = ev.clientY }
     const up = () => {
+      live = false
       removeEventListener('pointermove', move); removeEventListener('pointerup', up)
       cancelAnimationFrame(raf)
-      if (Math.abs(dx) + Math.abs(dy) > 2) onPlace?.(id, dx, dy)
-      setMoving(null)
+      if (Math.abs(dx) + Math.abs(dy) > 2) onPlace?.(id, dx, dy)          // (its new place comes back as `graph`)
+      else { movingRef.current = false; setMoving(null) }
     }
     addEventListener('pointermove', move); addEventListener('pointerup', up)
   }

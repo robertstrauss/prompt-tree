@@ -203,7 +203,9 @@ export function App() {
   const [wmode, setWmodeState] = useState<Mode>(() => (localStorage.getItem('pt.mode') === 'explore' ? 'explore' : 'work'))
   const setWmode = (m: Mode) => { localStorage.setItem('pt.mode', m); setWmodeState(m) }
   const work = wmode === 'work'
-  const [started, setStarted] = useState(false)
+  // past the start screen: kept, so a reload comes back to the same workspace and mode
+  const [started, setStartedState] = useState(() => localStorage.getItem('pt.started') === '1' && !!localStorage.getItem(ROOT_KEY))
+  const setStarted = (v: boolean) => { localStorage.setItem('pt.started', v ? '1' : '0'); setStartedState(v) }
   const [kinds, setKindsState] = useState<Set<Kind>>(() => {
     try { const k = JSON.parse(localStorage.getItem('pt.kinds') ?? 'null'); if (Array.isArray(k)) return new Set(k) } catch { /* */ }
     return new Set<Kind>(localStorage.getItem('prompt-tree.view') === 'documents' ? ['pdf', 'md'] : ['chats'])
