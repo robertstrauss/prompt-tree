@@ -5,6 +5,7 @@
 // list), ⌫ in an empty field goes up. A path (starting with / or ~) goes there. When nothing
 // matches, the one option is to create that folder, which then opens a prompt for a new chat in it.
 // ⊕ beside the name opens a new chat's prompt in the root (its folder can be changed there).
+import * as keys from './keys.ts'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { getDirs, getZotero, makeDir, type Dirs } from './api.ts'
 import { within } from './dirtree.ts'
@@ -45,9 +46,8 @@ export function RootPicker({ root, cwds, home, docs, onPick, onNew, onStart }: {
   }
   useEffect(() => {                                  // ⌘O opens it
     const k = (e: KeyboardEvent) => {
-      if (!e.metaKey || e.altKey || e.code !== 'KeyO') return
-      e.preventDefault()
-      if (e.shiftKey) { setOpen(false); onNew(root || home) } else start()
+      if (keys.is(e, 'newIn')) { e.preventDefault(); setOpen(false); onNew(root || home) }
+      else if (keys.is(e, 'folder')) { e.preventDefault(); start() }
     }
     addEventListener('keydown', k)
     return () => removeEventListener('keydown', k)

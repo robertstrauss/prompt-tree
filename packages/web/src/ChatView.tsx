@@ -14,6 +14,7 @@ import { oneLine, seedInfo, splitSeed, stickyQuote } from '../../core/src/turns.
 import { Md } from './md.tsx'
 import { EditCtx, Src, imageFormat, type EditOpen } from './Source.tsx'
 import { EditorPane } from './EditorPane.tsx'
+import * as keys from './keys.ts'
 import { StickyNote, anchorY, highlight, stickyQuotes, type NoteKind } from './Sticky.tsx'
 import { CARD_W, Preview, SPAWN_TITLE, VisualView, type CanvasApi, type OpenOpts } from './Canvas.tsx'
 import { visualKind, type Settings } from './settings.ts'
@@ -495,8 +496,8 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !noEscRef.current && !(e.target as HTMLElement)?.closest?.('input, textarea, .cm-editor, select')) exitRef.current()
-      if (e.metaKey && e.shiftKey && e.code === 'KeyK' && askRef.current('ask')) e.preventDefault()      // ask about the selection
-      if (e.metaKey && e.shiftKey && e.code === 'KeyL' && askRef.current('note')) e.preventDefault()     // annotate it
+      if (keys.is(e, 'ask') && askRef.current('ask')) e.preventDefault()      // ask about the selection
+      if (keys.is(e, 'note') && askRef.current('note')) e.preventDefault()    // annotate it
     }
     addEventListener('keydown', onKey)
     // pinch out (ctrl-wheel) leaves; the browser must never zoom the page

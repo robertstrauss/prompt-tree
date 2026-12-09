@@ -15,6 +15,8 @@ import { RootPicker, tilde } from './RootPicker.tsx'
 import { ListSidebar } from './ListSidebar.tsx'
 import { Connections } from './Connections.tsx'
 import { NewChat, newKey, parseNewKey } from './NewChat.tsx'
+import { KeysDialog } from './KeysDialog.tsx'
+import * as keys from './keys.ts'
 
 // the root folder ('' = every chat, coding or not); unset: the folder holding every session's
 const ROOT_KEY = 'pt.root'
@@ -148,19 +150,20 @@ export function App() {
     fit()
   }, [])
   const newIn_ = (dir: string) => setNewKey(newKey(dir, docs))
-  useEffect(() => {                                  // b, on the canvas: the file list, shown or hidden
+  const newRef = useRef(() => {}); newRef.current = () => newIn_(root || home)
+  const [keysOpen, setKeysOpen] = useState(false)
+  useEffect(() => {                                  // on the canvas: the file list (b), a new prompt (n)
     const k = (e: KeyboardEvent) => {
-      if (e.key !== 'b' || e.metaKey || e.ctrlKey || e.altKey || e.repeat) return
-      const t = e.target as HTMLElement | null
-      if (t?.closest?.('input, textarea, select, [contenteditable], .cm-editor') || document.querySelector('.chatview.full')) return
-      e.preventDefault(); toggleListRef.current()
+      if (document.querySelector('.chatview.full, .newchat, .keys-back') || !document.querySelector('.app:not(.starting)')) return
+      if (keys.is(e, 'list')) { e.preventDefault(); toggleListRef.current() }
+      else if (keys.is(e, 'new')) { e.preventDefault(); newRef.current() }
     }
     addEventListener('keydown', k)
     return () => removeEventListener('keydown', k)
   }, [])
   useEffect(() => {                                  // ⌘F / Ctrl-F: our search, not the browser's find bar
     const k = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 'f' || e.shiftKey || e.altKey) return
+      if (!keys.is(e, 'search')) return
       const i = document.querySelector<HTMLInputElement>('.searchbox input')
       if (!i) return
       e.preventDefault(); setPeek(true); i.focus(); i.select()
@@ -541,6 +544,7 @@ export function App() {
               {flag('expandCompacted')}
               {flag('subagents')}
               {docs && flag('citations')}
+              <div className="seg-row"><span className="slabel">Keyboard shortcuts</span><button className="keys-open" onClick={() => setKeysOpen(true)}>View and change…</button></div>
               <div className="settings-sec">Appearance</div>
               <div className="seg-row"><span className="slabel">Minimap density</span>
                 <span className="seg">{([[false, 'Compact'], [true, 'Big visuals']] as const).map(([v, l]) =>
@@ -584,6 +588,7 @@ export function App() {
             if (t) { setOpen({ mode: 'full', turn: t, focus: t.last, key: ++openKey.current }); setEntered(true) }
           })} />}
         {open?.mode === 'full' && chat}
+        {keysOpen && <KeysDialog onClose={() => setKeysOpen(false)} />}
         {diff && <DiffView sha={diff.sha} text={diff.text} onClose={() => setDiff(null)} />}
       </div>
       </div>

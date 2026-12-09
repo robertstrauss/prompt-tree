@@ -11,6 +11,7 @@ import type { Settings } from './settings.ts'
 import { Md } from './md.tsx'
 import katex from 'katex'
 import { PdfThumb, ThumbW, markMoving } from './pdf.tsx'
+import * as keys from './keys.ts'
 import { useCrop } from './pagework.ts'
 import { splitSeed, stickyQuestion } from '../../core/src/turns.ts'
 import type { DirNode } from './dirtree.ts'
@@ -155,6 +156,12 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
   const lastPan = useRef(0)
   const hoverCard = (id: string, rect: DOMRect | null) => {
     if (rect && (performance.now() - lastPan.current < 250 || id.startsWith('draft:'))) return
+    // zoomed in so far that the card is half the preview's size (or more), it shows enough itself
+    if (rect) {
+      const sc = Math.max(1, view.current.z), t = byId.get(id)
+      const pw = (Math.max(rect.width / sc, 460) + 16) * sc, ph = t?.visuals?.length ? innerHeight * 0.7 : 260 * sc
+      if (Math.max(rect.width, rect.height) >= 0.5 * Math.max(pw, ph)) { setHover(null); return }
+    }
     setHover(rect ? { id, rect } : null)
   }
   const LR = useRef(L); LR.current = L
@@ -521,13 +528,12 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
   useEffect(() => {
     if (entered) return
     const onKey = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement)?.closest?.('input, textarea')) return
       const h = host.current!
-      if (e.key === 'f') {
+      if (keys.is(e, 'fit')) {
         const z = Math.min(1, Math.max(Z_MIN, Math.min(h.clientWidth / (L.width + 80), h.clientHeight / (L.height + 200))))
         view.current = { x: -40, y: -110 / z, z }
         apply()
-      } else if (e.key === '1') { zoomAt(h.clientWidth / 2, h.clientHeight / 2, 1 / view.current.z) }
+      } else if (keys.is(e, 'zoom1')) { zoomAt(h.clientWidth / 2, h.clientHeight / 2, 1 / view.current.z) }
     }
     addEventListener('keydown', onKey)
     return () => removeEventListener('keydown', onKey)
