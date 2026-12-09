@@ -84,7 +84,8 @@ export function graph(trees: Tree[]): Graph {
     gtrees.push({ id: primary.info.id, title, adapter: primary.info.adapter, merged: members.slice(1).map(m => m.info.id),
                   ...(pf?.cwd ?? primary.meta.cwd ? { cwd: (pf?.cwd ?? primary.meta.cwd) as string } : {}),
                   ...(primary.info.adapter === 'pdf' || primary.meta.doc ? { doc: true, docKind: primary.info.adapter === 'pdf' || /\.pdf$/i.test(String((primary.meta.doc as { path?: string })?.path ?? '')) ? 'pdf' as const : 'md' as const } : {}),
-                  ...(pf && (pf.subagent || pf.entrypoint?.startsWith('sdk')) ? { agent: true } : {}) })
+                  // (a headless session this app started is the user's own chat, not another agent's)
+                  ...(pf && (pf.subagent || (pf.entrypoint?.startsWith('sdk') && !primary.meta.started_here)) ? { agent: true } : {}) })
   }
 
   // ---- 2. spawned sessions -----------------------------------------------------------------
@@ -130,7 +131,7 @@ export function graph(trees: Tree[]): Graph {
         link = turnAt(o.info.id, at); how = 'agent'
         if (facts(o)?.stem === f.parent_session) break               // prefer the session it is filed under
       }
-    } else if (f.entrypoint?.startsWith('sdk')) {
+    } else if (f.entrypoint?.startsWith('sdk') && !t.meta.started_here) {
       const start = Date.parse(root.ts)
       const firstUser = [...t.nodes.values()].filter(n => n.role === 'user').sort((a, b) => (a.ts < b.ts ? -1 : 1))[0]
       const prompt = norm(firstUser ? textOf(firstUser) : '').slice(0, 60)

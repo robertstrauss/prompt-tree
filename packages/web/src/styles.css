@@ -605,12 +605,6 @@ span.src-el > .src-bar { top: -24px; right: auto; left: 0; }
 .rp-dir.create { color: var(--accent); }
 .rp-keys { color: var(--muted); font-size: 11px; align-self: center; }
 .defnew { max-width: 170px; font: inherit; font-size: 12px; }
-/* a new chat: a full-screen editor with only the prompt */
-.newchat { position: absolute; z-index: 35; inset: 0; background: var(--bg); overflow: auto; padding: 96px 24px 40px; animation: ncIn .16s ease-out; }
-@keyframes ncIn { from { opacity: 0; } }
-.nc-col { width: min(800px, 100%); margin: 0 auto; }
-.newchat .composer { box-shadow: 0 4px 18px rgba(0,0,0,.06); }
-.newchat .composer textarea, .newchat .composer .cm-editor { min-height: 180px; }
 .nc-head { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); padding: 0 4px 6px; }
 .nc-head input { flex: 1; border: 1px solid var(--line); border-radius: 6px; padding: 3px 7px; font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; background: transparent; color: var(--ink); }
 .nc-x { border: 0; background: none; color: var(--muted); font-size: 17px; cursor: pointer; }
@@ -918,3 +912,9 @@ span.src-el > .src-bar { top: -24px; right: auto; left: 0; }
 .gwires { pointer-events: none; }
 .graphheads .colhead { pointer-events: auto; }
 .viewtog svg { fill: none; stroke: currentColor; stroke-width: 1.6; }
+
+/* a new chat: its folder in the title bar; its prompt where the chat's first turn will be */
+.chat-title.fresh { display: flex; align-items: center; gap: 8px; color: var(--muted); font-weight: 500; }
+.chat-title.fresh input { min-width: 0; width: 26ch; border: 1px solid var(--line); border-radius: 6px; padding: 3px 7px; font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; background: transparent; color: var(--ink); }
+.composer-slot.end.fresh { margin-top: 18vh; }
+.composer-slot.end.fresh .cm-editor { min-height: 120px; }

@@ -125,8 +125,15 @@ export function serve(store: Store, port = 4777) {
   }
   const externals = new edit.ExternalEdits(store.home)
   // a session being written by a run: import it and say which turn it now ends at
+  // a session this app started (a new chat, a question, a continuation) is the user's, though Claude
+  // Code files it as headless (`claude -p`): marked so, it is shown as their chat, not hidden as an agent's
+  const ownSession = (file: string) => {
+    const id = claudeCode.treeIdFor(file)
+    if (store.hasTree(id) && !get(id).tree.meta.started_here) { store.append(id, [{ e: 'meta', id, ts: new Date().toISOString(), set: { started_here: true } }]); get(id) }
+  }
   const sync = (file: string) => {
     claudeCode.importClaudeCode(store, file)
+    ownSession(file)
     const id = claudeCode.treeIdFor(file)
     let last: { id: string; ts: string } | undefined
     for (const n of get(id).tree.nodes.values()) if (!n.meta?.sidechain && (!last || n.ts >= last.ts)) last = n
@@ -192,7 +199,7 @@ export function serve(store: Store, port = 4777) {
               const prompt = docSeed(tree, n, String(b.text ?? '')) ?? seedPrompt(transcript(path(tree, n.id)), String(b.text ?? ''))
               if (!String(b.text ?? '').trim()) throw new Error('empty prompt')
               const run = agent.startSeededRun({ prompt, cwd, model: String(b.model ?? ''), render: !!b.render }, sync, file => {
-                claudeCode.importClaudeCode(store, file)
+                claudeCode.importClaudeCode(store, file); ownSession(file)
                 const id = claudeCode.treeIdFor(file)
                 if (!get(id).tree.meta.seeded_from) { store.append(id, [{ e: 'meta', id, ts: new Date().toISOString(), set: { seeded_from: { tree: tid, node: n.id } } }]); get(id) }
               })
@@ -212,7 +219,7 @@ export function serve(store: Store, port = 4777) {
             if (!text.trim() && !content) throw new Error('empty prompt')
             const turnOf = (t: string, id: string) => { get(t); return currentGraph().turnAt(t, id) }
             if (!modes.isMode(model) && !anthropic.isAnthropic(model) && !local.isLocal(model)) {   // Claude Code: a new session there
-              const run = agent.startSeededRun({ prompt: text, cwd, model, render: !!b.render }, sync, file => { claudeCode.importClaudeCode(store, file) })
+              const run = agent.startSeededRun({ prompt: text, cwd, model, render: !!b.render }, sync, file => { claudeCode.importClaudeCode(store, file); ownSession(file) })
               return json(res, { run: run.id })
             }
             const ts = new Date().toISOString(), tid = `pt_${ulid(ts)}`

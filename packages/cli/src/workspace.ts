@@ -209,7 +209,12 @@ export function mirrorNotes(root: string, g: Graph, within: (group: string) => b
   }
   for (const f of files) {                               // the files of notes taken off the page
     const id = f.front.id
-    if (id && !index[id]) rmSync(f.path)
+    if (!id || index[id]) continue
+    // only a note this store knows was taken off; one it doesn't know (another store's, another app's)
+    // is left as it is, and stays listed
+    const t = byId.get(id)
+    if (t?.sticky?.dismissed || (t && !t.sticky)) rmSync(f.path)
+    else if (!t) index[id] = relative(notes, f.path)
   }
   if (n || existsSync(notes)) { mkdirSync(notes, { recursive: true }); writeFileSync(indexFile(r), JSON.stringify(index, null, 2) + '\n') }
   return n

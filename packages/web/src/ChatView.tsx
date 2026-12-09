@@ -6,7 +6,7 @@
 // background, pinch out, Esc, ✕) zooms back out from the turn on screen.
 import { createPortal } from 'react-dom'
 import { Fragment, createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { blobUrl, deleteNode, getGraph, getPath, insertNode, modelBadge, newChat, runEvents, sendPrompt, setSticky, when, type PathNode, type Turn, reveal as revealFile } from './api.ts'
+import { blobUrl, deleteNode, getGraph, getPath, insertNode, modelBadge, newChat, makeDir, runEvents, sendPrompt, setSticky, when, type PathNode, type Turn, reveal as revealFile } from './api.ts'
 import { Composer, EDITOR } from './Composer.tsx'
 import { drafts, useDrafts } from './drafts.ts'
 import type { Block } from '../../core/src/types.ts'
@@ -60,6 +60,8 @@ interface Props {
   zen?: boolean
   /** full screen: where the title bar goes (the top bar's middle, between the search and the buttons) */
   barSlot?: HTMLElement | null
+  /** A new chat, not sent yet: no turns, only its prompt (a draft under `key` meanwhile), in folder `dir`. */
+  fresh?: { key: string; dir: string; doc: boolean; home: string }
   /** Timeline: where times are in this chat (the git sidebar's rows follow it, as they follow the canvas). */
   onTimeApi?: (api: CanvasApi | null) => void
   /** a document: its pages are a sequence a note can be inserted into */
@@ -113,7 +115,7 @@ const hash = (s: string) => { let h = 5381; for (let i = 0; i < s.length; i++) h
 const lerp = (a: DOMRect, b: DOMRect, e: number) =>
   new DOMRect(a.x + (b.x - a.x) * e, a.y + (b.y - a.y) * e, a.width + (b.width - a.width) * e, a.height + (b.height - a.height) * e)
 
-export function ChatView({ turn, focus, from, mode, compose, title, turnsById, kids, settings, onOpen, zoomCanvas, onLeave, onClosed, onSent, onRefresh, find, zen, onTimeApi, doc, onSplit, noEsc, titleOf, barSlot }: Props) {
+export function ChatView({ turn, focus, from, mode, compose, title, turnsById, kids, settings, onOpen, zoomCanvas, onLeave, onClosed, onSent, onRefresh, find, zen, onTimeApi, doc, onSplit, noEsc, titleOf, barSlot, fresh }: Props) {
   const [nodes, setNodes] = useState<PathNode[] | null>(null)
   const nodesRef = useRef(nodes); nodesRef.current = nodes
   const [error, setError] = useState<string | null>(null)
@@ -129,6 +131,7 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
   useEffect(() => {
     let live = true
     setError(null)
+    if (fresh) { setNodes([]); return }
     getPath(turn.tree, turn.last).then(n => live && setNodes(n), e => live && setError((e as Error).message ?? String(e)))
     return () => { live = false }
   }, [turn.tree, turn.last, attempt])
@@ -218,6 +221,34 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
         }
       }))
     })
+  }
+
+  // a new chat's first prompt: a chat of its own in the folder (one per model, if sent to several; the
+  // first to answer opens here), then the view is that chat's
+  const [folder, setFolder] = useState(() => fresh ? tildeOf(fresh.dir, fresh.home) : '')
+  const startNew = async (text: string, models: string[]) => {
+    if (!fresh) return
+    setPending({ after: -1, prompt: text, runs: models.map(model => ({ model, out: [], tools: [] })) })
+    const upd = (k: number, f: (r: Reply) => Reply) => setPending(p => p && { ...p, runs: p.runs.map((r, j) => (j === k ? f(r) : r)) })
+    let opened = false
+    try {
+      const f = folder.trim(), { path } = await makeDir(f.startsWith('~') ? fresh.home + f.slice(1) : f || fresh.dir)
+      const ids = await Promise.all(models.map(model => newChat({ cwd: path, text, model, ...(fresh.doc ? { doc: true } : {}) })))
+      drafts.remove(fresh.key)
+      ids.forEach((run, k) => stopRuns.current.push(runEvents(run, e => {
+        if (e.type === 'pt_text') upd(k, r => ({ ...r, out: [e.text] }))
+        else if (e.type === 'assistant') {
+          const c = e.message?.content ?? []
+          const txt = c.filter((x: any) => x.type === 'text').map((x: any) => x.text).join('\n\n')
+          const tools = c.filter((x: any) => x.type === 'tool_use').map((x: any) => x.name)
+          upd(k, r => ({ ...r, out: txt ? [...r.out, txt] : r.out, tools: [...r.tools, ...tools] }))
+        } else if (e.type === 'result' && e.is_error) upd(k, r => ({ ...r, error: String(e.result ?? 'the agent reported an error') }))
+        else if (e.type === 'pt_done') {
+          upd(k, r => ({ ...r, done: true, error: e.error ?? (e.turn ? r.error : r.error ?? 'nothing was written'), turn: e.turn }))
+          if (e.turn && !e.error && !opened) { opened = true; onSent(e.turn) }
+        }
+      })))
+    } catch (e) { upd(0, r => ({ ...r, error: (e as Error).message, done: true })) }
   }
 
   /** A document: a note typed after a page goes in between it and the next page (not a branch). */
@@ -921,8 +952,11 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
   const floatBar = mode === 'full' && !!W && !inBar
   const bar = (
     <div ref={barRef} className={`chat-bar${floatBar ? ' float' : ''}${inBar ? ` inbar phase-${phase}` : ''}`} style={floatBar ? { left: colLeft, width: V } : undefined}>
-      <span className="chat-title">{title ?? turn.title}</span>
-      <button className="reveal" title="Show its file in the file manager" onClick={() => revealFile(turn.group).catch(() => {})}>{REVEAL}</button>
+      {fresh
+        ? <span className="chat-title fresh">{fresh.doc ? 'New note in' : 'New chat in'}
+            <input value={folder} spellCheck={false} onChange={e => setFolder(e.target.value)} title="The folder it works in (made if it doesn't exist)" /></span>
+        : <span className="chat-title">{title ?? turn.title}</span>}
+      {!fresh && <button className="reveal" title="Show its file in the file manager" onClick={() => revealFile(turn.group).catch(() => {})}>{REVEAL}</button>}
       {models.map(m => <span key={m.label} className={`badge ${m.hue}`}>{m.label}</span>)}
       {mode === 'full'
         ? <button title="Open beside the canvas" onClick={() => onOpen(turn, { mode: 'half' })}>◧</button>
@@ -984,6 +1018,9 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
                 {r.error ? <div className="err">{r.error}</div>
                   : !r.done ? <div className="typing"><span /><span /><span /></div> : null}
               </div>)}</div>
+            </div>}
+            {fresh && !pending && <div className="composer-slot end fresh">
+              <Composer draftKey={fresh.key} defaultModel={fresh.doc ? EDITOR : undefined} atEnd fresh autoFocus onSend={(t, m) => startNew(t, m)} />
             </div>}
             {nodes && !pending && bubbles.length > 0 && <div className="composer-slot end">
               <Composer draftKey={bubbles[lastIdx].turn?.id ?? bubbles[lastIdx].key} defaultModel={modelOf(bubbles[lastIdx])} atEnd autoFocus={compose}
@@ -1392,3 +1429,5 @@ function BlockBody({ b, i, node, live }: { b: Block; i: number; node: PathNode; 
   }
   return null
 }
+
+const tildeOf = (p: string, home: string) => (home && (p === home || p.startsWith(home + '/')) ? '~' + p.slice(home.length) : p)

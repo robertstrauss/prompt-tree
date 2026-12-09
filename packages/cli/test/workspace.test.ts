@@ -72,3 +72,15 @@ test('the note files are the notes: edited, deleted and new files are read back'
     assert.ok(did.includes('create doc1/p the passage A new one.'))
   } finally { rmSync(d, { recursive: true, force: true }) }
 })
+
+test('note files of notes this store does not know are left alone', () => {
+  const d = mkdtempSync(join(tmpdir(), 'pt-ws-'))
+  try {
+    const item = join(d, '.prompt-tree', 'notes', 'someone-elses-abc123')
+    mkdirSync(item, { recursive: true })
+    writeFileSync(join(item, 'theirs.md'), '---\nkind: note\nid: "other/x"\nsynced: 0\n---\nKeep me.\n')
+    mirrorNotes(d, { trees: [], turns: [] } as any, () => true, () => undefined)
+    assert.match(readFileSync(join(item, 'theirs.md'), 'utf8'), /Keep me/)
+    assert.match(readFileSync(join(d, '.prompt-tree', 'notes', 'index.json'), 'utf8'), /other\/x/)
+  } finally { rmSync(d, { recursive: true, force: true }) }
+})

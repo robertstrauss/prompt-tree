@@ -14,7 +14,7 @@ import { commonDir, dirTree, within } from './dirtree.ts'
 import { RootPicker, tilde } from './RootPicker.tsx'
 import { ListSidebar } from './ListSidebar.tsx'
 import { Connections } from './Connections.tsx'
-import { NewChat, newKey, parseNewKey } from './NewChat.tsx'
+import { newKey, parseNewKey } from './newkey.ts'
 import { KeysDialog } from './KeysDialog.tsx'
 import { graphLayout, type Pos } from './graphlayout.ts'
 import * as keys from './keys.ts'
@@ -69,7 +69,7 @@ function DefaultNew({ value, set }: { value: string; set: (v: string) => void })
   )
 }
 
-interface Open extends OpenOpts { turn: Turn; key: number }
+interface Open extends OpenOpts { turn: Turn; key: number; fresh?: { key: string; dir: string; doc: boolean; home: string } }
 
 export function App() {
   const [g, setG] = useState<Graph | null>(null)
@@ -86,7 +86,6 @@ export function App() {
   useEffect(() => setDark(settings.dark), [settings.dark])
   const [showSettings, setShowSettings] = useState(false)
   const [connOpen, setConnOpen] = useState(false)
-  const [newIn, setNewKey] = useState<string | null>(null)     // a new chat's editor is open: its draft key (folder, kind)
   const settingsPane = useRef<HTMLDivElement>(null)
   const settingsButton = useRef<HTMLButtonElement>(null)
   useEffect(() => {                                  // a click anywhere else closes the settings
@@ -150,12 +149,25 @@ export function App() {
     mo.observe(bar, { childList: true, subtree: true })
     fit()
   }, [])
-  const newIn_ = (dir: string) => setNewKey(newKey(dir, docs))
+  // a new chat: the chat view as for any chat, with no turns yet, only the prompt (a draft meanwhile,
+  // whose card under its folder opens it again)
+  const openFresh = (key: string) => {
+    const k = parseNewKey(key)
+    if (!k) return
+    const id = `draft:${key}`, ts = new Date().toISOString()
+    const turn = { id, tree: id, group: id, parent: null, ts, last_ts: ts, first: id, last: id, nodes: 0, title: k.doc ? 'New note' : 'New chat',
+      preview: '', role: 'user', models: [], images: [], visuals: [], tools: 0, kind: 'prompt' } as unknown as Turn
+    setOpen({ mode: 'full', turn, key: ++openKey.current, fresh: { key, dir: k.dir, doc: k.doc, home }, from: canvas.current?.rectOf(id) ?? undefined })
+    setEntered(true)
+  }
+  const openFreshRef = useRef(openFresh); openFreshRef.current = openFresh
+  const workRef = useRef(false), addRef = useRef<(g: string) => void>(() => {})
+  const newIn_ = (dir: string) => openFresh(newKey(dir, docs))
   const newRef = useRef(() => {}); newRef.current = () => newIn_(root || home)
   const [keysOpen, setKeysOpen] = useState(false)
   useEffect(() => {                                  // on the canvas: the file list (b), a new prompt (n)
     const k = (e: KeyboardEvent) => {
-      if (document.querySelector('.chatview.full, .newchat, .keys-back') || !document.querySelector('.app:not(.starting)')) return
+      if (document.querySelector('.chatview.full, .keys-back') || !document.querySelector('.app:not(.starting)')) return
       if (keys.is(e, 'list')) { e.preventDefault(); toggleListRef.current() }
       else if (keys.is(e, 'new')) { e.preventDefault(); newRef.current() }
     }
@@ -393,13 +405,15 @@ export function App() {
     focusGroup.current = group
     setOpenList(l => (l.includes(group) ? l : [...l, group]))
   }
+  addRef.current = addToCanvas; workRef.current = work
+
   const closeGroup = useCallback((group: string) => setOpenList(l => l.filter(x => x !== group)), [])
   const moveGroup = useCallback((group: string, target: string, after: boolean) => setOpenList(l => {
     const rest = l.filter(x => x !== group), i = rest.indexOf(target)
     return i < 0 ? [...rest, group] : [...rest.slice(0, i + (after ? 1 : 0)), group, ...rest.slice(i + (after ? 1 : 0))]
   }), [])
   const onOpen = useCallback((turn: Turn, o: OpenOpts) => {
-    if ((turn.kind as string) === 'draft' && parseNewKey(turn.id.slice(6))) { setNewKey(turn.id.slice(6)); return }   // a new chat's draft: its editor again
+    if ((turn.kind as string) === 'draft' && parseNewKey(turn.id.slice(6))) { openFreshRef.current(turn.id.slice(6)); return }   // a new chat's draft: its chat view again
     if ((turn.kind as string) === 'draft') {         // a draft's ghost card: its chat, at the draft
       const p = gRef.current?.turns.find(t => t.id === turn.parent)
       if (!p) return
@@ -449,7 +463,10 @@ export function App() {
     getGraph().then(ng => {
       setG(ng)
       const t = ng.turns.find(x => x.id === turnId)
-      if (t) setOpen(o => o && { ...o, turn: t, focus: t.last, from: undefined, key: ++openKey.current })
+      if (!t) return
+      // (a new chat's first turn: now a chat like any other, on the canvas in Work)
+      setOpen(o => o && { ...o, turn: t, focus: t.last, from: undefined, fresh: undefined, key: ++openKey.current })
+      if (workRef.current) addRef.current(t.group)
     }, () => {})
   }, [])
   const onRefresh = useCallback(() => getGraph().then(ng => {
@@ -517,7 +534,7 @@ export function App() {
   if (!g) return <div className="boot">loading…</div>
   const conversations = new Set(items.map(t => t.group)).size
   const chat = open && (
-    <ChatView key={open.key} doc={isDoc.has(open.turn.group)} turn={open.turn} focus={open.focus} from={open.from} mode={open.mode} compose={open.compose} title={g.trees.find(t => t.id === open.turn.group)?.title} turnsById={turnsById} kids={kids} titleOf={titleOf}
+    <ChatView key={open.key} fresh={open.fresh} doc={isDoc.has(open.turn.group)} turn={open.turn} focus={open.focus} from={open.from} mode={open.mode} compose={open.compose} title={g.trees.find(t => t.id === open.turn.group)?.title} turnsById={turnsById} kids={kids} titleOf={titleOf}
       settings={settings} onOpen={onOpen} zoomCanvas={zoomCanvas} onLeave={onLeave} onClosed={onClosed} onSent={onSent} onRefresh={onRefresh} find={find} zen={zenOn} onTimeApi={setChatTime} barSlot={barSlot}
       onSplit={splitFrom(false)} noEsc={split} />
   )
@@ -625,13 +642,6 @@ export function App() {
           <ModeSwitch mode={wmode} set={setWmode} big />
           <RootPicker root={root} home={home} docs={false} cwds={[...cwdOf.values()]} onPick={pickRoot} onNew={newIn_} onStart={() => setStarted(true)} />
         </div>}
-        {newIn !== null && (!open || open.mode !== 'full') && <NewChat key={newIn} draftKey={newIn} home={home} onClose={() => setNewKey(null)}
-          onStarted={turn => getGraph().then(ng => {
-            setG(ng); setNewKey(null)
-            if (work) { const t = ng.turns.find(x => x.id === turn); if (t) addToCanvas(t.group) }
-            const t = ng.turns.find(x => x.id === turn)
-            if (t) { setOpen({ mode: 'full', turn: t, focus: t.last, key: ++openKey.current }); setEntered(true) }
-          })} />}
         {open?.mode === 'full' && chat}
         {keysOpen && <KeysDialog onClose={() => setKeysOpen(false)} />}
         {diff && <DiffView sha={diff.sha} text={diff.text} onClose={() => setDiff(null)} />}
