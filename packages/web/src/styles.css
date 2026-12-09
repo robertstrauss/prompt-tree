@@ -942,3 +942,9 @@ span.src-el > .src-bar { top: -24px; right: auto; left: 0; }
 .live-todos .box { width: 13px; height: 13px; border: 1px solid var(--line); border-radius: 3px; font-size: 10px; line-height: 12px; text-align: center; flex: none; margin-top: 2px; }
 .kf-pop input[type="checkbox"], .searchbox .kf-pop input[type="checkbox"] { width: auto; min-width: 0; flex: none; margin: 0; padding: 0; accent-color: var(--accent); }
 .chat-title.edit { font: inherit; font-weight: 600; color: var(--ink); border: 1px solid var(--accent); border-radius: 6px; padding: 1px 6px; background: var(--card); min-width: 0; max-width: 60vw; outline: none; }
+/* a shell command with its output: the terminal block is the turn, with no card around it */
+.bpart.bare { background: none; border: 0; padding: 0; }
+.bpart.bare .msg.shell { margin: 0; }
+.bubble.current > .bpart.bare:last-of-type { border: 0; box-shadow: none; }
+.bubble.current > .bpart.bare .shell-run { box-shadow: 0 0 0 2px rgba(47,111,222,.35); }
+.badge.shell { background: #1b1b1b; color: #7ee787; } .badge.note { background: #8a8477; }

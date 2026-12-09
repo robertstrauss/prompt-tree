@@ -206,7 +206,7 @@ export function serve(store: Store, port = 4777) {
                 run.finish({ code: 0, turn: last ? currentGraph().turnAt(r.tree, last.id) : undefined })
                 return json(res, { run: run.id })
               }
-              const r = { store, tree: String(b.tree), anchor: n.id, text: String(b.text ?? ''), cwd: cwdAt(String(b.tree), tree, n.id),
+              const r = { store, tree: String(b.tree), anchor: n.id, text: String(b.text ?? ''), plain: b.model === modes.EDITOR_PLAIN, cwd: cwdAt(String(b.tree), tree, n.id),
                 turnOf: (t: string, id: string) => { get(t); return currentGraph().turnAt(t, id) } }
               return json(res, { run: (b.model === modes.SHELL ? modes.startShell(r) : modes.startNote(r)).id })
             }
@@ -247,7 +247,7 @@ export function serve(store: Store, port = 4777) {
             }
             const ts = new Date().toISOString(), tid = `pt_${ulid(ts)}`
             store.append(tid, [{ e: 'tree', tree: { id: tid, adapter: 'prompt-tree', created: ts } }, { e: 'meta', id: tid, ts, set: { cwd, ...(b.doc ? { doc: true } : {}) } }])
-            const r = { store, tree: tid, text, content, cwd, turnOf }
+            const r = { store, tree: tid, text, content, cwd, turnOf, plain: model === modes.EDITOR_PLAIN }
             const run = modes.isMode(model) ? (model === modes.SHELL ? modes.startShell(r) : modes.startNote(r))
               : (anthropic.isAnthropic(model) ? anthropic.startAnthropicRun : local.startLocalRun)({ ...r, conv: get(tid).tree, model })
             if (!modes.isMode(model)) { store.append(tid, [{ e: 'meta', id: tid, ts, set: { started_here: true } }]); titleWhenDone(run, () => tid) }

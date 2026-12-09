@@ -875,7 +875,12 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
   const RULE_DY = 21
   const rules = settings.timeline ? marks.flatMap(m => { const b = bubbles[m.index]; return b ? [{ y: m.top + RULE_DY, ts: b.nodes[0].ts, key: b.key }] : [] }) : []
   // the models of this chat, in the title (not on each turn)
-  const models = [...new Map(bubbles.flatMap(b => b.nodes).flatMap(n => { const x = modelBadge(n.actor?.model && n.actor.model !== '<synthetic>' ? n.actor.model : undefined); return x ? [[x.label, x] as const] : [] })).values()]
+  // (and a shell's commands, or notes written in the editor, as their own kinds)
+  const models = [...new Map(bubbles.flatMap(b => b.nodes).flatMap(n => {
+    const x = n.actor?.agent === 'shell' ? { label: 'shell', hue: 'shell' } : n.actor?.agent === 'editor' && !doc ? { label: 'note', hue: 'note' }
+      : modelBadge(n.actor?.model && n.actor.model !== '<synthetic>' ? n.actor.model : undefined)
+    return x ? [[x.label, x] as const] : []
+  })).values()]
   const spineX = (marks[0]?.left ?? 0) - 26
   const sizes = new Map<string, number>()
   const size = (t: Turn): number => {
@@ -1191,12 +1196,13 @@ function TurnBubble({ b, index, current, focus, live, leaving, fold, onFold, onB
     : <Message key={it.node.id} node={it.node} live={live} index={index} turn={t?.id} />
   const ref = b.nodes.find(n => n.meta?.ref)?.meta?.ref as Ref | undefined
   const lone = !split && items.length === 1 && first.type === 'msg' && first.node.role === 'user' && first.node.kind === 'message'
+  const shellOnly = items.length === 1 && first.type === 'msg' && first.node.actor?.agent === 'shell'
   return (
     <div className={`bubble${current ? ' current' : ''}${t?.kind === 'compact' ? ' compact' : ''}${leaving ? ' leaving' : ''}${miss ? ' miss' : ''}`}
       data-turn={t?.id} data-hue={badge?.hue} data-key={b.key} data-index={index} title={miss ? t?.title : undefined} onClick={miss ? onReveal : undefined}>
       {ref && <RefLink r={ref} />}
       {split && <div className="bpart prompt">{head}{render(first)}</div>}
-      <div className={`bpart${page ? ' page' : lone ? ' prompt' : ''}`}>{!split && head}{(split ? items.slice(1) : items).map(render)}</div>
+      <div className={`bpart${page ? ' page' : shellOnly ? ' bare' : lone ? ' prompt' : ''}`}>{!split && head}{(split ? items.slice(1) : items).map(render)}</div>
       {onBranch && <button className="branch-here" title={doc ? 'insert editor' : 'branch here'} onClick={e => { e.stopPropagation(); onBranch() }}>{doc ? PLUS : MSG}</button>}
     </div>
   )
@@ -1372,7 +1378,7 @@ function BlockBody({ b, i, node, live }: { b: Block; i: number; node: PathNode; 
   switch (b.t) {
     case 'text': {
       const { seed, prompt } = splitSeed(b.md)
-      if (!seed) return live ? <Md text={prompt} /> : <div className="plain">{stripReminders(prompt)}</div>
+      if (!seed) return live && node.meta?.format !== 'plain' ? <Md text={prompt} /> : <div className="plain">{stripReminders(prompt)}</div>
       // the context it was given is not shown (the wire above leads back to it): only what it was
       const d = seedInfo(seed).doc, quote = d ? stickyQuote(b.md) : ''
       const own = quote ? prompt.replace(/^(?:>[^\n]*\n)+\n?/, '').trim() : prompt

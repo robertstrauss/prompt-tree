@@ -10,7 +10,8 @@ import { ulid, type Node, type Store } from '../../core/src/mod.ts'
 import { newRun, type Run } from './agent.ts'
 
 export const EDITOR = 'editor', SHELL = 'shell'
-export const isMode = (model: string) => model === EDITOR || model === SHELL
+export const EDITOR_PLAIN = 'editor:plain'          // a note kept as plain text, not markdown
+export const isMode = (model: string) => model === EDITOR || model === EDITOR_PLAIN || model === SHELL
 
 export interface ModeReq {
   store: Store
@@ -19,6 +20,7 @@ export interface ModeReq {
   text: string
   content?: Node['content']    // a note: its blocks as they are (a copy of another node), instead of `text`
   cwd?: string                 // the shell's folder
+  plain?: boolean              // a note: plain text, not markdown
   turnOf: (tree: string, node: string) => string | undefined
 }
 
@@ -29,7 +31,7 @@ export function startNote(r: ModeReq): Run {
   const ts = new Date().toISOString()
   const node: Node = {
     id: ulid(ts), parents: r.anchor ? [r.anchor] : [], ts, kind: 'message', role: 'user', actor: { provider: 'user', agent: EDITOR },
-    content: r.content?.length ? r.content : [{ t: 'text', md: r.text }], source: { adapter: 'prompt-tree', uri: EDITOR }, ...(r.cwd ? { meta: { cwd: r.cwd } } : {}),
+    content: r.content?.length ? r.content : [{ t: 'text', md: r.text }], source: { adapter: 'prompt-tree', uri: EDITOR }, ...(r.cwd || r.plain ? { meta: { ...(r.cwd ? { cwd: r.cwd } : {}), ...(r.plain ? { format: 'plain' } : {}) } } : {}),
   }
   r.store.append(r.tree, [{ e: 'node', node }])
   run.finish({ code: 0, turn: r.turnOf(r.tree, node.id) })

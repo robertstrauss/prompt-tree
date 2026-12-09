@@ -13,8 +13,9 @@ import { drafts } from './drafts.ts'
 import { getAgents, type Agent } from './api.ts'
 import { readSettings } from './settings.ts'
 
-export const EDITOR = 'editor', SHELL = 'shell'
-const isMode = (m: string) => m === EDITOR || m === SHELL
+export const EDITOR = 'editor', SHELL = 'shell', EDITOR_PLAIN = 'editor:plain'
+export const isEditor = (m?: string) => m === EDITOR || m === EDITOR_PLAIN
+const isMode = (m: string) => isEditor(m) || m === SHELL
 let lastAgent = ''                                  // the agent ⌥⌘A goes back to
 
 let agentsP: Promise<Agent[]> | null = null
@@ -87,7 +88,7 @@ export function Composer({ draftKey, defaultModel, atEnd, fresh, dismissable, au
   useEffect(() => {
     const v = createEditor(host.current!, {
       doc: text,
-      placeholder: shell ? 'a command  (↵ to run, ⇧↵ for a new line)' : model === EDITOR ? 'A note…  (markdown and LaTeX · ⌘↵ to save)'
+      placeholder: shell ? 'a command  (↵ to run, ⇧↵ for a new line)' : isEditor(model) ? 'A note…  (markdown and LaTeX · ⌘↵ to save)'
         : atEnd ? 'Message…  (markdown and LaTeX · ⌘↵ to send)' : 'Branch from here…  (⌘↵ to send)',
       plain: shell, terminal: shell,
       onChange: t => { setText(t); save(t, S.current.model) },
@@ -98,7 +99,7 @@ export function Composer({ draftKey, defaultModel, atEnd, fresh, dismissable, au
     view.current = v
     if (autoFocus) requestAnimationFrame(() => v.contentDOM.focus({ preventScroll: true }))   // (focus alone would scroll to it, maybe before it is placed)
     return () => v.destroy()
-  }, [draftKey, shell, model === EDITOR])          // eslint-disable-line react-hooks/exhaustive-deps
+  }, [draftKey, shell, isEditor(model)])          // eslint-disable-line react-hooks/exhaustive-deps
   // ⌥⌘A / ⌥⌘E / ⌥⌘T: this field (if it has the focus) to the last agent, the editor, the shell
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
@@ -113,7 +114,7 @@ export function Composer({ draftKey, defaultModel, atEnd, fresh, dismissable, au
     addEventListener('keydown', k, true)
     return () => removeEventListener('keydown', k, true)
   })
-  useEffect(() => { if (focused) view.current?.focus() }, [shell, model === EDITOR])   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (focused) view.current?.focus() }, [shell, isEditor(model)])   // eslint-disable-line react-hooks/exhaustive-deps
 
   const models = list?.flatMap(a => a.models.map(m => ({ ...m, agent: a.name }))) ?? []
   // a model not offered now (this chat's, or a saved draft's): under its agent, by its id's prefix
@@ -132,23 +133,39 @@ export function Composer({ draftKey, defaultModel, atEnd, fresh, dismissable, au
   const unavailable = !!list && !!chosen && !chosen.available
 
   return (
-    <div ref={box} className={`composer${shell ? ' shell' : model === EDITOR ? ' editor' : ''}${focused ? ' focused' : ''}${text.trim() ? ' has-text' : ''}${branch ? ' branching' : ''}`}
+    <div ref={box} className={`composer${shell ? ' shell' : isEditor(model) ? ' editor' : ''}${focused ? ' focused' : ''}${text.trim() ? ' has-text' : ''}${branch ? ' branching' : ''}`}
       onClick={e => { e.stopPropagation(); if (!(e.target as HTMLElement).closest('select, button')) view.current?.focus() }}>
       {shell && <span className="sh-prompt" aria-hidden>$</span>}
       <div ref={host} className="composer-field" />
       <div className="composer-bar">
-        <select value={model} title="Agent and model to send to"
+        {/* what it is (a chat with a model, a note in the editor, a command), then which: the model, the
+            note's format, the shell (later: a notebook's kernel) */}
+        <select className="kind" value={shell ? 'shell' : isEditor(model) ? 'editor' : 'chat'} title="Chat with a model, write in the editor, or run a command"
+          onChange={e => {
+            const k = e.target.value
+            const to = k === 'editor' ? EDITOR : k === 'shell' ? SHELL
+              : lastAgent || (defaultModel && !isMode(defaultModel) ? defaultModel : readSettings().defaultNew) || 'claude-opus-5-5'
+            setModel(to); save(S.current.text, to)
+          }}>
+          <option value="chat" title="Send it to a model (⌥⌘A)">Chat</option>
+          <option value="editor" title="Save it as a note, sent to no one (⌥⌘E)">Editor</option>
+          <option value="shell" title="Run it in the chat's folder (⌥⌘T)">Shell</option>
+        </select>
+        <select value={model} title={shell ? 'The shell it runs in' : isEditor(model) ? 'What the note is written as' : 'The model to send to'}
           onChange={e => { setModel(e.target.value); save(S.current.text, e.target.value) }}>
-          <optgroup label="Not an agent">
-            <option value={EDITOR} title="Save it as a note, sent to no one (⌥⌘E)">Editor (note)</option>
-            <option value={SHELL} title="Run it in the default shell, in the chat's folder (⌥⌘T)">Shell</option>
-          </optgroup>
-          {list?.filter(a => a.available || a.name === agentOf(model) || a.id === 'claude-code').map(a => (
-            <optgroup key={a.id} label={a.available ? a.name : `${a.name} (${a.id === "claude-code" ? "not found on PATH" : a.hint ?? "not running"})`}>
-              {models.filter(m => m.agent === a.name).map(m => <option key={m.id} value={m.id}>{m.label}{m.id === defaultModel ? ' · this chat' : ''}</option>)}
-            </optgroup>
-          ))}
-          {!list && <option value={model}>{model.replace(/^claude-/, '')}</option>}
+          {shell ? <option value={SHELL}>Default shell</option>
+            : isEditor(model) ? <>
+              <option value={EDITOR}>Markdown</option>
+              <option value={EDITOR_PLAIN}>Plain text</option>
+            </>
+            : <>
+              {list?.filter(a => a.available || a.name === agentOf(model) || a.id === 'claude-code').map(a => (
+                <optgroup key={a.id} label={a.available ? a.name : `${a.name} (${a.id === "claude-code" ? "not found on PATH" : a.hint ?? "not running"})`}>
+                  {models.filter(m => m.agent === a.name).map(m => <option key={m.id} value={m.id}>{m.label}{m.id === defaultModel ? ' · this chat' : ''}</option>)}
+                </optgroup>
+              ))}
+              {!list && <option value={model}>{model.replace(/^claude-/, '')}</option>}
+            </>}
         </select>
         {!single && !isMode(model) && <span className="several">
           {also.map(m => <span key={m} className="also" title="also sent to this model, as its own branch">+ {label(m)}
@@ -164,9 +181,9 @@ export function Composer({ draftKey, defaultModel, atEnd, fresh, dismissable, au
         </span>}
         {error && <span className="composer-err">{error}</span>}
         {unavailable && <span className="composer-err">{chosen!.id === 'claude-code' ? 'claude not found' : chosen!.hint === 'no API key' ? `${chosen!.name}: no API key` : `${chosen!.name} isn't available`}</span>}
-        <span className="composer-hint">{shell ? 'runs in this chat\'s folder' : model === EDITOR ? 'saves a note, sends nothing' : also.length ? `sends to ${also.length + 1} models, a branch each` : branch ? (atEnd ? 'another model: sends as a branch' : 'sends as a new branch from here') : ''}</span>
+        <span className="composer-hint">{shell ? 'runs in this chat\'s folder' : isEditor(model) ? 'saves a note, sends nothing' : also.length ? `sends to ${also.length + 1} models, a branch each` : branch ? (atEnd ? 'another model: sends as a branch' : 'sends as a new branch from here') : ''}</span>
         <button className="send" disabled={!text.trim() || busy || !!unavailable} onClick={send}
-          title={shell ? 'Run (⌘↵)' : model === EDITOR ? 'Save the note (⌘↵)' : branch ? 'Branch: send with only the context above (⌘↵)' : 'Send (⌘↵)'}>{shell ? '↵' : model === EDITOR ? SAVE : branch ? BRANCH : ARROW}</button>
+          title={shell ? 'Run (⌘↵)' : isEditor(model) ? 'Save the note (⌘↵)' : branch ? 'Branch: send with only the context above (⌘↵)' : 'Send (⌘↵)'}>{shell ? '↵' : isEditor(model) ? SAVE : branch ? BRANCH : ARROW}</button>
       </div>
     </div>
   )
