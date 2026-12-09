@@ -335,8 +335,11 @@ body.resizing iframe, body.resizing canvas { pointer-events: none; }
 }
 
 .veq { height: 100%; display: flex; align-items: center; justify-content: center; overflow: hidden; padding: 0 12px; font-size: 15px; }
-.veq-in { max-width: 100%; text-align: center; line-height: 1.9; transform-origin: center; }
-.veq-in .katex { white-space: normal; }
+.veq-in { max-width: 100%; display: flex; flex-wrap: wrap; justify-content: safe center; align-items: baseline; column-gap: 2em; row-gap: .35em; transform-origin: center; }
+.veq-in .katex { white-space: nowrap; }
+.veq-u { white-space: nowrap; }
+.veq-u.rel { display: flex; flex-wrap: wrap; justify-content: flex-start; align-items: baseline; column-gap: .3em; row-gap: .35em; max-width: 100%; }
+.veq-u.rel .veq-p.cont { padding-left: 1.5em; }
 .veq .katex-display, .veq p { margin: 0; }
 .veq .katex-display { margin: 0; }
 .settings .seg-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 0; font-size: 13px; }

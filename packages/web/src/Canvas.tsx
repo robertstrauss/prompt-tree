@@ -2,6 +2,7 @@
 // One CSS-transformed layer holds DOM cards (only those in view) and one SVG of wires. The view
 // transform is written straight to the DOM on every input event; React re-renders only when the set
 // of visible cards or the zoom band changes. Zooming in past the closest zoom on a card enters it (§5).
+import { eqChunks, eqRelPieces } from './eqbreak.ts'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { layout, type Layout, type Placed } from '../../core/src/layout.ts'
 import { blobUrl, getTurn, modelBadge, prefetchPath, when, type PathNode, type TreeMeta, type Turn, reveal } from './api.ts'
@@ -1063,22 +1064,39 @@ function CropImg({ v }: { v: Crop }) {
     : <img className={`vimg vcrop ${v.region}`} src={src} alt="" draggable={false} />
 }
 
-/** An equation in a preview box: rendered so it can break at relations and operators, which stacks a
- *  long, flat one into rows (as many as the box takes), then scaled down if it still doesn't fit. */
+/** An equation in a preview box. Separate equations on one line go on lines of their own (at the gap
+ *  between them, never inside one); one still too wide breaks before its relations, each continued line
+ *  led by its relation; then the whole is scaled down to fit. */
 export function EqView({ tex }: { tex: string }) {
   const box = useRef<HTMLDivElement>(null)
   const inner = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     const b = box.current, el = inner.current
     if (!b || !el) return
-    try { katex.render(`\\displaystyle ${tex}`, el, { displayMode: false, throwOnError: false, strict: false }) } catch { el.textContent = tex }
-    el.style.transform = ''
-    const fit = () => {
-      const s = Math.min(1, (b.clientWidth - 8) / el.scrollWidth, (b.clientHeight - 4) / el.scrollHeight)
+    const put = (host: HTMLElement, t: string, cls: string) => {
+      const u = document.createElement('span'); u.className = cls
+      try { katex.render(`\\displaystyle ${t}`, u, { displayMode: false, throwOnError: false, strict: false }) } catch { u.textContent = t }
+      host.appendChild(u); return u
+    }
+    const draw = () => {
+      el.textContent = ''; el.style.transform = ''
+      const W = b.clientWidth - 8
+      for (const c of eqChunks(tex)) {
+        const u = put(el, c, 'veq-u')
+        const pieces = eqRelPieces(c)
+        if (u.scrollWidth > W / 0.8 && pieces.length > 1) {          // too wide unless shrunk a lot: before its relations
+          u.textContent = ''; u.classList.add('rel')
+          pieces.forEach((p, i) => put(u, p, i ? 'veq-p cont' : 'veq-p'))
+        }
+      }
+      // (the widest line, measured by its parts: a centred box doesn't count what overflows on its left)
+      const parts = [...el.querySelectorAll<HTMLElement>('.veq-u:not(.rel), .veq-p')]
+      const wide = Math.max(1, ...parts.map(p => p.scrollWidth))
+      const s = Math.min(1, W / wide, (b.clientHeight - 4) / el.scrollHeight)
       el.style.transform = s < 1 ? `scale(${s})` : ''
     }
-    fit()
-    document.fonts?.ready.then(fit)
+    draw()
+    document.fonts?.ready.then(draw)
   }, [tex])
   return <div className="veq" ref={box}><div className="veq-in" ref={inner} /></div>
 }
