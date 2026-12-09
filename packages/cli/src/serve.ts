@@ -18,7 +18,7 @@ import * as eqocr from './eqocr.ts'
 import * as workspace from './workspace.ts'
 import * as thumbs from './thumbs.ts'
 import { Embeddings, embedModel, fuse } from './embed.ts'
-import { Index, Store, ancestry, ulid, claudeCode, markdown, graph, path, seedPrompt, stickyPrompt, transcript, type Event, type Graph, type Node, type Tree } from '../../core/src/mod.ts'
+import { Index, Store, ancestry, ulid, claudeCode, markdown, script, graph, path, seedPrompt, stickyPrompt, transcript, type Event, type Graph, type Node, type Tree } from '../../core/src/mod.ts'
 
 const WEB = fileURLToPath(new URL('../../web/dist/', import.meta.url))
 const MIME: Record<string, string> = {
@@ -350,6 +350,14 @@ export function serve(store: Store, port = 4777) {
             const tid = String(b.tree), n = get(tid).tree.nodes.get(String(b.node))
             if (!n) throw new Error('that node is not in the store')
             if (!mine(n)) throw new Error('only notes and commands are rewritten in place')
+            if (n.source?.adapter === script.ADAPTER && typeof n.meta?.script_key === 'string') {   // a script's part: the file first
+              const was = (n.content.find(x => x.t === 'code') as { src: string } | undefined)?.src ?? ''
+              const src = typeof b.from === 'string' && b.from !== was ? was.replace(String(b.from), String(b.to ?? '')) : String(b.to ?? '')
+              script.writeUnit(n.source.uri, n.meta.script_key, src)
+              docs.syncScript(store, n.source.uri)
+              get(tid)
+              return json(res, { ok: true })
+            }
             if (n.source?.adapter === markdown.ADAPTER && typeof n.meta?.md_key === 'string') {   // a notebook's section: the file first
               const was = (n.content.find(x => x.t === 'text') as { md: string } | undefined)?.md ?? ''
               const md = typeof b.from === 'string' && b.from !== was ? was.replace(String(b.from), String(b.to ?? '')) : String(b.to ?? '')
@@ -479,7 +487,9 @@ export function serve(store: Store, port = 4777) {
         catch (e) { return json(res, { error: `cannot read ${dir}: ${(e as NodeJS.ErrnoException).code ?? e}` }, 400) }
         // with files=1 (the file browser), its files too, each with the tree it opens as (PDFs, notebooks)
         const files = url.searchParams.get('files') ? ents.filter(d => d.isFile()).map(d => {
-          const f = join(dir, d.name), tree = /\.pdf$/i.test(d.name) ? docs.docTreeId(f) : /\.md$/i.test(d.name) ? markdown.treeIdFor(f) : undefined
+          const f = join(dir, d.name)
+          if (script.isScript(f) && docs.syncScript(store, f)) get(script.treeIdFor(f))    // a script: read now, so it opens
+          const tree = /\.pdf$/i.test(d.name) ? docs.docTreeId(f) : /\.md$/i.test(d.name) ? markdown.treeIdFor(f) : script.isScript(f) ? script.treeIdFor(f) : undefined
           let st: { size: number; mtime: Date } | undefined
           try { st = statSync(f) } catch { /* gone */ }
           return { name: d.name, size: st?.size ?? 0, mtime: st?.mtime.toISOString() ?? '', ...(tree && store.hasTree(tree) ? { tree } : {}) }

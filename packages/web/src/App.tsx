@@ -223,11 +223,11 @@ export function App() {
   const [openList, setOpenList] = useState<string[]>([])
   const [wsLoaded, setWsLoaded] = useState<string | null>(null)   // the root whose .prompt-tree was read
   // "documents" (the old view): the canvas shows documents and no chats (a page is the unit; new is a note)
-  const docs = work ? false : !kinds.has('chats') && (kinds.has('pdf') || kinds.has('md'))
+  const docs = work ? false : !kinds.has('chats') && (kinds.has('pdf') || kinds.has('md') || kinds.has('code'))
   const view = work ? 'work' : [...kinds].sort().join('+')
   // Explore with PDFs shown: those not read yet are read (their pages' text) and stored, newest first.
   // (Work reads a PDF when it is opened.)
-  const readAll = started && !work && (kinds.has('pdf') || kinds.has('md'))
+  const readAll = started && !work && (kinds.has('pdf') || kinds.has('md') || kinds.has('code'))
   const [reading, setReading] = useState<{ done: number; total: number; name?: string } | null>(null)
   useEffect(() => {
     if (!readAll || !root) return

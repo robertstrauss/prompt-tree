@@ -31,6 +31,8 @@ export interface Turn {
   auto?: boolean
   /** The first node's time was guessed on import (from neighbours), not recorded: drawn dimmer. */
   inferred?: boolean
+  /** A shell command and its output (drawn like a terminal). */
+  shell?: boolean
 }
 
 /** A sticky note's prompt: the passage quoted, then the question. */
@@ -198,6 +200,10 @@ function build(tree: Tree, ns: Node[]): Turn {
         visuals.push({ k: 'md', node: n.id, name: input.file_path.split('/').pop()!, text: clip(input.content, 1500) })
     })
     walkImages(n, n.content)
+    if (n.source?.adapter === 'script') {                // a script's part: its first lines (the signature, the docstring)
+      const c = n.content.find(b => b.t === 'code') as { lang?: string; src: string } | undefined
+      if (c) visuals.push({ k: 'code', node: n.id, lang: c.lang ?? '', src: scriptHead(c.src) })
+    }
     if (n.role === 'assistant') {
       const txt = n.content.filter(b => b.t === 'text').map(b => (b as { md: string }).md).join('\n').trim()
       if (txt) { answer = txt; said += txt + '\n' }
@@ -220,11 +226,12 @@ function build(tree: Tree, ns: Node[]): Turn {
   return {
     id: turnKey(tree.info.id, first.id), tree: tree.info.id, parent: null, ts: first.ts, last_ts: last.ts,
     first: first.id, last: last.id, nodes: ns.length,
-    title: kind === 'compact' ? 'context compacted' : first.source?.adapter === 'markdown' ? oneLine(sectionTitle(textOf(first)), 140) : page ? oneLine(`p. ${page.page} · ${textOf(first) || 'no text'}`, 140) : oneLine((sticky ? stickyQuestion(textOf(first)) : textOf(first)) || commandOf(first) || answer, 140),
+    title: kind === 'compact' ? 'context compacted' : first.source?.adapter === 'script' ? scriptTitle(first) : first.source?.adapter === 'markdown' ? oneLine(sectionTitle(textOf(first)), 140) : page ? oneLine(`p. ${page.page} · ${textOf(first) || 'no text'}`, 140) : oneLine((sticky ? stickyQuestion(textOf(first)) : textOf(first)) || commandOf(first) || answer, 140),
     preview: clip(answer, 600),
     role: first.role ?? first.kind, models: [...models], images: images.slice(0, 4), visuals: dedupe(visuals.filter(named)).slice(0, 12), tools, kind,
     ...(sticky ? { sticky } : {}),
     ...(first.meta?.ts_inferred ? { inferred: true } : {}),
+    ...(first.actor?.agent === 'shell' ? { shell: true } : {}),
     ...(kind === 'prompt' && isAutomated(textOf(first)) ? { auto: true } : {}),
   }
 }
@@ -259,4 +266,32 @@ const clip = (s: string, max: number) => (s.length > max ? s.slice(0, max - 1) +
 const dedupe = (vs: Visual[]) => {
   const seen = new Set<string>()
   return vs.filter(v => { const k = v.k === 'image' || v.k === 'file' ? v.blob : `${v.node}:${v.k}:${v.k === 'widget' ? v.i : v.k === 'eq' ? v.tex : v.k === 'page' ? v.page : v.k === 'fence' || v.k === 'code' ? v.src : v.k === 'table' ? v.md : v.name}`; return !seen.has(k) && !!seen.add(k) })
+}
+
+/** A script part's title: what it defines (its first line that is not a comment or decorator), else its first line. */
+function scriptTitle(n: Node): string {
+  const src = (n.content.find(b => b.t === 'code') as { src: string } | undefined)?.src ?? ''
+  const lines = src.split('\n').map(l => l.trim()).filter(Boolean)
+  // the code's own lines: no comments, decorators or a docstring (a module's code starts after its docstring)
+  let inDoc = false
+  const sig = lines.find(l => {
+    if (inDoc) { if (/(\"\"\"|''')/.test(l)) inDoc = false; return false }
+    if (/^[rRbBuU]?(\"\"\"|''')/.test(l)) { const q = l.match(/\"\"\"|'''/)![0]; inDoc = !(l.length > 3 + (l.indexOf(q)) && l.slice(l.indexOf(q) + 3).includes(q)); return false }
+    return !/^(#|\/\/|\/\*|\*|--|%|@|\[\[|#\[)/.test(l)
+  }) ?? lines[0] ?? ''
+  return sig.replace(/\s*[{:]\s*$/, '').replace(/\s+/g, ' ').slice(0, 140)     // as written: not oneLine, whose markdown cleaning eats __name__
+}
+/** A script part's first lines, for its card: up to its signature's end and its docstring (or the
+ *  comments above it), at most 9 lines. */
+export function scriptHead(src: string): string {
+  const lines = src.replace(/\s+$/, '').split('\n')
+  let end = Math.min(lines.length, 6)
+  const doc = lines.findIndex((l, i) => i < 6 && /^\s*(\"\"\"|''')/.test(l))
+  if (doc >= 0) {
+    const q = lines[doc].trim().slice(0, 3)
+    let k = doc
+    if (!(lines[doc].trim().length > 3 && lines[doc].trim().endsWith(q))) { k++; while (k < lines.length && !lines[k].includes(q)) k++ }
+    end = Math.max(end, Math.min(k + 1, 9))
+  }
+  return lines.slice(0, end).join('\n')
 }

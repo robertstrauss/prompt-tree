@@ -950,3 +950,27 @@ span.src-el > .src-bar { top: -24px; right: auto; left: 0; }
 .bubble.current > .bpart.bare .shell-run { box-shadow: 0 0 0 2px rgba(47,111,222,.35); }
 .badge.shell { background: #1b1b1b; color: #7ee787; } .badge.note { background: #8a8477; }
 body.dragging-ui, body.dragging-ui * { user-select: none !important; -webkit-user-select: none !important; cursor: grabbing !important; }
+
+/* code: syntax colours (lezer classHighlighter), the script editor, shell cards */
+.hl, .script-ed { --k: #a626a4; --s: #50a14f; --n: #986801; --c: #a0a1a7; --f: #4078f2; --t: #c18401; --v: #383a42; }
+.tok-keyword, .tok-operatorKeyword, .tok-modifier, .tok-controlKeyword, .tok-definitionKeyword, .tok-moduleKeyword { color: var(--k); }
+.tok-string, .tok-string2, .tok-inserted, .tok-regexp { color: var(--s); }
+.tok-number, .tok-bool, .tok-atom, .tok-literal { color: var(--n); }
+.tok-comment, .tok-meta { color: var(--c); font-style: italic; }
+.tok-variableName.tok-definition, .tok-function, .tok-propertyName.tok-definition { color: var(--f); }
+.tok-typeName, .tok-className, .tok-namespace, .tok-macroName { color: var(--t); }
+.tok-punctuation, .tok-operator { color: #50555e; }
+.tok-invalid { color: #e45649; }
+.bpart.page .msg.script { margin: 0; }
+.msg.script .script-ed { background: var(--code-bg, #fbfaf7); }
+.script-ed .cm-editor { font: 12.5px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; background: transparent; }
+.script-ed .cm-editor.cm-focused { outline: none; }
+.script-ed .cm-content { padding: 10px 0; caret-color: #222; }
+.script-ed .cm-line { padding: 0 14px; }
+.script-ed .cm-activeLine { background: rgba(0, 0, 0, 0.035); }
+.script-ed .cm-editor:not(.cm-focused) .cm-activeLine { background: none; }
+.script-ed .cm-selectionBackground, .script-ed .cm-focused .cm-selectionBackground { background: rgba(64, 120, 242, 0.18) !important; }
+.script-ed .cm-scroller { overflow-x: auto; }
+.card.shell { background: #0b0b0b; border-color: #0b0b0b; color: #e6e6e6; }
+.card.shell .title { color: #e6e6e6; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.card.shell .meta { color: #9a9a9a; }

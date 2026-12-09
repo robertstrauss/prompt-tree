@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
-import { markdown, ulid, type Event, type Node, type Store } from '../../core/src/mod.ts'
+import { markdown, script, ulid, type Event, type Node, type Store } from '../../core/src/mod.ts'
 
 export interface DocFile { path: string; name: string; size: number; mtime: string; tree: string; pages?: number }
 
@@ -32,11 +32,24 @@ export function zoteroStorage(): string | null {
   return d ? join(d, 'storage') : null
 }
 
+/** A script or other text file (SPEC §17): imported, or brought up to date if it changed since. True if
+ *  its tree changed. Big files (over 1 MB) and binary ones are left out. */
+const seenScript = new Map<string, number>()
+export function syncScript(store: Store, p: string): boolean {
+  try {
+    const st = statSync(p)
+    if (seenScript.get(p) === st.mtimeMs && store.hasTree(script.treeIdFor(p))) return false
+    seenScript.set(p, st.mtimeMs)
+    if (st.size > 1_000_000 || st.size === 0) return false
+    return script.importScript(store, p).changed > 0
+  } catch { return false }
+}
+
 /** Markdown notebooks under `root` (files with timestamped headings): imported, or brought up to
  *  date when they changed since. Returns how many trees changed. */
 const seenMd = new Map<string, number>()
-export function syncNotebooks(store: Store, root: string, max = 400, depth = 5): number {
-  let changed = 0, n = 0
+export function syncNotebooks(store: Store, root: string, max = 400, depth = 5, maxScripts = 600): number {
+  let changed = 0, n = 0, scripts = 0
   const walk = (d: string, left: number) => {
     let es
     try { es = readdirSync(d, { withFileTypes: true }) } catch { return }
@@ -54,6 +67,9 @@ export function syncNotebooks(store: Store, root: string, max = 400, depth = 5):
           if (r.sections) n++
           if (r.changed) changed++
         } catch { /* unreadable */ }
+      } else if (e.isFile() && script.isScript(p) && scripts < maxScripts) {
+        if (syncScript(store, p)) changed++
+        scripts++
       }
     }
   }

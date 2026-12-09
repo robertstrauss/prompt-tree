@@ -2,6 +2,7 @@
 // One CSS-transformed layer holds DOM cards (only those in view) and one SVG of wires. The view
 // transform is written straight to the DOM on every input event; React re-renders only when the set
 // of visible cards or the zoom band changes. Zooming in past the closest zoom on a card enters it (§5).
+import { Highlighted } from './codelang.tsx'
 import { eqChunks, eqRelPieces } from './eqbreak.ts'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { layout, type Layout, type Placed } from '../../core/src/layout.ts'
@@ -1009,7 +1010,7 @@ function Card({ t, x, y, twig, band, settings, parent, sel, hovered, commits, on
     onOpen(t, { mode: 'full', focus, from: el.getBoundingClientRect() })
   }
   return (
-    <div className={`card ${t.kind} st-${t.state}${t.inferred ? ' inferred' : ''}${twig ? ' twig' : ''}${sel ? ' sel' : ''}`} data-id={t.id} data-group={t.group}
+    <div className={`card ${t.kind} st-${t.state}${t.shell ? ' shell' : ''}${t.inferred ? ' inferred' : ''}${twig ? ' twig' : ''}${sel ? ' sel' : ''}`} data-id={t.id} data-group={t.group}
       style={{ left: x, top: y, height: t.h, width: w }}
       onMouseEnter={e => onHover((e.currentTarget as HTMLElement).getBoundingClientRect())}
       onMouseMove={e => { if (!hovered && (e.movementX || e.movementY)) onHover((e.currentTarget as HTMLElement).getBoundingClientRect()) }}
@@ -1072,7 +1073,7 @@ export function VisualView({ v, tree, live = true }: { v: PVisual; tree: string;
     case 'fence': return live ? <div className="vfence"><Fence lang={v.lang} src={v.src} fill /></div>
       : <div className="vwidget stub">{v.lang === 'mermaid' ? '◇ diagram' : v.lang === 'html-widget' ? '◳ widget' : '▥ chart'}</div>
     case 'table': return <div className="vmd vtable"><Md text={v.md} plain /></div>
-    case 'code': return <pre className="vcode"><code>{v.src}</code></pre>
+    case 'code': return <pre className="vcode"><Highlighted src={v.src} lang={v.lang} /></pre>
     case 'crop': return <CropView v={v} />
   }
 }

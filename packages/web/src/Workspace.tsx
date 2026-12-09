@@ -4,8 +4,8 @@
 import { useEffect, useRef, useState } from 'react'
 
 export type Mode = 'work' | 'explore'
-export type Kind = 'chats' | 'pdf' | 'md'
-export const KIND_LABEL: Record<Kind, string> = { chats: 'Chats', pdf: 'PDFs', md: 'Markdown notes' }
+export type Kind = 'chats' | 'pdf' | 'md' | 'code'
+export const KIND_LABEL: Record<Kind, string> = { chats: 'Chats', pdf: 'PDFs', md: 'Markdown notes', code: 'Code & text files' }
 
 /** The switch: one label shows, the knob covers the other; a click (or ←/→) slides it over. */
 export function ModeSwitch({ mode, set, big }: { mode: Mode; set: (m: Mode) => void; big?: boolean }) {

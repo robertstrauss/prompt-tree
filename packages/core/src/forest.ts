@@ -22,7 +22,7 @@ export interface GraphTree {
   agent?: boolean      // started by another agent (a subagent or a headless run), linked or not
   cwd?: string         // the working directory the session had workspace access to
   doc?: boolean        // a document (a PDF's pages, or a note written in documents mode), not a chat
-  docKind?: 'pdf' | 'md'   // which: a PDF, or a markdown note(book)
+  docKind?: 'pdf' | 'md' | 'code'   // which: a PDF, a markdown note(book), a script or other text file
 }
 
 export interface Graph {
@@ -83,7 +83,7 @@ export function graph(trees: Tree[]): Graph {
     const pf = facts(primary)
     gtrees.push({ id: primary.info.id, title, adapter: primary.info.adapter, merged: members.slice(1).map(m => m.info.id),
                   ...(pf?.cwd ?? primary.meta.cwd ? { cwd: (pf?.cwd ?? primary.meta.cwd) as string } : {}),
-                  ...(primary.info.adapter === 'pdf' || primary.meta.doc ? { doc: true, docKind: primary.info.adapter === 'pdf' || /\.pdf$/i.test(String((primary.meta.doc as { path?: string })?.path ?? '')) ? 'pdf' as const : 'md' as const } : {}),
+                  ...(primary.info.adapter === 'pdf' || primary.meta.doc ? { doc: true, docKind: primary.info.adapter === 'pdf' || /\.pdf$/i.test(String((primary.meta.doc as { path?: string })?.path ?? '')) ? 'pdf' as const : (primary.meta.doc as { script?: boolean } | undefined)?.script ? 'code' as const : 'md' as const } : {}),
                   // (a headless session this app started is the user's own chat, not another agent's)
                   ...(pf && (pf.subagent || (pf.entrypoint?.startsWith('sdk') && !primary.meta.started_here)) ? { agent: true } : {}) })
   }

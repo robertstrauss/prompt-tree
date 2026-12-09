@@ -6,7 +6,7 @@
 // background, pinch out, Esc, ✕) zooms back out from the turn on screen.
 import { createPortal } from 'react-dom'
 import { Fragment, createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { blobUrl, deleteNode, getGraph, getPath, insertNode, modelBadge, newChat, makeDir, runEvents, sendPrompt, setSticky, when, type PathNode, type Turn, reveal as revealFile, setTitle } from './api.ts'
+import { blobUrl, deleteNode, getGraph, getPath, insertNode, modelBadge, newChat, makeDir, runEvents, sendPrompt, setSticky, when, type PathNode, type Turn, reveal as revealFile, setTitle, rewriteNode } from './api.ts'
 import { Composer, EDITOR } from './Composer.tsx'
 import { drafts, useDrafts } from './drafts.ts'
 import type { Block } from '../../core/src/types.ts'
@@ -20,6 +20,7 @@ import { StickyNote, anchorY, highlight, stickyQuotes, type NoteKind } from './S
 import { CARD_W, REVEAL, Preview, SPAWN_TITLE, VisualView, type CanvasApi, type OpenOpts } from './Canvas.tsx'
 import { visualKind, type Settings } from './settings.ts'
 import { PdfNav, PdfPage } from './pdf.tsx'
+import { ScriptEditor } from './codelang.tsx'
 
 /** The width a minimap visual gets (the rail, less its line and padding). */
 const RAIL_VIS_W = 244
@@ -1193,7 +1194,7 @@ function TurnBubble({ b, index, current, focus, live, leaving, fold, onFold, onB
   const items = group(b.nodes)
   // the prompt is a card of its own above the reply (a page, a note or a lone prompt is one card)
   const first = items[0]
-  const page = b.nodes.some(n => n.content.some(c => c.t === 'page'))
+  const page = b.nodes.some(n => n.content.some(c => c.t === 'page') || n.source?.adapter === 'script')
   const split = !page && items.length > 1 && first.type === 'msg' && first.node.role === 'user' && first.node.kind === 'message'
   const spawnNote = t?.spawn && t.spawn !== 'seed'
   const head = (spawnNote || fold) && <div className="bubble-head">
@@ -1353,6 +1354,9 @@ function Message({ node, live, index, turn }: { node: PathNode; live: boolean; i
   }
   const page = node.content.find(b => b.t === 'page')
   if (page) return <div className={`msg page${ref ? ' ref' : ''}`} data-node={node.id}><PdfPage path={page.path} page={page.page} />{tools}</div>
+  const code = node.source?.adapter === 'script' ? node.content.find(b => b.t === 'code') as { src: string; lang?: string } | undefined : undefined
+  if (code) return <div className="msg page script" data-node={node.id}>
+    <ScriptEditor src={code.src} lang={code.lang} onSave={to => rewriteNode({ tree: node.tree, node: node.id, to })} /></div>
   return <div className={`msg ${node.role}${node.actor?.agent === 'shell' ? ' shell' : node.actor?.agent === 'editor' ? ' note' : ''}${ref ? ' ref' : ''}`} data-node={node.id}><Blocks blocks={node.content} node={node} live={live} />{tools}</div>
 }
 
