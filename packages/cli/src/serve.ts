@@ -131,6 +131,28 @@ export function serve(store: Store, port = 4777) {
     const id = claudeCode.treeIdFor(file)
     if (store.hasTree(id) && !get(id).tree.meta.started_here) { store.append(id, [{ e: 'meta', id, ts: new Date().toISOString(), set: { started_here: true } }]); get(id) }
   }
+  // a chat started here gets a title as Claude Code gives its own sessions (headless ones get none): once
+  // it has a reply, unless it has one (Claude Code's, or the user's)
+  const titling = new Set<string>()
+  const titleChat = (id: string) => {
+    if (titling.has(id) || !store.hasTree(id) || !agent.claudeAvailable()) return
+    const t = get(id).tree
+    if (t.meta.title_by || t.meta.doc) return
+    if (t.info.adapter === 'claude-code' && t.meta.title && t.meta.title !== t.info.title) return   // Claude Code titled it
+    const ns = [...t.nodes.values()].filter(n => !n.meta?.sidechain).sort((a, b) => (a.ts < b.ts ? -1 : 1))
+    const text = (n?: Node) => (n?.content ?? []).map(c => (c.t === 'text' ? c.md : '')).join('\n').trim()
+    const q = text(ns.find(n => n.role === 'user' && text(n))), a = text(ns.find(n => n.role === 'assistant' && text(n)))
+    if (!q || !a) return
+    titling.add(id)
+    agent.aiTitle(q, a).then(title => {
+      if (title && store.hasTree(id)) { store.append(id, [{ e: 'meta', id, ts: new Date().toISOString(), set: { title, title_by: 'ai' } }]); get(id) }
+    }).finally(() => titling.delete(id))
+  }
+  const titleWhenDone = (run: agent.Run, id: () => string | undefined) => run.listeners.add(line => {
+    if (line.startsWith('{"type":"pt_done"')) { const t = id(); if (t) titleChat(t) }
+  })
+  // ones started here before this, without a title yet
+  setTimeout(() => { for (const t of store.treeIds()) { const m = get(t).tree.meta; if (m.started_here && !m.title_by) titleChat(t) } }, 5000).unref()
   const sync = (file: string) => {
     claudeCode.importClaudeCode(store, file)
     ownSession(file)
@@ -220,6 +242,7 @@ export function serve(store: Store, port = 4777) {
             const turnOf = (t: string, id: string) => { get(t); return currentGraph().turnAt(t, id) }
             if (!modes.isMode(model) && !anthropic.isAnthropic(model) && !local.isLocal(model)) {   // Claude Code: a new session there
               const run = agent.startSeededRun({ prompt: text, cwd, model, render: !!b.render }, sync, file => { claudeCode.importClaudeCode(store, file); ownSession(file) })
+              titleWhenDone(run, () => run.file ? claudeCode.treeIdFor(run.file) : undefined)
               return json(res, { run: run.id })
             }
             const ts = new Date().toISOString(), tid = `pt_${ulid(ts)}`
@@ -227,6 +250,7 @@ export function serve(store: Store, port = 4777) {
             const r = { store, tree: tid, text, content, cwd, turnOf }
             const run = modes.isMode(model) ? (model === modes.SHELL ? modes.startShell(r) : modes.startNote(r))
               : (anthropic.isAnthropic(model) ? anthropic.startAnthropicRun : local.startLocalRun)({ ...r, conv: get(tid).tree, model })
+            if (!modes.isMode(model)) { store.append(tid, [{ e: 'meta', id: tid, ts, set: { started_here: true } }]); titleWhenDone(run, () => tid) }
             return json(res, { run: run.id })
           }
           if (p === '/api/doc' && req.method === 'POST') {      // a PDF's pages (their text, read by the browser) become a document tree

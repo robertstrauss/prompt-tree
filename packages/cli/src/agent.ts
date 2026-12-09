@@ -210,3 +210,24 @@ export class Drafts {
     renameSync(tmp, this.path)
   }
 }
+
+/** A chat's title, as Claude Code writes one for its own sessions (headless ones get none): a few words
+ *  from its opening prompt and reply, by a small model through the same `claude` (no tools, no session
+ *  kept, no settings or hooks). null if it can't. */
+export function aiTitle(prompt: string, reply: string): Promise<string | null> {
+  const ask = `Write a short title (3 to 7 words, sentence case, no quotes or final period) for this conversation. Reply with the title only.\n\n<prompt>\n${prompt.slice(0, 3000)}\n</prompt>\n\n<reply>\n${reply.slice(0, 2000)}\n</reply>`
+  return new Promise(ok => {
+    let out = ''
+    const child = spawn(bin(), ['-p', '--model', 'claude-haiku-5-5', '--no-session-persistence', '--tools', '', '--strict-mcp-config', '--setting-sources', '', '--output-format', 'text'],
+      { cwd: homedir(), stdio: ['pipe', 'pipe', 'ignore'], env: process.env })
+    const t = setTimeout(() => child.kill(), 90_000)
+    child.stdin.end(ask)
+    child.stdout.setEncoding('utf8').on('data', (d: string) => { out += d })
+    child.on('error', () => { clearTimeout(t); ok(null) })
+    child.on('close', code => {
+      clearTimeout(t)
+      const s = out.trim().split('\n').filter(Boolean).at(-1)?.replace(/^["'#*\s]+|["'.*\s]+$/g, '').slice(0, 90)
+      ok(!code && s ? s : null)
+    })
+  })
+}

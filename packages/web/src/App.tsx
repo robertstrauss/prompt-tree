@@ -477,6 +477,8 @@ export function App() {
       // (a new chat's first turn: now a chat like any other, on the canvas in Work)
       setOpen(o => o && { ...o, turn: t, focus: t.last, from: undefined, fresh: undefined, key: ++openKey.current })
       if (workRef.current) addRef.current(t.group)
+      // (a new chat's title is written a moment after its reply: shown when it is)
+      if (!t.parent) for (const ms of [4000, 12000]) setTimeout(() => getGraph().then(setG, () => {}), ms)
     }, () => {})
   }, [])
   const onRefresh = useCallback(() => getGraph().then(ng => {
