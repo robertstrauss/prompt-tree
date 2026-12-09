@@ -2,7 +2,7 @@
 // with its status, a test (a free round trip), and the commands that set up the rest (click to copy).
 import { useEffect, useState } from 'react'
 
-interface Conn { id: string; kind: 'agent' | 'local' | 'api' | 'embed'; name: string; status: 'ready' | 'off' | 'missing' | 'partial'; detail: string; setup: string[]; testable: boolean }
+interface Conn { id: string; kind: 'agent' | 'local' | 'api' | 'embed'; name: string; status: 'ready' | 'off' | 'missing' | 'partial'; detail: string; setup: { label: string; cmd: string }[]; testable: boolean }
 type Result = { ok: boolean; detail: string; ms: number } | 'running'
 
 const KIND: Record<Conn['kind'], string> = { agent: 'Agents', local: 'Local models', api: 'APIs', embed: 'Search' }
@@ -39,7 +39,7 @@ export function Connections() {
               </div>
               <div className="conn-detail">{c.detail}</div>
               {t && t !== 'running' && <div className={`conn-result ${t.ok ? 'ok' : 'bad'}`}>{t.ok ? '✓' : '✕'} {t.detail}{t.ms ? ` · ${t.ms} ms` : ''}</div>}
-              {c.status !== 'ready' && c.setup.map(s => <code key={s} className="conn-cmd" title="Copy" onClick={() => copy(s)}>{copied === s ? 'copied' : s}</code>)}
+              {c.setup.map(s => <div key={s.cmd} className="conn-step">{s.label}: <code className="conn-cmd" title="Copy" onClick={() => copy(s.cmd)}>{copied === s.cmd ? 'copied' : s.cmd}</code></div>)}
             </div>
           )
         })}

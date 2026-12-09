@@ -39,7 +39,7 @@ export async function discover(): Promise<LocalAgent[]> {
       const j = await r.json() as { data?: { id: string }[] }
       const models = (j.data ?? []).map(m => m.id).filter(m => !/embed/i.test(m) && (e.chat?.(m) ?? true)).sort().map(m => ({ id: `${e.id}/${m}`, label: m }))
       return { id: e.id, name: e.name, available: true, models }
-    } catch (x) { return { id: e.id, name: e.name, available: false, hint: e.key ? `key not accepted or unreachable (${(x as Error).message})` : hint, models: [] } }
+    } catch (x) { return { id: e.id, name: e.name, available: false, hint: e.key ? `key rejected` : hint, models: [] } }
   }))
   cache = { at: Date.now(), list }
   return list

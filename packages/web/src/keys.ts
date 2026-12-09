@@ -7,8 +7,7 @@ export interface Action { id: string; label: string; def: string; where: Where }
 
 export const ACTIONS: Action[] = [
   { id: 'new', label: 'New prompt', def: 'n', where: 'canvas' },
-  { id: 'list', label: 'Show or hide the file list', def: 'b', where: 'canvas' },
-  { id: 'fit', label: 'Fit everything on screen', def: 'f', where: 'canvas' },
+  { id: 'list', label: 'Show or hide the file list', def: 'f', where: 'canvas' },
   { id: 'zoom1', label: 'Zoom to 100 %', def: '1', where: 'canvas' },
   { id: 'search', label: 'Search', def: 'mod+f', where: 'anywhere' },
   { id: 'folder', label: 'Choose the workspace folder', def: 'mod+o', where: 'anywhere' },

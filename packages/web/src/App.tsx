@@ -165,7 +165,7 @@ export function App() {
   const newIn_ = (dir: string) => openFresh(newKey(dir, docs))
   const newRef = useRef(() => {}); newRef.current = () => newIn_(root || home)
   const [keysOpen, setKeysOpen] = useState(false)
-  useEffect(() => {                                  // on the canvas: the file list (b), a new prompt (n)
+  useEffect(() => {                                  // on the canvas: the file list (f), a new prompt (n)
     const k = (e: KeyboardEvent) => {
       if (document.querySelector('.chatview.full, .keys-back') || !document.querySelector('.app:not(.starting)')) return
       if (keys.is(e, 'list')) { e.preventDefault(); toggleListRef.current() }
@@ -574,7 +574,7 @@ export function App() {
       <div className="panes" ref={panes} style={{ '--split': `${splitAt * 100}%` } as React.CSSProperties}>
       <div className="topbar" ref={sideRoom}>
           <div className="hud">
-            <button className={`round small${listOn ? ' on' : ''}`} title={`${work || docs ? 'Files (and the chats in each folder)' : 'All chats in the workspace'} (b)`} onClick={toggleList}>
+            <button className={`round small${listOn ? ' on' : ''}`} title={`${work || docs ? 'Files (and the chats in each folder)' : 'All chats in the workspace'} (${keys.pretty(keys.keyOf('list'))})`} onClick={toggleList}>
               <svg viewBox="0 0 24 24" width="17" height="17"><path d="M3.5 7.2c0-1 .8-1.7 1.7-1.7h4.1l2 2.2h7.5c1 0 1.7.8 1.7 1.7v8.4c0 1-.8 1.7-1.7 1.7H5.2c-1 0-1.7-.8-1.7-1.7z" /></svg>
             </button>
             <div className={`searchbox${q ? ' has-q' : ''}`}>

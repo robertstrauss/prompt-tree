@@ -577,11 +577,7 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
     if (entered) return
     const onKey = (e: KeyboardEvent) => {
       const h = host.current!
-      if (keys.is(e, 'fit')) {
-        const z = Math.min(1, Math.max(Z_MIN, Math.min(h.clientWidth / (L.width + 80), h.clientHeight / (L.height + 200))))
-        view.current = { x: -40, y: -110 / z, z }
-        apply()
-      } else if (keys.is(e, 'zoom1')) { zoomAt(h.clientWidth / 2, h.clientHeight / 2, 1 / view.current.z) }
+      if (keys.is(e, 'zoom1')) { zoomAt(h.clientWidth / 2, h.clientHeight / 2, 1 / view.current.z) }
     }
     addEventListener('keydown', onKey)
     return () => removeEventListener('keydown', onKey)

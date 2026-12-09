@@ -160,7 +160,7 @@ export function Composer({ draftKey, defaultModel, atEnd, fresh, dismissable, au
             </>
             : <>
               {list?.filter(a => a.available || a.name === agentOf(model) || a.id === 'claude-code').map(a => (
-                <optgroup key={a.id} label={a.available ? a.name : `${a.name} (${a.id === "claude-code" ? "not found on PATH" : a.hint ?? "not running"})`}>
+                <optgroup key={a.id} label={a.available ? a.name : `${a.name}: ${a.id === "claude-code" ? "not installed" : a.hint ?? "not running"}`}>
                   {models.filter(m => m.agent === a.name).map(m => <option key={m.id} value={m.id}>{m.label}{m.id === defaultModel ? ' · this chat' : ''}</option>)}
                 </optgroup>
               ))}
