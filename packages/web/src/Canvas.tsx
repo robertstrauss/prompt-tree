@@ -76,6 +76,8 @@ export interface CanvasProps {
   /** Work: a column's title closes it (×, on hover) and drags it left or right among the others */
   onCloseGroup?: (group: string) => void
   onMoveGroup?: (group: string, target: string, after: boolean) => void
+  /** Graph: a card was dragged by its title, by (dx, dy) in the world. */
+  onPlace?: (id: string, dx: number, dy: number) => void
   /** how far below the screen's top the stuck folder tree and titles sit (under a floating top bar, or not) */
   topPad?: number
   /** The cards on screen and within half a screen around it, nearest first (on screen before the rest). */
@@ -92,10 +94,12 @@ export const REVEAL = <svg viewBox="0 0 16 16" width="12" height="12" fill="none
 const GLABEL: Record<GraphLink['kind'], string> = { branch: 'a branch', spawn: 'started by the other (a subagent, a headless run)', note: 'a side question or note',
   cites: 'cites', read: 'the chat read this file', wrote: 'the chat wrote this file' }
 /** Graph mode: each item where it was placed, one card, no columns' rows. */
-function placedLayout(items: Item[], pos: Map<string, { x: number; y: number }>): Layout {
+function placedLayout(items: Item[], pos: Map<string, { x: number; y: number }>, moving?: { id: string; dx: number; dy: number } | null): Layout {
   const placed = new Map<string, Placed>(), columns: Layout['columns'] = []
   let minX = Infinity, minY = Infinity
   for (const t of items) { const p = pos.get(t.id); if (p) { minX = Math.min(minX, p.x); minY = Math.min(minY, p.y) } }
+  // (one being dragged moves alone: the others keep their places, the origin with them)
+  if (moving) { const p = pos.get(moving.id); if (p) pos = new Map(pos).set(moving.id, { x: p.x + moving.dx, y: p.y + moving.dy }) }
   let width = 0, height = 0
   items.forEach((t, i) => {
     const p = pos.get(t.id)
@@ -117,7 +121,7 @@ const dirTop = (height: number) => HEAD_H + 22 + height * DIR_ROW + DIR_LABEL   
 const dirRows = (D: { tree: DirNode; height: number }) => D.height - 1
 const hsOf = (z: number) => Math.min(5, Math.max(1, 0.85 / z))
 
-export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, settings, selected, entered, api, onOpen, onFold, dirs, onDir, scope, cites, onNear, topPad = 58, onCloseGroup, onMoveGroup, graph }: CanvasProps) {
+export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, settings, selected, entered, api, onOpen, onFold, dirs, onDir, scope, cites, onNear, topPad = 58, onCloseGroup, onMoveGroup, onPlace, graph }: CanvasProps) {
   const nearCb = useRef(onNear)
   nearCb.current = onNear
   const nearT = useRef(0)
@@ -132,7 +136,8 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
     return next
   })
   const opts = { laneW: LANE_W, rowH: CARD.line + GAP, gap: GAP, twigs: true, indent: INDENT, colRank, pinned }
-  const L0: Layout = useMemo(() => graph ? placedLayout(items, graph.pos) : layout(items, opts), [items, dirs, pinned, graph])   // eslint-disable-line react-hooks/exhaustive-deps
+  const [moving, setMoving] = useState<{ id: string; dx: number; dy: number } | null>(null)    // graph: a card dragged by its title
+  const L0: Layout = useMemo(() => graph ? placedLayout(items, graph.pos, moving) : layout(items, opts), [items, dirs, pinned, graph, moving])   // eslint-disable-line react-hooks/exhaustive-deps
   const graphRef = useRef(graph); graphRef.current = graph
 
   // timeline: rows are the distinct timestamps of the cards near the screen horizontally (so gaps
@@ -724,13 +729,31 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
     }
     addEventListener('pointermove', move); addEventListener('pointerup', up)
   }
+  // graph: a card moves freely with its title; where it is dropped is kept
+  const dragNode = (e: React.PointerEvent, id: string) => {
+    if (e.button !== 0) return
+    e.stopPropagation(); e.preventDefault()
+    const x0 = e.clientX, y0 = e.clientY
+    let dx = 0, dy = 0, raf = 0
+    const move = (ev: PointerEvent) => {
+      dx = (ev.clientX - x0) / view.current.z; dy = (ev.clientY - y0) / view.current.z
+      if (!raf) raf = requestAnimationFrame(() => { raf = 0; setMoving({ id, dx, dy }) })
+    }
+    const up = () => {
+      removeEventListener('pointermove', move); removeEventListener('pointerup', up)
+      cancelAnimationFrame(raf)
+      if (Math.abs(dx) + Math.abs(dy) > 2) onPlace?.(id, dx, dy)
+      setMoving(null)
+    }
+    addEventListener('pointermove', move); addEventListener('pointerup', up)
+  }
   const headers = L.columns.filter(c => colX(c) + c.lanes * LANE_W > hx0 && colX(c) < hx1).map(c => {
     const root = byId.get(c.root)!
     return (
-      <div key={c.root} className={`colhead${onMoveGroup && !graph ? ' movable' : ''}`} data-group={root.group} style={{ left: colX(c), top: graph ? (L.placed.get(c.root)?.y ?? 0) - 84 : -84, ['--cw' as string]: `${c.lanes * LANE_W - 20}px` }}>
+      <div key={c.root} className={`colhead${(graph ? onPlace : onMoveGroup) ? ' movable' : ''}${moving?.id === c.root ? ' moving' : ''}`} data-group={root.group} style={{ left: colX(c), top: graph ? (L.placed.get(c.root)?.y ?? 0) - 84 : -84, ['--cw' as string]: `${c.lanes * LANE_W - 20}px` }}>
         <div className="colhead-in">
-          <div className="coltop"><span className="coltitle" onPointerDown={onMoveGroup && !graph ? e => dragHead(e, root.group) : undefined}
-            title={onMoveGroup ? 'Drag to move it left or right' : undefined}>{treeTitle.get(root.group) ?? root.title}</span>
+          <div className="coltop"><span className="coltitle" onPointerDown={graph && onPlace ? e => dragNode(e, c.root) : onMoveGroup ? e => dragHead(e, root.group) : undefined}
+            title={graph && onPlace ? 'Drag to move it' : onMoveGroup ? 'Drag to move it left or right' : undefined}>{treeTitle.get(root.group) ?? root.title}</span>
             {onCloseGroup && <button className="colx" title="Close: take it off the canvas (it stays in its folder; the file list opens it again)"
               onClick={e => { e.stopPropagation(); onCloseGroup(root.group) }} onPointerDown={e => e.stopPropagation()}>×</button>}
             <button className="reveal" title="Show its file in the file manager" onPointerDown={e => e.stopPropagation()}
