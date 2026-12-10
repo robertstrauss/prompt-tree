@@ -18,7 +18,7 @@ import * as eqocr from './eqocr.ts'
 import * as workspace from './workspace.ts'
 import * as thumbs from './thumbs.ts'
 import { Embeddings, embedModel, fuse } from './embed.ts'
-import { Index, Store, ancestry, ulid, claudeCode, markdown, script, graph, path, seedPrompt, stickyPrompt, transcript, type Event, type Graph, type Node, type Tree } from '../../core/src/mod.ts'
+import { Index, Store, ancestry, ulid, claudeCode, codex, markdown, script, graph, path, seedPrompt, stickyPrompt, transcript, type Event, type Graph, type Node, type Tree } from '../../core/src/mod.ts'
 
 const WEB = fileURLToPath(new URL('../../web/dist/', import.meta.url))
 const MIME: Record<string, string> = {
@@ -153,6 +153,23 @@ export function serve(store: Store, port = 4777) {
   })
   // ones started here before this, without a title yet
   setTimeout(() => { for (const t of store.treeIds()) { const m = get(t).tree.meta; if (m.started_here && !m.title_by) titleChat(t) } }, 5000).unref()
+  // Codex sessions (once any were imported): read at start and each minute, those whose file changed (their sub-sessions, such
+  // as the guardian's reviews, link to the session that started them)
+  const cxSeen = new Map<string, number>()
+  const syncCodex = () => {
+    if (!store.treeIds().some(t => t.startsWith('cx_'))) return     // only once Codex was imported here (pt import codex)
+    for (const f of codex.sessionFiles()) {
+      try {
+        const m = statSync(f).mtimeMs
+        if (cxSeen.get(f) === m) continue
+        cxSeen.set(f, m)
+        const r = codex.importCodex(store, f)
+        if (r.tree && store.hasTree(r.tree)) get(r.tree)
+      } catch { /* unreadable */ }
+    }
+  }
+  setTimeout(syncCodex, 2000).unref()
+  setInterval(syncCodex, 60_000).unref()
   const sync = (file: string) => {
     claudeCode.importClaudeCode(store, file)
     ownSession(file)

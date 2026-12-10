@@ -15,11 +15,15 @@ import { turnIndex, type Turn } from './turns.ts'
 
 export interface GraphTurn extends Turn {
   group: string        // the merged conversation (its primary tree's id); `id` = `${group}/${first}`
+  check?: boolean      // the first turn of an automated check's session (GraphTree.check)
 }
 
 export interface GraphTree {
   id: string; title: string | null; adapter?: string; merged: string[]; spawned_by?: string
   agent?: boolean      // started by another agent (a subagent or a headless run), linked or not
+  /** An automated check another agent ran, not work: Codex's guardian reviewing an action before it is
+   *  approved, a safety or permission review. Hidden unless "Show automated checks" is on. */
+  check?: boolean
   cwd?: string         // the working directory the session had workspace access to
   doc?: boolean        // a document (a PDF's pages, or a note written in documents mode), not a chat
   docKind?: 'pdf' | 'md' | 'code'   // which: a PDF, a markdown note(book), a script or other text file
@@ -85,7 +89,8 @@ export function graph(trees: Tree[]): Graph {
                   ...(pf?.cwd ?? primary.meta.cwd ? { cwd: (pf?.cwd ?? primary.meta.cwd) as string } : {}),
                   ...(primary.info.adapter === 'pdf' || primary.meta.doc ? { doc: true, docKind: primary.info.adapter === 'pdf' || /\.pdf$/i.test(String((primary.meta.doc as { path?: string })?.path ?? '')) ? 'pdf' as const : (primary.meta.doc as { script?: boolean } | undefined)?.script ? 'code' as const : 'md' as const } : {}),
                   // (a headless session this app started is the user's own chat, not another agent's)
-                  ...(pf && (pf.subagent || (pf.entrypoint?.startsWith('sdk') && !primary.meta.started_here)) ? { agent: true } : {}) })
+                  ...(pf && (pf.subagent || (pf.entrypoint?.startsWith('sdk') && !primary.meta.started_here)) || codexOf(primary)?.parent ? { agent: true } : {}),
+                  ...(isCheck(primary) ? { check: true } : {}) })
   }
 
   // ---- 2. spawned sessions -----------------------------------------------------------------
@@ -116,6 +121,20 @@ export function graph(trees: Tree[]): Graph {
   const shortest = (cs: Call[]) => [...cs].sort((a, b) => (a.end - a.ts) - (b.end - b.ts))[0]
 
   const spawnedBy = new Map<string, string>()                     // group → its parent turn
+  // Codex sub-sessions: their parent thread, at the node that was latest when they began
+  const nodesByTs = new Map<string, { id: NodeId; ts: string }[]>()
+  for (const t of trees) {
+    const cx = codexOf(t), g = groupOf.get(t.info.id)!
+    if (!cx?.parent || g !== t.info.id) continue
+    const root = rootTurn.get(g), p = trees.find(o => o.info.id === `cx_${cx.parent}`)
+    if (!root || !p) continue
+    const start = cx.started ?? root.ts
+    let ns = nodesByTs.get(p.info.id)
+    if (!ns) nodesByTs.set(p.info.id, ns = [...p.nodes.values()].map(n => ({ id: n.id, ts: n.ts })).sort((a, b) => (a.ts < b.ts ? -1 : 1)))
+    const at = ns.filter(n => n.ts <= start).at(-1) ?? ns[0]
+    const link = at && turnAt(p.info.id, at.id)
+    if (link && byTurn.has(link) && link !== root.id) { root.parent = link; root.spawn = 'agent'; spawnedBy.set(g, link) }
+  }
   for (const t of trees) {
     const f = facts(t), g = groupOf.get(t.info.id)!
     if (!f || g !== t.info.id) continue                            // a group's primary tree speaks for it
@@ -158,6 +177,7 @@ export function graph(trees: Tree[]): Graph {
     }
   }
   for (const gt of gtrees) if (spawnedBy.has(gt.id)) gt.spawned_by = spawnedBy.get(gt.id)
+  for (const gt of gtrees) { const r = gt.check && rootTurn.get(gt.id); if (r) r.check = true }
   const conversation = (tree: string) => { const g = groupOf.get(tree); return g ? mergedOf.get(g) : undefined }
   return { trees: gtrees, turns: out, turnAt, conversation }
 }
@@ -183,3 +203,14 @@ export function mergeTrees(members: Tree[]): Tree {
 }
 
 const textOf = (n: Node) => n.content.filter(b => b.t === 'text').map(b => (b as { md: string }).md).join('\n')
+
+interface CodexFacts { parent?: string; thread_source?: string; subagent?: string; started?: string }
+const codexOf = (t: Tree) => t.meta.codex as CodexFacts | undefined
+/** Prompts automated reviewers open with (Codex's guardian; safety and permission monitors). */
+const CHECK_PROMPT = /^\s*(The following is the Codex agent history whose request action you are assessing|You are (?:a |an )?(?:security|safety|permission|approval) (?:monitor|reviewer|classifier))/i
+function isCheck(t: Tree): boolean {
+  const cx = codexOf(t)
+  if (cx && (cx.subagent === 'guardian' || /guardian|review/.test(cx.thread_source ?? ''))) return true
+  const first = [...t.nodes.values()].filter(n => n.role === 'user').sort((a, b) => (a.ts < b.ts ? -1 : 1))[0]
+  return !!first && CHECK_PROMPT.test(textOf(first))
+}

@@ -905,7 +905,7 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
   const forks = new Map<number, Turn[]>(), inline = new Map<number, Turn[]>()
   shown.forEach((b, k) => {
     const i = first + k, next = bubbles[i + 1]?.turn
-    const bs = (b.turn ? kids.get(b.turn.id) ?? [] : []).filter(x => !onPath.has(x.id) && (settings.subagents || !x.spawn) && !(x.sticky && !x.sticky.dismissed))
+    const bs = (b.turn ? kids.get(b.turn.id) ?? [] : []).filter(x => !onPath.has(x.id) && (settings.subagents || !x.spawn || x.check) && (settings.checks || !x.check) && !(x.sticky && !x.sticky.dismissed))
     const f = bs.filter(x => !!next && rank(x, next) < 0)
     if (f.length) forks.set(i, f)
     const o = bs.filter(x => !f.includes(x))

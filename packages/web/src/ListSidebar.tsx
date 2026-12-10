@@ -52,7 +52,7 @@ function Chats({ items, trees, root, home, filter, openGroup, onOpen, onOpenFull
   return (
     <div className="lscroll">
       {shown.map(c => (
-        <button key={c.g} className={`lrow${c.g === openGroup ? ' on' : ''}`} onClick={() => onOpen(c.g)} onDoubleClick={() => onOpenFull?.(c.g)} title={`${c.cwd} · click: show on the canvas, double-click: open`}>
+        <button key={c.g} className={`lrow${c.g === openGroup ? ' on' : ''}`} onClick={() => onOpen(c.g)} title={`${c.cwd} · click: show on the canvas, again: open`}>
           <span className="lt">{c.title}</span>
           <span className="lm">{when(c.ts)} · {c.n} {c.n === 1 ? 'turn' : 'turns'}{rel(c.cwd) && rel(c.cwd) !== '.' ? ` · ${rel(c.cwd)}` : ''}</span>
         </button>
@@ -91,7 +91,7 @@ function Files({ root, home, filter, openGroup, onOpen, onOpenFull, chats, onCan
         ))}
         {d && chats?.filter(c => c.cwd === d.path && keep(c.title ?? '')).map(c => (
           <button key={c.id} className={`lrow file chat${onCanvas?.has(c.id) ? ' oncanvas' : ''}${c.id === openGroup ? ' on' : ''}`} title={onCanvas?.has(c.id) ? 'On the canvas: show it' : 'Put it on the canvas'}
-            onClick={() => onOpen(c.id)} onDoubleClick={() => onOpenFull?.(c.id)}>
+            onClick={() => onOpen(c.id)}>
             <span className="lic">💬</span><span className="lt">{c.title || '(untitled)'}</span>
           </button>
         ))}
@@ -104,7 +104,7 @@ function Files({ root, home, filter, openGroup, onOpen, onOpenFull, chats, onCan
               onClick={() => {
                 if (x.tree) return onOpen(x.tree)
                 if (pdf && onOpenPdf) { setBusy(path); onOpenPdf(path).catch(() => {}).finally(() => setBusy(null)) }
-              }} onDoubleClick={() => { if (x.tree) onOpenFull?.(x.tree) }}>
+              }}>
               <span className="lic">{pdf ? '▤' : /\.md$/i.test(x.name) ? '¶' : '·'}</span><span className="lt">{x.name}{busy === path ? ' · reading…' : ''}</span>
             </button>
           )

@@ -62,7 +62,16 @@ export function importCodex(store: Store, file: string): ImportResult {
   const events: Event[] = []
   if (!tree) events.push({ e: 'tree', tree: { id: treeId, adapter: ADAPTER, uri: file, created: meta.timestamp ?? objs.find(o => o?.timestamp)?.timestamp ?? now } })
   if (lines.length > have) events.push({ e: 'chunk', format: FORMAT, ref: store.putBlob(lines.slice(have).map(l => l + '\n').join('')), lines: lines.length - have, ts: now })
-  if (meta.cwd && tree?.meta.cwd !== meta.cwd) events.push({ e: 'meta', id: treeId, ts: now, set: { cwd: meta.cwd, codex: { session: sid, cli: meta.cli_version, originator: meta.originator } } })
+  // who started it: a sub-session (a subagent, or the guardian that reviews an action before it is
+  // approved) names its parent thread and what it is
+  const sub = typeof meta.source === 'object' ? meta.source?.subagent : undefined
+  const codexMeta = { session: sid, cli: meta.cli_version, originator: meta.originator,
+    ...(meta.parent_thread_id ? { parent: meta.parent_thread_id } : {}),
+    ...(meta.thread_source ? { thread_source: meta.thread_source } : {}),
+    ...(sub ? { subagent: typeof sub === 'string' ? sub : sub.other ?? Object.keys(sub)[0] ?? 'subagent' } : {}),
+    started: meta.timestamp }
+  if (meta.cwd && (tree?.meta.cwd !== meta.cwd || JSON.stringify(tree?.meta.codex) !== JSON.stringify(codexMeta)))
+    events.push({ e: 'meta', id: treeId, ts: now, set: { cwd: meta.cwd, codex: codexMeta } })
 
   let model: string | undefined, prev: string | undefined, added = 0, title: string | undefined
   objs.forEach((o, i) => {

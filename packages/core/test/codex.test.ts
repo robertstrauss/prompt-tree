@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { appendFileSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { Store, codex, path, turns } from '../src/mod.ts'
+import { Store, codex, graph, path, turns } from '../src/mod.ts'
 
 const line = (ts: string, type: string, payload: unknown) => JSON.stringify({ timestamp: ts, type, payload }) + '\n'
 const t = (s: number) => new Date(Date.UTC(2026, 11, 1, 9, 0, s)).toISOString()
@@ -45,4 +45,21 @@ test('codex: a rollout becomes a chain, injected context is not a prompt, re-imp
   const r2 = codex.importCodex(store, file)
   assert.equal(r2.added, 1)
   assert.equal(r2.lines, 1)
+})
+
+test('codex: a guardian review hangs off the node it reviewed, marked as a check', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pt-codex-'))
+  const store = new Store(join(dir, 'store'))
+  const parent = join(dir, 'rollout-2026-12-01T09-00-00-sess-1.jsonl'), child = join(dir, 'rollout-2026-12-01T09-00-05-rev-1.jsonl')
+  writeFileSync(parent, rollout())
+  writeFileSync(child, line(t(5), 'session_meta', { id: 'rev-1', timestamp: t(5), cwd: '/work/proj', parent_thread_id: 'sess-1', thread_source: 'guardian_review', source: { subagent: { other: 'guardian' } } })
+    + line(t(5), 'response_item', { type: 'message', role: 'user', id: 'g1', content: [{ type: 'input_text', text: 'The following is the Codex agent history whose request action you are assessing…' }] })
+    + line(t(6), 'response_item', { type: 'message', role: 'assistant', id: 'g2', content: [{ type: 'output_text', text: 'low risk' }] }))
+  codex.importCodex(store, parent); codex.importCodex(store, child)
+  const g = graph(store.treeIds().map(id => store.load(id)))
+  const rev = g.trees.find(x => x.id === 'cx_rev-1')!
+  assert.ok(rev.agent && rev.check && rev.spawned_by)
+  const root = g.turns.find(x => x.group === 'cx_rev-1' && x.spawn)!
+  assert.equal(root.spawn, 'agent')
+  assert.equal(g.turns.find(x => x.id === root.parent)!.group, 'cx_sess-1')
 })

@@ -524,15 +524,20 @@ export function App() {
     focusGroup.current = null
     requestAnimationFrame(() => canvas.current?.focus(first.id, 0.9))
   }, [items])
-  /** From the list, a click: shown on the canvas (Work puts it there first); if it has no card there
-   *  (filtered out in Explore), opened. A double-click opens it: a chat at its latest turn, a document at its first page. */
+  /** Opened from the list: a chat at its latest turn, a document at its first page. */
   const openGroupFull = (group: string) => {
     const ts = (g?.turns ?? []).filter(t => t.group === group)
     if (!ts.length) return
     const t = ts.reduce((a, b) => (isDoc.has(group) ? (b.ts < a.ts ? b : a) : (b.last_ts > a.last_ts ? b : a)))
     openFromOutside(t, { mode: 'full', from: canvas.current?.rectOf(shownFor(t.id) ?? t.id) ?? undefined })
   }
+  // a click in the list: in a chat (or a split), that chat or document opens in its place; on the
+  // canvas, its card is brought into view, and a second click on the same row opens it
+  const lastPick = useRef<{ group: string; at: number } | null>(null)
   const openGroup = (group: string) => {
+    const again = lastPick.current?.group === group && Date.now() - lastPick.current.at < 8000
+    lastPick.current = { group, at: Date.now() }
+    if (open || again) { lastPick.current = null; openGroupFull(group); return }
     const card = items.filter(t => t.group === group).reduce<Item | null>((a, b) => (!a || b.ts < a.ts ? b : a), null)
     if (card) { canvas.current?.focus(card.id, 0.9); return }
     if (work) { addToCanvas(group); return }       // shown once it is laid out
@@ -625,6 +630,7 @@ export function App() {
               <div className="seg-row"><span className="slabel">New prompts</span><DefaultNew value={settings.defaultNew} set={v => set('defaultNew', v)} /></div>
               {flag('expandCompacted')}
               {flag('subagents')}
+              {flag('checks')}
               {docs && flag('citations')}
               <div className="seg-row"><span className="slabel">Keyboard shortcuts</span><button className="keys-open" onClick={() => setKeysOpen(true)}>View and change…</button></div>
               <div className="settings-sec">Appearance</div>
