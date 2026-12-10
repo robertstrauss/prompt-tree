@@ -16,6 +16,7 @@ import { ListSidebar } from './ListSidebar.tsx'
 import { Connections } from './Connections.tsx'
 import { newKey, parseNewKey } from './newkey.ts'
 import { KeysDialog } from './KeysDialog.tsx'
+import { Palette, type Command } from './Palette.tsx'
 import { graphLayout, type Pos } from './graphlayout.ts'
 import * as keys from './keys.ts'
 
@@ -165,6 +166,17 @@ export function App() {
   const newIn_ = (dir: string) => openFresh(newKey(dir, docs))
   const newRef = useRef(() => {}); newRef.current = () => newIn_(root || home)
   const [keysOpen, setKeysOpen] = useState(false)
+  const [pal, setPal] = useState<null | 'all' | 'items'>(null)
+  useEffect(() => {                                  // ⌘K: the command palette; ⌘P: quick open
+    const k = (e: KeyboardEvent) => {
+      const which = keys.is(e, 'palette') ? 'all' : keys.is(e, 'quick') ? 'items' : null
+      if (!which || !document.querySelector('.app:not(.starting)')) return
+      e.preventDefault(); e.stopPropagation()
+      setPal(p => (p === which ? null : which))
+    }
+    addEventListener('keydown', k, true)
+    return () => removeEventListener('keydown', k, true)
+  }, [])
   useEffect(() => {                                  // on the canvas: the file list (f), a new prompt (n)
     const k = (e: KeyboardEvent) => {
       if (document.querySelector('.chatview.full, .keys-back') || !document.querySelector('.app:not(.starting)')) return
@@ -571,6 +583,25 @@ export function App() {
     if (work) { addToCanvas(group); return }       // shown once it is laid out
     openGroupFull(group)
   }
+  // the palette's view of things: each conversation's latest activity, and every action by name
+  const lastByGroup = useMemo(() => {
+    const m = new Map<string, string>()
+    for (const t of g?.turns ?? []) if ((m.get(t.group) ?? '') < t.last_ts) m.set(t.group, t.last_ts)
+    return m
+  }, [g])
+  const commands: Command[] = [
+    { id: 'new', label: 'New chat', hint: keys.pretty(keys.keyOf('new')), run: () => newRef.current() },
+    ...(open ? [{ id: 'close', label: 'Close the chat', hint: 'Esc', run: () => { setOpen(null); setSide(null) } }] : []),
+    { id: 'mode', label: work ? 'Switch to Explore (everything in the workspace)' : 'Switch to Work (a blank canvas)', run: () => setWmode(work ? 'explore' : 'work') },
+    { id: 'graph', label: gmode ? 'Show as columns' : 'Show as a graph', run: () => setGmode(v => !v) },
+    { id: 'list', label: listOn ? 'Hide the file list' : 'Show the file list', hint: keys.pretty(keys.keyOf('list')), run: toggleList },
+    { id: 'dark', label: settings.dark ? 'Light mode' : 'Dark mode', run: () => set('dark', !settings.dark) },
+    { id: 'settings', label: 'Settings', run: () => setShowSettings(true) },
+    { id: 'conn', label: 'Connections (models, API keys, local servers)', run: () => setConnOpen(true) },
+    { id: 'keys', label: 'Keyboard shortcuts', run: () => setKeysOpen(true) },
+    { id: 'start', label: 'Change workspace folder', run: () => { setOpen(null); setSide(null); setStarted(false) } },
+    ...LABELS.map(l => ({ id: `flag:${l.key}`, label: `${settings[l.key] ? 'Turn off' : 'Turn on'}: ${l.label}`, hint: 'Setting', run: () => set(l.key, !settings[l.key]) })),
+  ]
   const unit = (inChat ? isDoc.has(open!.turn.group) : docs) ? 'pages' : 'turns'      // what a document's turns are
   const chatHits = inChat && hits ? hits.list.filter(h => turnsById.get(h.id)?.group === open!.turn.group) : null
   const find = useMemo(() => (inChat && hits ? { q: hits.q, ids: new Set(hits.list.map(h => h.id)), step: findStep } : undefined), [inChat, hits, findStep])
@@ -699,6 +730,8 @@ export function App() {
         </div>}
         {open?.mode === 'full' && chat}
         {keysOpen && <KeysDialog onClose={() => setKeysOpen(false)} />}
+        {pal && <Palette trees={g.trees.filter(t => !t.agent || settings.subagents)} last={lastByGroup} home={home} only={pal === 'items' ? 'items' : undefined} commands={commands}
+          onTree={id => { if (work && !open) addToCanvas(id); openGroupFull(id) }} onDir={d => { setOpen(null); setSide(null); pickRoot(d) }} onClose={() => setPal(null)} />}
         {diff && <DiffView sha={diff.sha} text={diff.text} onClose={() => setDiff(null)} />}
       </div>
       </div>

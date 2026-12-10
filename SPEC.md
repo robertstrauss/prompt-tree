@@ -733,6 +733,29 @@ Every folder shows as it is (a chain of empty ones as one); each folder's row co
 headers by the depth of what is under it, so a shallow folder sits just above its columns instead
 of a long drop to headers that deeper folders elsewhere pushed down.
 
+### 15.x Finding and doing things: the command palette (built 2026-12-10)
+
+⌘K opens one field over everything: every chat, document and folder by name (fuzzy, word starts and
+runs ranked first), and every action (new chat, Work/Explore, graph or columns, the file list, dark
+mode, settings, connections, shortcuts, changing the workspace, each setting's switch). Empty, it lists
+the actions and the twelve most recent chats. ⌘P is the same without the actions. Enter opens a chat
+or document (in Work, also onto the canvas); a folder becomes the workspace.
+
+### 15.y Live updates (built 2026-12-10)
+
+The store reports each append; the server pushes `{ v, trees }` over `/api/events` (server-sent
+events, a quarter second after the last change). The page re-reads the graph (gzipped, with an ETag),
+and an open chat whose conversation changed reloads. A sweep every 5 s reads agents' session files
+whose time changed and the workspace folders a page showed in the last 10 minutes, so a chat running in
+a terminal or a file edited in another editor shows here within seconds.
+
+### 15.z One table of sources (built 2026-12-10)
+
+`core/src/sources.ts` lists every kind of file read (Claude Code, Codex, markdown, scripts, PDFs):
+which files, the tree id, how to read one, and for files edited here how to write, insert and remove a
+part. A node's place in its file is `source.anchor`. Syncing, rewriting, deleting (with undo),
+inserting and the document kind all go through it; a new file kind (notebooks, §18) is one entry.
+
 ## 16. Graph mode
 
 A button left of the top-right ones (on the canvas only) switches between columns (each chat or document

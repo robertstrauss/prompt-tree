@@ -1005,3 +1005,18 @@ body.dragging-ui, body.dragging-ui * { user-select: none !important; -webkit-use
 .xtag-name { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 600; color: #6b4fa0; }
 .xtag-attrs { margin-left: 6px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: #999; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .xtag-body { padding: 6px 10px 8px; border-top: 1px solid var(--line); white-space: pre-wrap; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; max-height: 50vh; overflow: auto; }
+
+/* ---- command palette (⌘K / ⌘P) ---- */
+.pal-back { position: fixed; inset: 0; z-index: 90; background: rgba(0,0,0,.12); display: flex; justify-content: center; align-items: flex-start; padding-top: 14vh; }
+.pal { width: min(620px, 92vw); background: var(--card, #fff); border-radius: 14px; box-shadow: 0 18px 60px rgba(0,0,0,.22), 0 0 0 1px rgba(0,0,0,.06); overflow: hidden; display: flex; flex-direction: column; max-height: 62vh; }
+.pal input { border: 0; outline: 0; padding: 15px 18px; font: inherit; font-size: 16px; background: transparent; color: inherit; border-bottom: 1px solid rgba(127,127,127,.18); }
+.pal-list { overflow-y: auto; padding: 6px; }
+.pal-row { display: flex; align-items: baseline; gap: 10px; padding: 7px 12px; border-radius: 8px; cursor: pointer; font-size: 14px; }
+.pal-row.on { background: rgba(70,110,220,.12); }
+.pal-icon { width: 14px; text-align: center; opacity: .5; flex: none; }
+.pal-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pal-text b { font-weight: 650; color: #2f5bd3; }
+.pal-sub { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; opacity: .55; }
+.pal-empty { padding: 14px; opacity: .55; font-size: 14px; }
+.dark .pal { background: #1e1f22; }
+.dark .pal-text b { color: #8fb0ff; }

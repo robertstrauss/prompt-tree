@@ -9,6 +9,8 @@ export const ACTIONS: Action[] = [
   { id: 'new', label: 'New prompt', def: 'n', where: 'canvas' },
   { id: 'list', label: 'Show or hide the file list', def: 'f', where: 'canvas' },
   { id: 'zoom1', label: 'Zoom to 100 %', def: '1', where: 'canvas' },
+  { id: 'palette', label: 'Command palette: open anything, run any action', def: 'mod+k', where: 'anywhere' },
+  { id: 'quick', label: 'Quick open: a chat, document or folder by name', def: 'mod+p', where: 'anywhere' },
   { id: 'search', label: 'Search', def: 'mod+f', where: 'anywhere' },
   { id: 'folder', label: 'Choose the workspace folder', def: 'mod+o', where: 'anywhere' },
   { id: 'newIn', label: 'New chat in this folder', def: 'mod+shift+o', where: 'anywhere' },
