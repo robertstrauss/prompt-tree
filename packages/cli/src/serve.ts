@@ -602,14 +602,19 @@ export function serve(store: Store, port = 4777) {
         // the part holding the line: the file's parts in order, counting their lines
         const t = get(tid).tree, order: Node[] = []
         for (let n: Node | undefined = t.nodes.get(t.roots[0]); n; n = t.nodes.get((t.children.get(n.id) ?? [])[0])) order.push(n)
-        let at = order[0], seen = 0
-        for (const n of order) {
-          const b = n.content.find(x => x.t === 'code' || x.t === 'text') as { src?: string; md?: string } | undefined
-          const lines = ((b?.src ?? b?.md ?? '').match(/\n/g)?.length ?? 0) + 1
-          at = n
-          if (line && seen + lines >= line) break
-          if (!line) break
-          seen += lines
+        // each part's first line, found where its text is in the file (in order): the last one starting at or before the line
+        let at = order[0]
+        if (line) {
+          const text = readFileSync(file, 'utf8')
+          let from = 0
+          for (const n of order) {
+            const b = n.content.find(x => x.t === 'code' || x.t === 'text') as { src?: string; md?: string } | undefined
+            const head = (b?.src ?? b?.md ?? '').trim().split('\n')[0]
+            const i = head ? text.indexOf(head, from) : -1
+            if (i < 0) continue
+            if (text.slice(0, i).split('\n').length > line) break
+            at = n; from = i + head.length
+          }
         }
         return json(res, { tree: tid, turn: at ? currentGraph().turnAt(tid, at.id) : null, node: at?.id, line })
       }
