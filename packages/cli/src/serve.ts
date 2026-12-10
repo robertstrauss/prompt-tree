@@ -252,6 +252,10 @@ export function serve(store: Store, port = 4777) {
           if (p === '/api/send' && req.method === 'POST') {
             const tree = conv(String(b.tree))
             const n = tree.nodes.get(String(b.node))
+            // a bare model name from another agent's turn ("gpt-6-astra" on a Codex reply) is that agent's
+            const ag = n?.actor?.agent, bare = String(b.model ?? '')
+            if ((ag === 'codex' || ag === 'gemini') && bare && !clis.cliOf(bare) && !agent.CLAUDE_MODELS.some(m => m.id === bare) && !modes.isMode(bare)
+              && !anthropic.isAnthropic(bare) && !local.isLocal(bare)) b.model = `${ag}/${bare}`
             const api = anthropic.isAnthropic(String(b.model))
             if (modes.isMode(String(b.model))) {              // the editor (a note) or the shell (a command run here)
               if (!n) throw new Error('that turn is not in the store')

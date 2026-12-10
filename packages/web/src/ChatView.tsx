@@ -106,7 +106,10 @@ interface Pending { after: number; prompt: string; runs: Reply[] }
 /** What a field after this turn sends to by default: the turn's model, or its editor or shell. */
 const modelOf = (b: { nodes: PathNode[] }) => {
   const n = b.nodes.findLast(n => (n.actor?.model && n.actor.model !== '<synthetic>') || n.actor?.agent === 'editor' || n.actor?.agent === 'shell')
-  return n?.actor?.model && n.actor.model !== '<synthetic>' ? n.actor.model : n?.actor?.agent
+  if (!n?.actor?.model || n.actor.model === '<synthetic>') return n?.actor?.agent
+  // another agent's CLI: its models go to it (a bare "gpt-…" would be taken for a Claude model)
+  const cli = n.actor.agent === 'codex' || n.actor.agent === 'gemini' ? n.actor.agent : null
+  return cli && !n.actor.model.startsWith(`${cli}/`) ? `${cli}/${n.actor.model}` : n.actor.model
 }
 
 /** What a side question (ask) goes to: the turn's model; on a page or a note (the editor's) or a command,
@@ -245,13 +248,23 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
   }, [nodes])
   const shellHist = useMemo(() => (nodes ?? []).filter(n => n.actor?.agent === 'shell').map(n => (n.content.find(x => x.t === 'code') as { src: string } | undefined)?.src ?? '').filter(Boolean), [nodes])
   const atOf = (i: number) => { const n = bubbles[i]?.nodes.at(-1); return n ? { tree: n.tree, node: n.id } : undefined }
+  // a send that came to nothing (every run failed): its error stays shown, and the field is back below it
+  const failed = !!pending && pending.runs.length > 0 && pending.runs.every(r => r.done && !r.turn && !!r.error)
   const send = async (i: number, text: string, models: string[], branch: boolean) => {
     const b = bubbles[i], node = b.nodes.at(-1)!, key = b.turn?.id ?? b.key
     setPending({ after: i, prompt: text, runs: models.map(model => ({ model, live: liveInit() })) })
     const upd = (k: number, f: (r: Reply) => Reply) => setPending(p => p && { ...p, runs: p.runs.map((r, j) => (j === k ? f(r) : r)) })
     let left = models.length
     const turns: (string | undefined)[] = []          // each run's new turn, in the order of `models`
-    const finished = () => { if (--left) return; const t = turns.find(Boolean); if (t) onSent(t) }
+    const finished = () => {
+      if (--left) return
+      const t = turns.find(Boolean)
+      if (t) onSent(t)
+      else {                                           // nothing came of it: the prompt goes back into its field
+        drafts.save(key, key, text, models[0])
+        if (i < lastIdx) { setCut(null); setOpened(o => new Set(o).add(key)) }
+      }
+    }
     const ids = await Promise.all(models.map((model, k) => sendPrompt({ tree: node.tree, node: node.id, text, model, branch: branch || k > 0 })
       .catch(e => { upd(k, r => ({ ...r, error: (e as Error).message, done: true })); finished(); return null })))
     if (ids.every(x => x === null)) return
@@ -1103,14 +1116,14 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
                 <div className={`msg user${pending.runs[0]?.model === 'shell' ? ' shell' : ''}`}>{pending.runs[0]?.model === 'shell' ? <pre>$ {pending.prompt}</pre> : <Md text={pending.prompt} />}</div></div>
               <div className="replies">{pending.runs.map(r => <div key={r.model} className="bubble reply">
                 {pending.runs.length > 1 && <div className="bubble-head"><span className={`badge ${modelBadge(r.model)?.hue ?? 'other'}`}>{modelBadge(r.model)?.label ?? r.model}</span></div>}
-                {r.model === 'shell' ? r.live.out.map((o, k) => <div key={k} className="msg shell"><pre>{o}</pre></div>) : <LiveView l={r.live} done={r.done || !!r.error} />}
+                {r.model === 'shell' ? r.live.out.map((o, k) => <div key={k} className="msg shell"><pre>{o}</pre></div>) : !(r.error && r.done && !r.live.out.length && !r.live.partial && !r.live.steps.length) && <LiveView l={r.live} done={r.done || !!r.error} />}
                 {r.error && <div className="err">{r.error}</div>}
               </div>)}</div>
             </div>}
             {fresh && !pending && <div className="composer-slot end fresh">
               <Composer draftKey={fresh.key} defaultModel={fresh.doc ? EDITOR : undefined} atEnd fresh autoFocus onSend={(t, m) => startNew(t, m)} />
             </div>}
-            {nodes && !pending && bubbles.length > 0 && <div className="composer-slot end">
+            {nodes && (!pending || failed) && bubbles.length > 0 && <div className="composer-slot end">
               <Composer draftKey={bubbles[lastIdx].turn?.id ?? bubbles[lastIdx].key} defaultModel={doc ? EDITOR : modelOf(bubbles[lastIdx])} atEnd autoFocus={compose} forceBranch={forking}
                 lang={docLang} at={atOf(lastIdx)} history={shellHist}
                 onSend={(t, m, br) => send(lastIdx, t, m, br || !!forking)} />
