@@ -10,13 +10,24 @@ import { useEffect, useRef, useState } from 'react'
 import type { EditorView } from '@codemirror/view'
 import { createEditor } from './editor.ts'
 import { drafts } from './drafts.ts'
-import { getAgents, type Agent } from './api.ts'
+import { getAgents, shellComplete, type Agent } from './api.ts'
+import * as keys from './keys.ts'
 import { readSettings } from './settings.ts'
+import { syntaxHighlighting } from '@codemirror/language'
+import { classHighlighter } from '@lezer/highlight'
+import { langSupport } from './codelang.tsx'
 
 export const EDITOR = 'editor', SHELL = 'shell', EDITOR_PLAIN = 'editor:plain'
 export const isEditor = (m?: string) => m === EDITOR || m === EDITOR_PLAIN
 const isMode = (m: string) => isEditor(m) || m === SHELL
 let lastAgent = ''                                  // the agent ⌥⌘A goes back to
+/** Something was just sent: the next prompt field at a chat's end takes the focus when it appears. */
+const wantFocus = { at: 0 }
+/** Commands run from any shell field, oldest first (↑ goes back through them after this chat's own). */
+const HIST = 'pt.shellHistory'
+const globalHistory = (): string[] => { try { return JSON.parse(localStorage.getItem(HIST) ?? '[]') } catch { return [] } }
+const remember = (cmd: string) => localStorage.setItem(HIST, JSON.stringify([...globalHistory().filter(c => c !== cmd), cmd].slice(-300)))
+const commonPrefix = (xs: string[]) => xs.reduce((a, b) => { let i = 0; while (i < a.length && a[i] === b[i]) i++; return a.slice(0, i) })
 
 let agentsP: Promise<Agent[]> | null = null
 const agents = () => (agentsP ??= getAgents().catch(e => { agentsP = null; throw e }))
@@ -40,11 +51,16 @@ export interface ComposerProps {
   autoFocus?: boolean
   single?: boolean            // no "send to several" (sticky notes)
   busy?: boolean
+  /** In a script: the editor writes code in the file's language, put into the file where it is. */
+  lang?: string
+  /** The shell: where Tab completes (the turn it follows), and this chat's commands, oldest first. */
+  at?: { tree: string; node: string }
+  history?: string[]
   onSend: (text: string, models: string[], branch: boolean) => void
   onDismiss?: () => void
 }
 
-export function Composer({ draftKey, defaultModel, atEnd, fresh, forceBranch, dismissable, autoFocus, single, busy, onSend, onDismiss }: ComposerProps) {
+export function Composer({ draftKey, defaultModel, atEnd, fresh, forceBranch, dismissable, autoFocus, single, busy, lang, at, history, onSend, onDismiss }: ComposerProps) {
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView | null>(null)
   const saved = drafts.get(draftKey)
@@ -66,9 +82,16 @@ export function Composer({ draftKey, defaultModel, atEnd, fresh, forceBranch, di
   const send = () => {
     const { text: t, model: m, also: more } = S.current
     if (!t.trim() || busyRef.current) return
+    if (m === SHELL) remember(t.trim())
+    if (atEndRef.current) wantFocus.at = Date.now()
     onSendRef.current(t, isMode(m) ? [m] : [m, ...more.filter(x => x !== m)], branchRef.current)
   }
   const busyRef = useRef(busy); busyRef.current = busy
+  const atEndRef = useRef(atEnd); atEndRef.current = atEnd
+  const histRef = useRef({ list: [] as string[], i: -1, draft: '' })
+  const [comps, setComps] = useState<string[] | null>(null)
+  const atRef = useRef(at); atRef.current = at
+  const historyRef = useRef(history); historyRef.current = history
   const onSendRef = useRef(onSend); onSendRef.current = onSend
   const branchRef = useRef(branch); branchRef.current = branch
   const dismissRef = useRef({ dismissable, onDismiss }); dismissRef.current = { dismissable, onDismiss }
@@ -87,29 +110,70 @@ export function Composer({ draftKey, defaultModel, atEnd, fresh, forceBranch, di
   }, [dismissable])
 
   useEffect(() => {
+    const code = isEditor(model) && lang ? langSupport(lang) : null
+    const setDoc = (v: EditorView, t: string) => v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: t }, selection: { anchor: t.length } })
+    const shellKeys = shell ? [
+      { key: 'Tab', run: (v: EditorView) => {                  // complete the last word, as a terminal does
+        const line = v.state.doc.sliceString(0, v.state.selection.main.head)
+        shellComplete(atRef.current, line).then(({ word, items }) => {
+          if (!items.length) { setComps([]); return }
+          const pre = items.length === 1 ? items[0] + (items[0].endsWith('/') ? '' : ' ') : commonPrefix(items)
+          if (pre.length > word.length) {
+            const head = v.state.selection.main.head
+            v.dispatch({ changes: { from: head - word.length, to: head, insert: pre }, selection: { anchor: head - word.length + pre.length } })
+          }
+          setComps(items.length > 1 ? items : null)
+        }, () => {})
+        return true
+      } },
+      { key: 'ArrowUp', run: (v: EditorView) => {             // the previous command (on the first line)
+        if (v.state.doc.lineAt(v.state.selection.main.head).number !== 1) return false
+        const h = histRef.current
+        if (h.i < 0) { h.list = [...new Set([...globalHistory().filter(c => !(historyRef.current ?? []).includes(c)), ...(historyRef.current ?? [])])]; h.i = h.list.length; h.draft = v.state.doc.toString() }
+        if (h.i === 0) return true
+        h.i--; setDoc(v, h.list[h.i]); return true
+      } },
+      { key: 'ArrowDown', run: (v: EditorView) => {
+        const h = histRef.current
+        if (h.i < 0 || v.state.doc.lineAt(v.state.selection.main.head).number !== v.state.doc.lines) return false
+        h.i++
+        if (h.i >= h.list.length) { setDoc(v, h.draft); h.i = -1 } else setDoc(v, h.list[h.i])
+        return true
+      } },
+    ] : []
     const v = createEditor(host.current!, {
       doc: text,
-      placeholder: shell ? 'a command  (↵ to run, ⇧↵ for a new line)' : isEditor(model) ? 'A note…  (markdown and LaTeX · ⌘↵ to save)'
+      placeholder: shell ? 'a command  (↵ to run · Tab completes · ↑ the last one)' : code ? `code, put into the file here  (⌘↵ to save)`
+        : model === EDITOR_PLAIN ? 'A note, as plain text…  (⌘↵ to save)' : isEditor(model) ? 'A note…  (markdown and LaTeX · ⌘↵ to save)'
         : atEnd ? 'Message…  (markdown and LaTeX · ⌘↵ to send)' : 'Branch from here…  (⌘↵ to send)',
-      plain: shell, terminal: shell,
-      onChange: t => { setText(t); save(t, S.current.model) },
+      plain: shell || model === EDITOR_PLAIN, terminal: shell,
+      code: code ? [code, syntaxHighlighting(classHighlighter)] : undefined,
+      keys: shellKeys,
+      onChange: t => { setText(t); save(t, S.current.model); setComps(null) },
       onSubmit: send,
       onFocus: () => setFocused(true),
       onBlur: () => setFocused(false),
     })
     view.current = v
-    if (autoFocus) requestAnimationFrame(() => v.contentDOM.focus({ preventScroll: true }))   // (focus alone would scroll to it, maybe before it is placed)
+    const focusNow = autoFocus || (atEnd && Date.now() - wantFocus.at < 60_000)
+    if (focusNow) {
+      if (!autoFocus) wantFocus.at = 0
+      requestAnimationFrame(() => v.contentDOM.focus({ preventScroll: true }))   // (focus alone would scroll to it, maybe before it is placed)
+    }
     return () => v.destroy()
-  }, [draftKey, shell, isEditor(model)])          // eslint-disable-line react-hooks/exhaustive-deps
-  // ⌥⌘A / ⌥⌘E / ⌥⌘T: this field (if it has the focus) to the last agent, the editor, the shell
+  }, [draftKey, shell, model === EDITOR_PLAIN, isEditor(model), lang])          // eslint-disable-line react-hooks/exhaustive-deps
+  // ⌥⌘A / ⌥⌘E / ⌥⌘T (rebindable): this field (if it has the focus) to the last agent, the editor, the
+  // shell; ⌘. to the next of the three
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
-      if (!e.metaKey || !e.altKey || !host.current?.contains(document.activeElement)) return
-      const to = e.code === 'KeyE' ? EDITOR : e.code === 'KeyT' ? SHELL : e.code === 'KeyA'
-        ? (lastAgent || (defaultModel && !isMode(defaultModel) ? defaultModel : readSettings().defaultNew) || 'claude-opus-5-5') : null
+      if (!host.current?.contains(document.activeElement)) return
+      const agent = lastAgent || (defaultModel && !isMode(defaultModel) ? defaultModel : readSettings().defaultNew) || 'claude-opus-5-5'
+      const kind = shell ? 2 : isEditor(model) ? 1 : 0
+      const to = keys.is(e, 'toEditor') ? EDITOR : keys.is(e, 'toShell') ? SHELL : keys.is(e, 'toAgent') ? agent
+        : keys.is(e, 'nextKind') ? [EDITOR, SHELL, agent][kind] : null
       if (!to || isMode(to) && to === model) return
-      e.preventDefault()
-      setModel(isMode(to) ? to : to); save(S.current.text, to)
+      e.preventDefault(); e.stopPropagation()
+      setModel(to); save(S.current.text, to)
       requestAnimationFrame(() => view.current?.focus())
     }
     addEventListener('keydown', k, true)
@@ -138,6 +202,7 @@ export function Composer({ draftKey, defaultModel, atEnd, fresh, forceBranch, di
       onClick={e => { e.stopPropagation(); if (!(e.target as HTMLElement).closest('select, button')) view.current?.focus() }}>
       {shell && <span className="sh-prompt" aria-hidden>$</span>}
       <div ref={host} className="composer-field" />
+      {shell && comps && <div className="sh-comps">{comps.length ? comps.slice(0, 60).map(c => <span key={c}>{c.replace(/\/$/, '').split('/').pop()}{c.endsWith('/') ? '/' : ''}</span>) : <span className="none">no completions</span>}</div>}
       <div className="composer-bar">
         {/* what it is (a chat with a model, a note in the editor, a command), then which: the model, the
             note's format, the shell (later: a notebook's kernel) */}
@@ -148,13 +213,14 @@ export function Composer({ draftKey, defaultModel, atEnd, fresh, forceBranch, di
               : lastAgent || (defaultModel && !isMode(defaultModel) ? defaultModel : readSettings().defaultNew) || 'claude-opus-5-5'
             setModel(to); save(S.current.text, to)
           }}>
-          <option value="chat" title="Send it to a model (⌥⌘A)">Chat</option>
-          <option value="editor" title="Save it as a note, sent to no one (⌥⌘E)">Editor</option>
-          <option value="shell" title="Run it in the chat's folder (⌥⌘T)">Shell</option>
+          <option value="chat" title={`Send it to a model (${keys.pretty(keys.keyOf('toAgent'))})`}>Chat</option>
+          <option value="editor" title={`${lang ? 'Code put into the file' : 'Save it as a note, sent to no one'} (${keys.pretty(keys.keyOf('toEditor'))})`}>{lang ? 'Code' : 'Editor'}</option>
+          <option value="shell" title={`Run it in the chat's folder (${keys.pretty(keys.keyOf('toShell'))})`}>Shell</option>
         </select>
         <select value={model} title={shell ? 'The shell it runs in' : isEditor(model) ? 'What the note is written as' : 'The model to send to'}
           onChange={e => { setModel(e.target.value); save(S.current.text, e.target.value) }}>
           {shell ? <option value={SHELL}>Default shell</option>
+            : isEditor(model) && lang ? <option value={EDITOR}>{lang}</option>
             : isEditor(model) ? <>
               <option value={EDITOR}>Markdown</option>
               <option value={EDITOR_PLAIN}>Plain text</option>
@@ -182,7 +248,7 @@ export function Composer({ draftKey, defaultModel, atEnd, fresh, forceBranch, di
         </span>}
         {error && <span className="composer-err">{error}</span>}
         {unavailable && <span className="composer-err">{chosen!.id === 'claude-code' ? 'claude not found' : chosen!.hint === 'no API key' ? `${chosen!.name}: no API key` : `${chosen!.name} isn't available`}</span>}
-        <span className="composer-hint">{shell ? 'runs in this chat\'s folder' : isEditor(model) ? 'saves a note, sends nothing' : also.length ? `sends to ${also.length + 1} models, a branch each` : branch ? (atEnd ? 'another model: sends as a branch' : 'sends as a new branch from here') : ''}</span>
+        <span className="composer-hint">{shell ? 'runs in this chat\'s shell' : isEditor(model) && lang ? 'puts the code into the file here' : isEditor(model) ? 'saves a note, sends nothing' : also.length ? `sends to ${also.length + 1} models, a branch each` : branch ? (atEnd ? 'another model: sends as a branch' : 'sends as a new branch from here') : ''}</span>
         <button className="send" disabled={!text.trim() || busy || !!unavailable} onClick={send}
           title={shell ? 'Run (⌘↵)' : isEditor(model) ? 'Save the note (⌘↵)' : branch ? 'Branch: send with only the context above (⌘↵)' : 'Send (⌘↵)'}>{shell ? '↵' : isEditor(model) ? SAVE : branch ? BRANCH : ARROW}</button>
       </div>

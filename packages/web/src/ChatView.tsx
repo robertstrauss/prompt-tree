@@ -21,6 +21,7 @@ import { CARD_W, REVEAL, Preview, SPAWN_TITLE, VisualView, type CanvasApi, type 
 import { visualKind, type Settings } from './settings.ts'
 import { PdfNav, PdfPage } from './pdf.tsx'
 import { ScriptEditor } from './codelang.tsx'
+import { createEditor } from './editor.ts'
 
 /** The width a minimap visual gets (the rail, less its line and padding). */
 const RAIL_VIS_W = 244
@@ -57,6 +58,7 @@ interface Props {
   compose?: boolean
   fork?: boolean               // the end composer sends as a new branch: a fork of the chat
   rev?: number                 // its conversation changed in the store: read again
+  sent?: boolean               // just sent from here: kept at the end, its prompt field in view
   /** the search box, in this chat: turns not in `ids` fold to thin lines, the words are highlighted;
    *  `step` moves between the matches (its sign is the direction) */
   find?: { q: string; ids: Set<string>; step: number }
@@ -119,7 +121,7 @@ const hash = (s: string) => { let h = 5381; for (let i = 0; i < s.length; i++) h
 const lerp = (a: DOMRect, b: DOMRect, e: number) =>
   new DOMRect(a.x + (b.x - a.x) * e, a.y + (b.y - a.y) * e, a.width + (b.width - a.width) * e, a.height + (b.height - a.height) * e)
 
-export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev, title, turnsById, kids, settings, onOpen, zoomCanvas, onLeave, onClosed, onSent, onRefresh, find, zen, onTimeApi, doc, onSplit, noEsc, titleOf, barSlot, fresh }: Props) {
+export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev, sent, title, turnsById, kids, settings, onOpen, zoomCanvas, onLeave, onClosed, onSent, onRefresh, find, zen, onTimeApi, doc, onSplit, noEsc, titleOf, barSlot, fresh }: Props) {
   const [nodes, setNodes] = useState<PathNode[] | null>(null)
   const nodesRef = useRef(nodes); nodesRef.current = nodes
   const [error, setError] = useState<string | null>(null)
@@ -192,6 +194,39 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
   /** Send to one model, or to several: each its own run and its own branch (the first keeps `branch`,
    *  the rest always branch, so they are siblings under the same turn). Once all are done, the
    *  first reply that came opens. */
+  // while a reply or a command's output streams in: the view glides to its end (eased, about 150 ms per
+  // step, so it keeps up), unless the reader scrolled up to read
+  const following = useRef(false), glide = useRef(0)
+  const follow = () => {
+    const s = scroller.current
+    if (!s || glide.current) return
+    const step = () => {
+      const end = content.current?.querySelector('.pending') as HTMLElement | null
+      const goal = end ? s.scrollTop + end.getBoundingClientRect().bottom - s.getBoundingClientRect().bottom + 28 : s.scrollHeight - s.clientHeight
+      const d = goal - s.scrollTop
+      if (!following.current || d < 1) { glide.current = 0; return }
+      s.scrollTop += Math.max(1, d * 0.22)
+      glide.current = requestAnimationFrame(step)
+    }
+    glide.current = requestAnimationFrame(step)
+  }
+  useEffect(() => {
+    const s = scroller.current
+    if (!s) return
+    let last = s.scrollTop
+    const on = () => { if (s.scrollTop < last - 4) following.current = false; last = s.scrollTop }
+    const wheel = (e: WheelEvent) => { if (e.deltaY < 0) following.current = false }
+    s.addEventListener('scroll', on, { passive: true }); s.addEventListener('wheel', wheel, { passive: true })
+    return () => { s.removeEventListener('scroll', on); s.removeEventListener('wheel', wheel) }
+  }, [])
+  useEffect(() => { if (pending && following.current) follow() }, [pending])   // eslint-disable-line react-hooks/exhaustive-deps
+  // a script: the editor writes code in its language; the shell: this chat's commands for ↑
+  const docLang = useMemo(() => {
+    const n = nodes?.find(x => x.source?.adapter === 'script')
+    return (n?.content.find(x => x.t === 'code') as { lang?: string } | undefined)?.lang
+  }, [nodes])
+  const shellHist = useMemo(() => (nodes ?? []).filter(n => n.actor?.agent === 'shell').map(n => (n.content.find(x => x.t === 'code') as { src: string } | undefined)?.src ?? '').filter(Boolean), [nodes])
+  const atOf = (i: number) => { const n = bubbles[i]?.nodes.at(-1); return n ? { tree: n.tree, node: n.id } : undefined }
   const send = async (i: number, text: string, models: string[], branch: boolean) => {
     const b = bubbles[i], node = b.nodes.at(-1)!, key = b.turn?.id ?? b.key
     setPending({ after: i, prompt: text, runs: models.map(model => ({ model, live: liveInit() })) })
@@ -205,7 +240,8 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
     drafts.remove(key)
     setOpened(o => { const n = new Set(o); n.delete(key); return n })
     if (i < lastIdx) setTimeout(() => setCut(i), 380)            // after the leaving animation
-    requestAnimationFrame(() => { const s = scroller.current; if (s) s.scrollTo({ top: s.scrollHeight, behavior: 'smooth' }) })
+    following.current = true
+    requestAnimationFrame(follow)
     ids.forEach((run, k) => {
       if (!run) return
       stopRuns.current.push(runEvents(run, e => {
@@ -280,22 +316,28 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
     const s = scroller.current!
     s.scrollTop += el.getBoundingClientRect().top - s.getBoundingClientRect().top - margin
   }
+  const placedFor = useRef<string | null>(null)       // (a reload from a live update keeps the reader's place)
   useLayoutEffect(() => {
     if (!nodes) return
     const el = content.current?.querySelector(`[data-node="${target}"]`) as HTMLElement | null
     const b = el?.closest('.bubble') as HTMLElement | null
-    if (!b) return
+    if (!b || placedFor.current === target) return
+    placedFor.current = target
     // (a fork opened at its start: the wire back above it in view too)
     const ff = targetIdx === first ? content.current?.querySelector('.fork-from') as HTMLElement | null : null
     const at = ff ?? (el!.closest('details') ? b : el!)
-    scrollTo(at, 90)
+    const place = sent || compose ? () => {            // the prompt field at the bottom of the view, what was just written above it
+      const sc = scroller.current!, slot = content.current?.querySelector('.composer-slot.end') as HTMLElement | null
+      if (slot) sc.scrollTop += Math.max(0, slot.getBoundingClientRect().bottom - sc.getBoundingClientRect().bottom + 28)
+    } : () => scrollTo(at, 90)
+    place()
     // held there while what is above it renders (rich bubbles, images, equations change its height),
     // until the reader scrolls or a few seconds pass
     const s = scroller.current, c = content.current
     if (!s || !c) return
     let held = true
     const until = performance.now() + 4000
-    const ro = new ResizeObserver(() => { if (held && performance.now() < until && at.isConnected) scrollTo(at, 90) })
+    const ro = new ResizeObserver(() => { if (held && performance.now() < until && at.isConnected) place() })
     ro.observe(c)
     const stop = () => { held = false; ro.disconnect() }
     const t = setTimeout(stop, 4000)
@@ -424,7 +466,7 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
   // screen), panning, centring (room on the right) and where the minimap gives way
   const [noteSide, setNoteSide] = useState(false)
   const extra = noteSide ? NOTE_GAP + NOTE_W + 12 : 0
-  const railW = (W > 900 ? 220 : 0) / (zen ? 2 : 1)                               // zen: a slimmer minimap
+  const railW = (W > 900 ? 220 : W > 640 ? 176 : 0) / (zen ? 2 : 1)                // zen: a slimmer minimap; a narrow pane: none
   const base = Math.max(Math.min(MIN_COL, W - 32), Math.min(800, W - GUTTER - railW - 16))   // its width at zoom 1 (a narrow pane: the pane)
   const zMin = Math.max(0.3, Math.min(1, (base + MIN_COL) / 2 / base, extra ? (W - 32 - extra) / base : 1))   // halfway down to MIN_COL, or till the notes fit
   const V = base * Math.max(zMin, zoom.z)
@@ -964,7 +1006,8 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
   // full screen: the title bar stays at the size of the window's other controls, over the column (not in
   // its zoom); a gesture moves it along (step)
   const inBar = mode === 'full' && !!barSlot
-  const floatBar = mode === 'full' && !!W && !inBar
+  // (full screen and half alike: the bar floats at the pane's top, the same height in both halves of a split)
+  const floatBar = !!W && !inBar
   const bar = (
     <div ref={barRef} className={`chat-bar${floatBar ? ' float' : ''}${inBar ? ` inbar phase-${phase}` : ''}`} style={floatBar ? { left: colLeft, width: V } : undefined}>
       {fresh
@@ -996,7 +1039,7 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
           <svg className="chat-wires under" width={1} height={1}>{under}</svg>
           <PdfNav.Provider value={pdfNav}><Ops.Provider value={ops}><EditOpener.Provider value={setEditing}><PromptEditor.Provider value={editPrompt}>
           <div ref={col} className="chat-col" style={colStyle}>
-            {mode === 'full' && (W || inBar) ? <div className="chat-bar-space" style={{ height: 50 / Math.max(zMin, zoom.z) }} /> : bar}
+            {W || inBar ? <div className="chat-bar-space" style={{ height: 50 / Math.max(zMin, zoom.z) }} /> : bar}
             {error && <div className="err">{error} <button onClick={() => setAttempt(a => a + 1)}>Retry</button></div>}
             {!nodes && !error && <div className="loading">loading…</div>}
             {fork && first === forkAt && <ForkFrom parent={turnsById.get(fork.parent)} titleOf={titleOf}
@@ -1020,7 +1063,7 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
                     {(() => { const x = modelBadge(k.models?.[0]); return x && <span className={`badge ${x.hue}`}>{x.label}</span> })()}
                   </button>{besides && <button className="bl-split" title="Open beside: in the other half of the screen" onClick={e => { e.stopPropagation(); besides(k, k.first) }}>◫</button>}</div>)}
                   {midDraft && <div className="composer-slot mid" data-after={i}>
-                    <Composer draftKey={key} defaultModel={doc ? EDITOR : modelOf(b)} atEnd={false} dismissable autoFocus={opened.has(key)}
+                    <Composer draftKey={key} defaultModel={doc ? EDITOR : modelOf(b)} atEnd={false} dismissable autoFocus={opened.has(key)} lang={docLang} at={atOf(i)} history={shellHist}
                       onSend={(t, m, br) => (doc && m.length === 1 && m[0] === EDITOR ? insert(i, t) : send(i, t, m, br))}
                       onDismiss={() => setOpened(o => { const n = new Set(o); n.delete(key); return n })} />
                   </div>}
@@ -1040,7 +1083,8 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
               <Composer draftKey={fresh.key} defaultModel={fresh.doc ? EDITOR : undefined} atEnd fresh autoFocus onSend={(t, m) => startNew(t, m)} />
             </div>}
             {nodes && !pending && bubbles.length > 0 && <div className="composer-slot end">
-              <Composer draftKey={bubbles[lastIdx].turn?.id ?? bubbles[lastIdx].key} defaultModel={modelOf(bubbles[lastIdx])} atEnd autoFocus={compose} forceBranch={forking}
+              <Composer draftKey={bubbles[lastIdx].turn?.id ?? bubbles[lastIdx].key} defaultModel={doc ? EDITOR : modelOf(bubbles[lastIdx])} atEnd autoFocus={compose} forceBranch={forking}
+                lang={docLang} at={atOf(lastIdx)} history={shellHist}
                 onSend={(t, m, br) => send(lastIdx, t, m, br || !!forking)} />
             </div>}
           </div>
@@ -1073,7 +1117,7 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
       </div>
       {editing && <EditorPane e={editing} onClose={() => setEditing(null)}
         onSaved={turn => { setEditing(null); if (turn) onSent(turn); else reload() }} />}
-      {W > 0 && bubbles.length > 0 && <Rail over={overRail} zen={zen} settings={settings} bubbles={bubbles} cur={cur} first={first} from={forkAt} onJump={jumpTo} />}
+      {W > 0 && railW > 0 && bubbles.length > 0 && <Rail w={railW - 20} over={overRail} zen={zen} settings={settings} bubbles={bubbles} cur={cur} first={first} from={forkAt} onJump={jumpTo} />}
     </div>
   )
 }
@@ -1100,7 +1144,7 @@ function useWheelStep(cur: number, from: number, count: number, onJump: (i: numb
   }, { aim: (i: number) => { aim.current = { i, t: performance.now() } } }), [])
 }
 
-function Rail({ bubbles, cur, first, from = 0, onJump, dim, zen, over, settings }: { bubbles: Bubble[]; cur: { i: number; f: number }; first: number; from?: number; onJump: (i: number) => void; dim?: boolean; zen?: boolean; over?: boolean; settings: Settings }) {
+function Rail({ w, bubbles, cur, first, from = 0, onJump, dim, zen, over, settings }: { w?: number; bubbles: Bubble[]; cur: { i: number; f: number }; first: number; from?: number; onJump: (i: number) => void; dim?: boolean; zen?: boolean; over?: boolean; settings: Settings }) {
   const box = useRef<HTMLDivElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const [shift, setShift] = useState(0)
@@ -1145,7 +1189,7 @@ function Rail({ bubbles, cur, first, from = 0, onJump, dim, zen, over, settings 
   const step = useWheelStep(cur.i, from, bubbles.length, onJump)
   const onWheel = (e: React.WheelEvent) => { step(e) }
   return (
-    <div ref={box} className={`rail${dim && !zen ? ' dim' : ''}${zen ? ' zen' : ''}${over ? ' over' : ''}${hide && !near ? ' peek' : ''}`} onWheel={onWheel}>
+    <div ref={box} className={`rail${dim && !zen ? ' dim' : ''}${zen ? ' zen' : ''}${over ? ' over' : ''}${hide && !near ? ' peek' : ''}`} style={w && !zen && w < 200 ? { width: w } : undefined} onWheel={onWheel}>
       <div ref={list} className="rail-list" style={{ transform: `translateY(${shift}px)` }}>
         {bubbles.map((b, i) => {
           if (i < from) return null                  // a fork: from where it branched (its context is elsewhere)
@@ -1412,8 +1456,11 @@ function BlockBody({ b, i, node, live }: { b: Block; i: number; node: PathNode; 
       const out = (b.outputs ?? []).filter(o => o.t === 'text').map(o => (o as { md: string }).md).join('\n')
       if (node.actor?.agent === 'shell') {           // a command run from the shell field: a terminal's look
         const exit = node.meta?.exit as number | null | undefined
-        return <Src kind="code" lang="shell" source={b.src}><pre className="shell-run"><span className="sh-p">$ </span>{b.src}{out ? `\n${out.replace(/\n$/, '')}` : ''}
-          {exit ? <span className="sh-exit">{`\n[exit ${exit}]`}</span> : null}</pre></Src>
+        // the command is a field: edited and ↵, it runs again (in the folder it ran in) and is saved
+        return <Src kind="code" lang="shell" source={b.src}><div className="shell-run">
+          <ShellLine src={b.src} onRun={to => rewriteNode({ tree: node.tree, node: node.id, to })} />
+          {out ? <pre className="sh-out">{out.replace(/\n$/, '')}</pre> : null}
+          {exit ? <pre className="sh-exit">{`[exit ${exit}]`}</pre> : null}</div></Src>
       }
       return <>
         <Src kind="code" lang={b.lang} source={b.src}><pre className="code"><code>{b.src}</code></pre></Src>
@@ -1452,3 +1499,27 @@ function BlockBody({ b, i, node, live }: { b: Block; i: number; node: PathNode; 
 }
 
 const tildeOf = (p: string, home: string) => (home && (p === home || p.startsWith(home + '/')) ? '~' + p.slice(home.length) : p)
+
+/** A shell command, editable where it is: ↵ runs it again (and saves it); Esc puts it back. */
+function ShellLine({ src, onRun }: { src: string; onRun: (to: string) => Promise<unknown> }) {
+  const host = useRef<HTMLDivElement>(null)
+  const [state, setState] = useState<'idle' | 'running' | 'error'>('idle')
+  const run = useRef(onRun); run.current = onRun
+  useEffect(() => {
+    let cur = src
+    const v = createEditor(host.current!, {
+      doc: src, plain: true, terminal: true,
+      onChange: t => { cur = t },
+      onSubmit: () => {
+        if (!cur.trim()) return
+        setState('running')
+        run.current(cur).then(() => setState('idle'), () => setState('error'))
+      },
+      keys: [{ key: 'Escape', run: x => { x.dispatch({ changes: { from: 0, to: x.state.doc.length, insert: src } }); x.contentDOM.blur(); return true } }],
+    })
+    return () => v.destroy()
+  }, [src])
+  return <div className={`sh-line ${state}`} onClick={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()}>
+    <span className="sh-p">$ </span><div ref={host} className="sh-cmd" />{state === 'running' && <span className="sh-running">running…</span>}{state === 'error' && <span className="sh-running">failed</span>}
+  </div>
+}

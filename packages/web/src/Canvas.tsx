@@ -116,6 +116,8 @@ function placedLayout(items: Item[], pos: Map<string, { x: number; y: number }>,
   return { placed, wires: [], columns, width, height }
 }
 const PIN_KEY = 'pt.pinned'
+/** Six dots, three across and two down: a drag handle. */
+const GRIP = <svg viewBox="0 0 16 8" width="16" height="8" fill="currentColor"><circle cx="3" cy="2" r="1.2" /><circle cx="8" cy="2" r="1.2" /><circle cx="13" cy="2" r="1.2" /><circle cx="3" cy="6.5" r="1.2" /><circle cx="8" cy="6.5" r="1.2" /><circle cx="13" cy="6.5" r="1.2" /></svg>
 const PIN = <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round"><path d="M6 2h4l-.6 4 2.6 2.4H4L6.6 6zM8 8.4V14" /></svg>
 const HEAD_H = 34, DIR_ROW = 32, DIR_LABEL = 18
 const dirTop = (height: number) => HEAD_H + 22 + height * DIR_ROW + DIR_LABEL     // above the headers' bottom
@@ -260,7 +262,9 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
     el.style.transform = `translate(${-v.x * v.z}px, ${-v.y * v.z}px) scale(${v.z})`
     // headers stay legible. Set where they are only: on the whole layer it restyled every card each frame
     const sk = stick.current
-    if (sk) { sk.style.setProperty('--hs', String(hsOf(v.z))); sk.style.setProperty('--z', String(v.z)) }
+    // (graph mode: the titles, legible when zoomed out, grow upward from their card's top)
+    const hsHost = graphRef.current ? sk?.parentElement : sk
+    if (hsHost) { hsHost.style.setProperty('--hs', String(hsOf(v.z))); hsHost.style.setProperty('--z', String(v.z)) }
     if (S.current.dotGrid) {
       let g = 24
       while (g * v.z < 14) g *= 4
@@ -562,7 +566,7 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
   // drag the background to pan
   const drag = useRef<{ x: number; y: number; vx: number; vy: number } | null>(null)
   const onPointerDown = (e: React.PointerEvent) => {
-    if (e.button !== 0 || (e.target as HTMLElement).closest('.card, .pop, button, .ghostcard, .coltitle.opens')) return
+    if (e.button !== 0 || (e.target as HTMLElement).closest('.card, .pop, button, .ghostcard, .coltitle.opens, .colgrip')) return
     drag.current = { x: e.clientX, y: e.clientY, vx: view.current.x, vy: view.current.y }
     ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
   }
@@ -784,9 +788,12 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
     return (
       <div key={c.root} className={`colhead${(graph ? onPlace : onMoveGroup) ? ' movable' : ''}${moving?.id === c.root ? ' moving' : ''}`} data-group={root.group} style={{ left: graph ? (P(c.root)?.x ?? c.x) : colX(c), top: graph ? (P(c.root)?.y ?? 0) - 84 : -84, ['--cw' as string]: `${c.lanes * LANE_W - 20}px` }}>
         <div className="colhead-in">
-          <div className="coltop"><span className={`coltitle${!(graph && onPlace) && !onMoveGroup && onOpenGroup ? ' opens' : ''}`} onPointerDown={graph && onPlace ? e => dragNode(e, c.root) : onMoveGroup ? e => dragHead(e, root.group) : undefined}
-            onClick={!(graph && onPlace) && !onMoveGroup && onOpenGroup ? e => { e.stopPropagation(); onOpenGroup(root.group) } : undefined}
-            title={graph && onPlace ? 'Drag to move it' : onMoveGroup ? 'Drag to move it left or right' : onOpenGroup ? 'Open at the newest turn' : undefined}>{treeTitle.get(root.group) ?? root.title}</span>
+          {/* the grip (six dots, over the whole width of the title): drag to move; the title: click to open */}
+          {(graph ? onPlace : onMoveGroup) && <div className="colgrip" title={graph ? 'Drag to move it' : 'Drag to move it left or right'}
+            onPointerDown={graph && onPlace ? e => dragNode(e, c.root) : e => dragHead(e, root.group)}>{GRIP}</div>}
+          <div className="coltop"><span className={`coltitle${onOpenGroup ? ' opens' : ''}`}
+            onClick={onOpenGroup ? e => { e.stopPropagation(); onOpenGroup(root.group) } : undefined}
+            title={onOpenGroup ? 'Open at the newest turn, ready to write' : undefined}>{treeTitle.get(root.group) ?? root.title}</span>
             {onCloseGroup && <button className="colx" title="Close: take it off the canvas (it stays in its folder; the file list opens it again)"
               onClick={e => { e.stopPropagation(); onCloseGroup(root.group) }} onPointerDown={e => e.stopPropagation()}>×</button>}
             <button className="reveal" title="Show its file in the file manager" onPointerDown={e => e.stopPropagation()}

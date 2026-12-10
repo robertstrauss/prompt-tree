@@ -233,3 +233,7 @@ export function onStoreChange(f: (trees: string[]) => void): () => void {
   }
   return () => { liveFns.delete(f); if (!liveFns.size) { liveSrc?.close(); liveSrc = null } }
 }
+
+/** The shell field's Tab: completions for the line's last word, where a command after `node` would run. */
+export const shellComplete = (at: { tree: string; node: string } | undefined, line: string) =>
+  get(`/api/complete?${new URLSearchParams({ line, ...(at ?? {}) })}`).then(r => r.json() as Promise<{ word: string; items: string[] }>)

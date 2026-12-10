@@ -116,6 +116,10 @@ export interface EditorOpts {
   plain?: boolean
   /** A terminal's feel: a blinking block cursor, and ↵ submits (⇧↵ for a new line). */
   terminal?: boolean
+  /** Code in a language (a script's): highlighted as the file is, monospace; implies plain. */
+  code?: Extension[]
+  /** Extra keys, before the defaults (the shell: ↑ history, Tab completion). */
+  keys?: import('@codemirror/view').KeyBinding[]
 }
 
 export function createEditor(parent: HTMLElement, o: EditorOpts): EditorView {
@@ -123,12 +127,14 @@ export function createEditor(parent: HTMLElement, o: EditorOpts): EditorView {
     history(),
     ...(o.terminal ? [drawSelection({ cursorBlinkRate: 0 })] : []),
     keymap.of([
+      ...(o.keys ?? []),
       { key: 'Mod-Enter', run: () => { o.onSubmit(); return true } },
       ...(o.terminal ? [{ key: 'Enter', run: () => { o.onSubmit(); return true } }] : []),
       { key: 'Escape', run: v => { v.contentDOM.blur(); return true } },
-      ...defaultKeymap, ...historyKeymap, indentWithTab,
+      ...defaultKeymap, ...historyKeymap, ...(o.terminal ? [] : [indentWithTab]),
     ]),
-    ...(o.plain ? [EditorView.theme({ '.cm-content': { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: '12.5px' } })]
+    ...(o.code ? o.code : []),
+    ...(o.plain || o.code ? [EditorView.theme({ '.cm-content': { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: '12.5px' } })]
       : [markdown(), syntaxHighlighting(style), focused, preview]),
     EditorView.lineWrapping,
     ph(o.placeholder ?? ''),

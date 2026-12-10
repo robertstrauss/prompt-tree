@@ -749,6 +749,18 @@ and an open chat whose conversation changed reloads. A sweep every 5 s reads age
 whose time changed and the workspace folders a page showed in the last 10 minutes, so a chat running in
 a terminal or a file edited in another editor shows here within seconds.
 
+### 15.w The shell, a terminal per chat (built 2026-12-10)
+
+Each conversation has one persistent `$SHELL` process: `cd`, `export`, aliases carry from one command
+to the next. A command after an earlier turn (a branch, a re-run) first goes to the folder that turn
+left the shell in (`meta.cwd_after`). Commands that don't parse are refused before they run; one that
+reads stdin gets `/dev/null`. Tab completes the last word (bash `compgen`: commands, then paths); ↑/↓
+step through this chat's commands, then every shell field's. A command already run is a field in the
+chat: edit it and ↵ to run it again where it first ran; its output and the node are replaced.
+⌥⌘A / ⌥⌘E / ⌥⌘T switch a prompt field to an agent, the editor, the shell; ⌘. to the next (all
+rebindable). In a script, the editor is a code field in the file's language, put into the file where
+it is written (between parts, or at the end).
+
 ### 15.z One table of sources (built 2026-12-10)
 
 `core/src/sources.ts` lists every kind of file read (Claude Code, Codex, markdown, scripts, PDFs):

@@ -22,6 +22,7 @@ import * as thumbs from './thumbs.ts'
 import { relocator } from './moved.ts'
 import * as items from './items.ts'
 import { syncer } from './sync.ts'
+import { runIn, complete } from './shell.ts'
 import { Embeddings, embedModel, fuse } from './embed.ts'
 import { Index, Store, ancestry, ulid, claudeCode, filePart, sourceForFile, graph, path, seedPrompt, stickyPrompt, transcript, type Event, type Graph, type Node, type Tree } from '../../core/src/mod.ts'
 
@@ -104,8 +105,10 @@ export function serve(store: Store, port = 4777) {
   setInterval(() => { for (const r of listeners) r.write(': ping\n\n') }, 25_000).unref()
 
   /** The folder a turn worked in: its node's, the nearest one above it on the path, or its conversation's. */
-  const cwdAt = (tid: string, tree: Tree, node: string): string | undefined => {
-    const c = (tree.nodes.get(node)?.meta?.cwd as string | undefined) ?? path(tree, node).findLast(x => x.meta?.cwd)?.meta?.cwd as string | undefined
+  // (after a shell command that changed folder, `cd`: where it left the shell; `at`: where the node itself ran)
+  const cwdAt = (tid: string, tree: Tree, node: string, at = false): string | undefined => {
+    const here = (x: Node | undefined) => (x?.meta?.[at && x.id === node ? 'cwd' : 'cwd_after'] ?? x?.meta?.cwd) as string | undefined
+    const c = here(tree.nodes.get(node)) ?? here(path(tree, node).findLast(x => x.meta?.cwd))
       ?? currentGraph().trees.find(t => t.id === tid || t.merged.includes(tid))?.cwd
     return c && moved.where(c)
   }
@@ -445,10 +448,10 @@ export function serve(store: Store, port = 4777) {
             let content = n.content, set: Record<string, unknown> = {}
             const code = n.content.findIndex(x => x.t === 'code')
             if (n.actor?.agent === 'shell' && code >= 0) {
-              const cwd = cwdAt(tid, get(tid).tree, n.id)
-              const r = await edit.runCode('sh', to, cwd)
-              content = n.content.map((x, i) => (i === code && x.t === 'code' ? { ...x, src: to, outputs: [{ t: 'text', md: r.out }] } : x))
-              set = { exit: r.code }
+              const cwd = cwdAt(tid, get(tid).tree, n.id, true)
+              const r = await runIn(tid, to, cwd)
+              content = n.content.map((x, i) => (i === code && x.t === 'code' ? { ...x, src: to, outputs: [{ t: 'text', md: r.out.slice(-200_000) }] } : x))
+              set = { exit: r.code, cwd_after: r.pwd !== cwd ? r.pwd : null }
             } else {
               // the whole text, or (an element of it edited: an equation, a table) the part that was `from`
               const i = typeof b.block === 'number' && n.content[b.block]?.t === 'text' ? b.block : n.content.findIndex(x => x.t === 'text')
@@ -591,6 +594,12 @@ export function serve(store: Store, port = 4777) {
         const f = (l: string) => { send(l); if (run.done) { run.listeners.delete(f); res.end() } }
         run.listeners.add(f)
         req.on('close', () => run.listeners.delete(f))
+        return
+      }
+      if (p === '/api/complete') {                   // the shell field's Tab: completions where the command would run
+        const tid = url.searchParams.get('tree') ?? '', nid = url.searchParams.get('node') ?? ''
+        const cwd = tid && store.hasTree(tid) && nid ? cwdAt(tid, get(tid).tree, nid) : url.searchParams.get('cwd') ?? undefined
+        complete(url.searchParams.get('line') ?? '', cwd).then(r => json(res, r), e => json(res, { error: String(e) }, 500))
         return
       }
       if (p === '/api/events') {                     // what changed (see above), as it changes

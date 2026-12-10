@@ -70,7 +70,7 @@ function DefaultNew({ value, set }: { value: string; set: (v: string) => void })
   )
 }
 
-interface Open extends OpenOpts { turn: Turn; key: number; /** bumped when its conversation changed in the store */ rev?: number; fresh?: { key: string; dir: string; doc: boolean; home: string } }
+interface Open extends OpenOpts { turn: Turn; key: number; sent?: boolean; /** bumped when its conversation changed in the store */ rev?: number; fresh?: { key: string; dir: string; doc: boolean; home: string } }
 
 export function App() {
   const [g, setG] = useState<Graph | null>(null)
@@ -489,7 +489,7 @@ export function App() {
       const t = ng.turns.find(x => x.id === turnId)
       if (!t) return
       // (a new chat's first turn: now a chat like any other, on the canvas in Work)
-      setOpen(o => o && { ...o, turn: t, focus: t.last, from: undefined, fresh: undefined, key: ++openKey.current })
+      setOpen(o => o && { ...o, turn: t, focus: t.last, from: undefined, fresh: undefined, sent: true, compose: false, key: ++openKey.current })
       if (workRef.current) addRef.current(t.group)
       // (a new chat's title is written a moment after its reply: shown when it is)
     }, () => {})
@@ -558,11 +558,12 @@ export function App() {
     requestAnimationFrame(() => canvas.current?.focus(first.id, 0.9))
   }, [items])
   /** Opened from the list: a chat at its latest turn, a document at its first page. */
-  const openGroupFull = (group: string) => {
+  const openGroupFull = (group: string, compose = false) => {
     const ts = (g?.turns ?? []).filter(t => t.group === group)
     if (!ts.length) return
-    const t = ts.reduce((a, b) => (isDoc.has(group) ? (b.ts < a.ts ? b : a) : (b.last_ts > a.last_ts ? b : a)))
-    openFromOutside(t, { mode: 'full', from: canvas.current?.rectOf(shownFor(t.id) ?? t.id) ?? undefined })
+    // (to write in it: a chat's newest turn, its prompt field in view)
+    const t = ts.reduce((a, b) => (isDoc.has(group) && !compose ? (b.ts < a.ts ? b : a) : (b.last_ts > a.last_ts ? b : a)))
+    openFromOutside(t, { mode: 'full', from: canvas.current?.rectOf(shownFor(t.id) ?? t.id) ?? undefined, ...(compose ? { compose: true, focus: t.last } : {}) })
   }
   // a click in the list: in a chat (or a split), that chat or document opens in its place; on the
   // canvas, its card is brought into view, and a second click on the same row opens it
@@ -589,6 +590,12 @@ export function App() {
     for (const t of g?.turns ?? []) if ((m.get(t.group) ?? '') < t.last_ts) m.set(t.group, t.last_ts)
     return m
   }, [g])
+  // (a chat not titled yet: by its first prompt)
+  const palTrees = useMemo(() => {
+    const first = new Map<string, { ts: string; title: string | null }>()
+    for (const t of g?.turns ?? []) { const f = first.get(t.group); if (!f || t.ts < f.ts) first.set(t.group, { ts: t.ts, title: t.title }) }
+    return (g?.trees ?? []).filter(t => !t.agent || settings.subagents).map(t => (t.title ? t : { ...t, title: first.get(t.id)?.title ?? null }))
+  }, [g, settings.subagents])
   const commands: Command[] = [
     { id: 'new', label: 'New chat', hint: keys.pretty(keys.keyOf('new')), run: () => newRef.current() },
     ...(open ? [{ id: 'close', label: 'Close the chat', hint: 'Esc', run: () => { setOpen(null); setSide(null) } }] : []),
@@ -618,7 +625,7 @@ export function App() {
   if (!g) return <div className="boot">loading…</div>
   const conversations = new Set(items.map(t => t.group)).size
   const chat = open && (
-    <ChatView key={open.key} fresh={open.fresh} doc={isDoc.has(open.turn.group)} turn={open.turn} focus={open.focus} from={open.from} mode={open.mode} compose={open.compose} fork={open.fork} rev={open.rev} title={g.trees.find(t => t.id === open.turn.group)?.title} turnsById={turnsById} kids={kids} titleOf={titleOf}
+    <ChatView key={open.key} fresh={open.fresh} doc={isDoc.has(open.turn.group)} turn={open.turn} focus={open.focus} from={open.from} mode={open.mode} compose={open.compose} fork={open.fork} rev={open.rev} sent={open.sent} title={g.trees.find(t => t.id === open.turn.group)?.title} turnsById={turnsById} kids={kids} titleOf={titleOf}
       settings={settings} onOpen={onOpen} zoomCanvas={zoomCanvas} onLeave={onLeave} onClosed={onClosed} onSent={onSent} onRefresh={onRefresh} find={find} zen={zenOn} onTimeApi={setChatTime} barSlot={barSlot}
       onSplit={splitFrom(false)} noEsc={split} />
   )
@@ -721,7 +728,7 @@ export function App() {
       <div className="stage">
         <Canvas scope={`${view}:${root}${gmode ? ':graph' : ''}`} items={graphView?.items ?? items} graph={graphView?.graph} extraStamps={gitStamps} commitsByTurn={commitsByTurn} onCommit={openDiff} trees={g.trees} settings={settings} selected={open?.turn.id} entered={entered} api={canvas}
           onOpen={openFromOutside} onFold={onFold} dirs={graphView ? undefined : dirs} onDir={pickRoot} cites={graphView ? undefined : cites}
-          onCloseGroup={work ? closeGroup : undefined} onMoveGroup={work && !graphView ? moveGroup : undefined} onOpenGroup={openGroupFull} onPlace={graphView ? onPlace : undefined} topPad={open?.mode === 'half' ? 6 : 58} />
+          onCloseGroup={work ? closeGroup : undefined} onMoveGroup={work && !graphView ? moveGroup : undefined} onOpenGroup={g => openGroupFull(g, true)} onPlace={graphView ? onPlace : undefined} topPad={open?.mode === 'half' ? 6 : 58} />
         {sideChat}
         {started && work && !openList.length && !open && wsLoaded === root && <EmptyHint />}
         {!started && <div className="startup">
@@ -730,7 +737,7 @@ export function App() {
         </div>}
         {open?.mode === 'full' && chat}
         {keysOpen && <KeysDialog onClose={() => setKeysOpen(false)} />}
-        {pal && <Palette trees={g.trees.filter(t => !t.agent || settings.subagents)} last={lastByGroup} home={home} only={pal === 'items' ? 'items' : undefined} commands={commands}
+        {pal && <Palette trees={palTrees} last={lastByGroup} home={home} only={pal === 'items' ? 'items' : undefined} commands={commands}
           onTree={id => { if (work && !open) addToCanvas(id); openGroupFull(id) }} onDir={d => { setOpen(null); setSide(null); pickRoot(d) }} onClose={() => setPal(null)} />}
         {diff && <DiffView sha={diff.sha} text={diff.text} onClose={() => setDiff(null)} />}
       </div>

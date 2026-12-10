@@ -14,6 +14,10 @@ export const ACTIONS: Action[] = [
   { id: 'search', label: 'Search', def: 'mod+f', where: 'anywhere' },
   { id: 'folder', label: 'Choose the workspace folder', def: 'mod+o', where: 'anywhere' },
   { id: 'newIn', label: 'New chat in this folder', def: 'mod+shift+o', where: 'anywhere' },
+  { id: 'toAgent', label: 'Prompt field: chat with an agent', def: 'mod+alt+a', where: 'chat' },
+  { id: 'toEditor', label: 'Prompt field: the editor (a note, or code in a script)', def: 'mod+alt+e', where: 'chat' },
+  { id: 'toShell', label: 'Prompt field: the shell', def: 'mod+alt+t', where: 'chat' },
+  { id: 'nextKind', label: 'Prompt field: next of chat, editor and shell', def: 'mod+.', where: 'chat' },
   { id: 'ask', label: 'Ask about the selected passage', def: 'mod+shift+k', where: 'chat' },
   { id: 'note', label: 'Annotate the selected passage', def: 'mod+shift+l', where: 'chat' },
 ]

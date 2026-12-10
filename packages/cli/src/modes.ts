@@ -3,7 +3,7 @@
 // one node, a code block with its output). Both write under the turn they were sent from, like a
 // local model's reply, so they are branches of the tree they came from; with no turn (a new chat),
 // they start a tree of their own.
-import { spawn } from 'node:child_process'
+import { runIn } from './shell.ts'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { ulid, type Node, type Store } from '../../core/src/mod.ts'
@@ -46,24 +46,18 @@ export function startShell(r: ModeReq): Run {
   const sh = process.env.SHELL || '/bin/zsh'
   const run = newRun('')
   run.emit(JSON.stringify({ type: 'pt_start', model: SHELL, cwd }))
-  const t0 = new Date().toISOString(), started = Date.now()
-  const child = spawn(sh, ['-c', cmd], { cwd, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, TERM: 'dumb' } })
-  let out = ''
-  const add = (d: Buffer) => { out = (out + d.toString('utf8')).slice(-200_000); run.emit(JSON.stringify({ type: 'pt_text', text: out })) }
-  child.stdout.on('data', add); child.stderr.on('data', add)
-  const kill = setTimeout(() => { out += '\n[stopped after 10 minutes]'; child.kill('SIGTERM') }, 10 * 60_000)
-  const done = (code: number | null, err?: Error) => {
-    clearTimeout(kill)
-    if (err) out += (out ? '\n' : '') + err.message
+  const t0 = new Date().toISOString()
+  // the conversation's own shell: `cd` and `export` carry over to its next command
+  runIn(r.tree, cmd, cwd, out => run.emit(JSON.stringify({ type: 'pt_text', text: out.slice(-200_000) }))).then(res => {
+    const out = res.out.slice(-200_000)
+    run.emit(JSON.stringify({ type: 'pt_text', text: out }))
     const node: Node = {
       id: ulid(t0), parents: r.anchor ? [r.anchor] : [], ts: t0, kind: 'message', role: 'user', actor: { provider: 'user', agent: SHELL },
       content: [{ t: 'code', lang: 'shell', src: cmd, run: { runtime: 'shell', cwd }, outputs: [{ t: 'text', md: out }] }],
-      source: { adapter: 'prompt-tree', uri: SHELL }, meta: { cwd, shell: sh, exit: code, ms: Date.now() - started },
+      source: { adapter: 'prompt-tree', uri: SHELL }, meta: { cwd, ...(res.pwd !== cwd ? { cwd_after: res.pwd } : {}), shell: sh, exit: res.code, ms: res.ms },
     }
     r.store.append(r.tree, [{ e: 'node', node }])
-    run.finish({ code, turn: r.turnOf(r.tree, node.id), ...(code ? { exit: code } : {}) })
-  }
-  child.on('error', e => done(null, e))
-  child.on('close', code => done(code))
+    run.finish({ code: res.code, turn: r.turnOf(r.tree, node.id), ...(res.code ? { exit: res.code } : {}) })
+  })
   return run
 }

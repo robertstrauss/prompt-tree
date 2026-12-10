@@ -189,7 +189,7 @@ body.resizing iframe, body.resizing canvas { pointer-events: none; }
 .chat-bar.float { position: absolute; top: 10px; margin: 0; z-index: 7; box-sizing: border-box; }
 .chatview.phase-enter .chat-bar.float, .chatview.phase-exit .chat-bar.float { opacity: 0; transition: opacity .12s; }
 .chat-bar .badge { font-size: 10.5px; }
-.chatview.half .chat-bar { top: 8px; }
+.chatview.half .chat-bar { top: 8px; min-height: 36px; padding: 4px 8px 4px 14px; }
 .chatview.half .chat-content { padding-top: 8px; }
 .chat-bar { position: sticky; top: 52px; z-index: 3; display: flex; gap: 8px; align-items: center; padding: 8px 12px; margin-bottom: 14px;
             background: rgba(255,255,255,.95); backdrop-filter: blur(8px); border: 1px solid var(--line); border-radius: 12px; }
@@ -869,7 +869,7 @@ span.src-el > .src-bar { top: -24px; right: auto; left: 0; }
 .colx { border: 0; background: none; color: var(--muted); font-size: 15px; line-height: 1; padding: 0 4px; opacity: 0; transition: opacity .12s; }
 .colhead:hover .colx { opacity: 1; }
 .colx:hover { color: var(--ink); background: none; }
-.colhead.movable .coltitle { cursor: grab; }
+
 .colhead.dragging { z-index: 5; opacity: .85; }
 .colhead.dragging .coltitle { cursor: grabbing; }
 .lrow.oncanvas .lt { font-weight: 600; }
@@ -1020,3 +1020,30 @@ body.dragging-ui, body.dragging-ui * { user-select: none !important; -webkit-use
 .pal-empty { padding: 14px; opacity: .55; font-size: 14px; }
 .dark .pal { background: #1e1f22; }
 .dark .pal-text b { color: #8fb0ff; }
+
+/* ---- shell: a command editable in place, completions ---- */
+.shell-run { white-space: normal; }
+.shell-run pre { margin: 0; font: inherit; white-space: pre-wrap; background: none; color: inherit; padding: 0; }
+.sh-line { display: flex; align-items: baseline; }
+.sh-line .sh-p { flex: none; white-space: pre; }
+.sh-cmd { flex: 1; min-width: 0; }
+.sh-cmd .cm-editor { background: transparent; }
+.sh-cmd .cm-editor.cm-focused { outline: none; }
+.sh-cmd .cm-content { padding: 0; caret-color: #e6e6e6; color: #e6e6e6; font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace !important; }
+.sh-cmd .cm-line { padding: 0; }
+.sh-cmd .cm-cursor { border-left: 7px solid rgba(230,230,230,.75); }
+.sh-line.running .sh-cmd { opacity: .6; }
+.sh-running { flex: none; margin-left: 10px; color: #8b949e; font-size: 11.5px; }
+.sh-out { color: #c9c9c9; margin-top: 2px !important; }
+.sh-comps { display: flex; flex-wrap: wrap; gap: 2px 14px; padding: 4px 14px 6px 28px; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; color: #c9d1d9; max-height: 9em; overflow: auto; }
+.sh-comps .none { color: #8b949e; }
+/* the floating title bar: what scrolls under it doesn't show above it */
+.chatview.half .chat-bar.float, .chatview.full .chat-bar.float { box-shadow: 0 -10px 0 0 var(--bg); }
+.app.zen .chatview .chat-bar.float { box-shadow: none; }
+
+/* a column's (or graph card's) title: a six-dot grip above it to drag, the title itself to open */
+.colgrip { position: absolute; left: 0; right: 0; top: -15px; height: 15px; display: grid; place-items: center; color: var(--muted);
+           cursor: grab; opacity: 0; transition: opacity .12s; background: none; border: 0; touch-action: none; }
+.colhead:hover .colgrip, .colhead.dragging .colgrip, .colhead.moving .colgrip { opacity: .75; }
+.colgrip:hover { opacity: 1 !important; color: var(--ink); }
+.colhead.dragging .colgrip, .colhead.moving .colgrip { cursor: grabbing; }
