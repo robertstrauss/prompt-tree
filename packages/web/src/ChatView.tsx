@@ -253,6 +253,19 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
   }, [nodes])
   const shellHist = useMemo(() => (nodes ?? []).filter(n => n.actor?.agent === 'shell').map(n => (n.content.find(x => x.t === 'code') as { src: string } | undefined)?.src ?? '').filter(Boolean), [nodes])
   const atOf = (i: number) => { const n = bubbles[i]?.nodes.at(-1); return n ? { tree: n.tree, node: n.id } : undefined }
+  // a Codex chat whose last turn never ended (its process was stopped: the laptop slept, the server
+  // restarted): said so at the end, with a button to carry on
+  const lastTree = bubbles.at(-1)?.nodes.at(-1)?.tree
+  const [stopped, setStopped] = useState<{ at: string; stuck?: boolean } | null>(null)
+  useEffect(() => {
+    if (!lastTree?.startsWith('cx_') || pending) { setStopped(null); return }
+    let live = true
+    const check = () => fetch(`/api/codexstate?tree=${encodeURIComponent(lastTree)}`).then(r => r.json())
+      .then((r: { open?: string; running?: boolean; stuck?: boolean }) => { if (live) setStopped(r.open && !r.running ? { at: r.open, stuck: r.stuck } : null) }).catch(() => {})
+    check()
+    const iv = setInterval(check, 15_000)
+    return () => { live = false; clearInterval(iv) }
+  }, [lastTree, nodes, pending])
   // a send that came to nothing (every run failed): its error stays shown, and the field is back below it
   const failed = !!pending && pending.runs.length > 0 && pending.runs.every(r => r.done && !r.turn && !!r.error)
   const send = async (i: number, text: string, models: string[], branch: boolean) => {
@@ -1127,6 +1140,13 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
             </div>}
             {fresh && !pending && <div className="composer-slot end fresh">
               <Composer draftKey={fresh.key} defaultModel={fresh.doc ? EDITOR : undefined} atEnd fresh autoFocus onSend={(t, m) => startNew(t, m)} />
+            </div>}
+            {stopped && !pending && bubbles.length > 0 && <div className="stopped-turn">
+              <span>⚠ {stopped.stuck ? 'Codex has been silent since' : 'Codex stopped before finishing this turn, at'} {new Date(stopped.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}: {stopped.stuck ? 'its run looks stuck (its connection drops when the computer sleeps).' : 'its process ended, as when the computer sleeps or the server restarts.'}</span>
+              <button title={stopped.stuck ? 'Stop the stuck run, then carry on' : 'Carry on from where it stopped'} onClick={async () => {
+                if (stopped.stuck) await fetch(`/api/codexstate?tree=${encodeURIComponent(lastTree!)}&stop=1`).catch(() => {})
+                send(lastIdx, 'Your last turn was cut off before it finished. Carry on from where you stopped.', [modelOf(bubbles[lastIdx]) ?? 'codex/default'], false)
+              }}>Resume</button>
             </div>}
             {nodes && (!pending || failed) && bubbles.length > 0 && <div className="composer-slot end">
               <Composer draftKey={bubbles[lastIdx].turn?.id ?? bubbles[lastIdx].key} defaultModel={doc ? EDITOR : modelOf(bubbles[lastIdx])} atEnd autoFocus={compose} forceBranch={forking}

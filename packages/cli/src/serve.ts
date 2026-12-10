@@ -1,5 +1,5 @@
 // pt serve: JSON API over the store, and the built web UI. Local only (127.0.0.1).
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { createServer, type ServerResponse } from 'node:http'
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -587,6 +587,20 @@ export function serve(store: Store, port = 4777) {
         const changed = files.folder(resolve(q))                 // and its markdown and scripts, read here
         watchRoot(resolve(q))
         return json(res, { docs: docs.listDocs(store, resolve(q)), changed })
+      }
+      if (p === '/api/codexstate') {                 // a Codex chat's last turn: finished, still running, or stopped mid-way
+        const id = String(url.searchParams.get('tree') ?? '')
+        if (!/^cx_[0-9a-f-]+$/.test(id) || !store.hasTree(id)) return json(res, {})
+        const cm = store.load(id).meta.codex as { session?: string; open?: string } | undefined
+        if (!cm?.open || !cm.session) return json(res, {})
+        // its process: one this server runs, or any `codex exec … <session>` (a run from before a restart)
+        const pids = () => { try { return execFileSync('pgrep', ['-f', `codex exec.*${cm.session}`], { encoding: 'utf8' }).trim().split('\n').filter(Boolean) } catch { return [] } }
+        const quiet = Date.now() - Date.parse(cm.open)
+        // asked to resume one that is stuck (alive, but silent for minutes: its connection died while the
+        // computer slept): it is stopped first, so two never write the session at once
+        if (url.searchParams.get('stop') && quiet > 120_000) for (const pid of pids()) try { process.kill(Number(pid)) } catch { /* gone */ }
+        const alive = clis.active.has(cm.session) || pids().length > 0
+        return json(res, { open: cm.open, running: quiet < 45_000 || (alive && quiet < 300_000), stuck: alive && quiet >= 300_000 })
       }
       if (p === '/api/openfile') {                   // a file a message links to: read in as a document; the part at its line
         let raw = decodeURIComponent(url.searchParams.get('path') ?? '').replace(/^file:\/\//, '')

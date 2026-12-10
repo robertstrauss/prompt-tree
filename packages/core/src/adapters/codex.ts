@@ -45,6 +45,19 @@ const textOf = (content: any[]): string =>
 
 const parseArgs = (s: unknown) => { if (typeof s !== 'string') return s; try { return JSON.parse(s) } catch { return s } }
 
+/** A turn begun and not ended (no task_complete or turn_aborted after its task_started): the process
+ *  stopped mid-turn (killed, or the machine slept), or it is still working. When it last wrote. */
+function openTurn(objs: any[]): { open?: string } {
+  let open = false, last: string | undefined
+  for (const o of objs) {
+    if (o?.timestamp) last = o.timestamp
+    const t = o?.type === 'event_msg' ? o.payload?.type : undefined
+    if (t === 'task_started') open = true
+    else if (t === 'task_complete' || t === 'turn_aborted') open = false
+  }
+  return open && last ? { open: last } : {}
+}
+
 export function importCodex(store: Store, file: string): ImportResult {
   const buf = readFileSync(file)
   const end = buf.lastIndexOf(0x0a) + 1               // a session being written may end mid-line
@@ -70,7 +83,7 @@ export function importCodex(store: Store, file: string): ImportResult {
     ...(meta.parent_thread_id ? { parent: meta.parent_thread_id } : {}),
     ...(meta.thread_source ? { thread_source: meta.thread_source } : {}),
     ...(sub ? { subagent: typeof sub === 'string' ? sub : sub.other ?? Object.keys(sub)[0] ?? 'subagent' } : {}),
-    started: meta.timestamp }
+    started: meta.timestamp, ...openTurn(objs) }
   if (meta.cwd && (tree?.meta.cwd !== meta.cwd || JSON.stringify(tree?.meta.codex) !== JSON.stringify(codexMeta)))
     events.push({ e: 'meta', id: treeId, ts: now, set: { cwd: meta.cwd, codex: codexMeta } })
 

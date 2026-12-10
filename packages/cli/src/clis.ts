@@ -74,6 +74,9 @@ function codexFile(thread: string): string | undefined {
   return files.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0]
 }
 
+/** Sessions a run here is working on now. */
+export const active = new Set<string>()
+
 export function startCliRun(r: CliReq, hooks: CliHooks): Run {
   if (!r.text.trim()) throw new Error('empty prompt')
   const cwd = r.cwd && existsSync(r.cwd) ? r.cwd : homedir()
@@ -109,7 +112,7 @@ export function startCliRun(r: CliReq, hooks: CliHooks): Run {
       if (!l) continue
       let e: any
       try { e = JSON.parse(l) } catch { continue }
-      if (e.type === 'thread.started' && e.thread_id) thread = e.thread_id
+      if (e.type === 'thread.started' && e.thread_id) { thread = e.thread_id; active.add(thread!) }
       if (e.type === 'init' && e.session_id) thread = e.session_id                 // Gemini
       for (const x of r.cli === 'codex' ? codexEvent(e) : geminiEvent(e, gtext)) run.emit(x)
     }
@@ -121,6 +124,7 @@ export function startCliRun(r: CliReq, hooks: CliHooks): Run {
   const finish = (code: number | null, e?: Error) => {
     if (run.done) return
     clearInterval(tick)
+    if (thread) active.delete(thread)
     let turn: string | undefined
     try { turn = sync() } catch { /* reported below */ }
     if (/not running in a trusted directory/.test(err)) err = `Gemini doesn't trust ${cwd} yet: run \`gemini\` there once and trust the folder, then send again.`
