@@ -15,7 +15,7 @@ import { oneLine, seedInfo, splitSeed, stickyQuote } from '../../core/src/turns.
 import { Md, Tagged } from './md.tsx'
 import { LiveView, liveInit, liveStep, type Live } from './live.tsx'
 import { EditCtx, Src, imageFormat, type EditOpen } from './Source.tsx'
-import { EditorPane } from './EditorPane.tsx'
+import { InlineEdit } from './InlineEdit.tsx'
 import * as keys from './keys.ts'
 import { StickyNote, anchorY, highlight, stickyQuotes, type NoteKind } from './Sticky.tsx'
 import { CARD_W, REVEAL, Preview, SPAWN_TITLE, VisualView, type CanvasApi, type OpenOpts } from './Canvas.tsx'
@@ -115,6 +115,8 @@ const askModel = (m: string | undefined, dflt: string) => (m && m !== EDITOR && 
 
 interface Bubble { key: string; turn?: Turn; nodes: PathNode[] }
 const EditOpener = createContext<((e: EditOpen) => void) | null>(null)
+/** What is being edited in place (one element at a time), and how it ends. */
+const Editing = createContext<{ e: EditOpen; done: (turn?: string | null) => void } | null>(null)
 /** Retyping a message (SPEC §2.3): a prompt goes back into a composer where it was sent (a new branch
  *  when sent); a reply opens in the editor pane, saved as a sibling. */
 const PromptEditor = createContext<((index: number, text: string) => void) | null>(null)
@@ -135,24 +137,37 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
   const content = useRef<HTMLDivElement>(null)
   const col = useRef<HTMLDivElement>(null)
 
+  const turnsRef = useRef(turnsById); turnsRef.current = turnsById
   useEffect(() => {
     let live = true
     setError(null)
     if (fresh) { setNodes([]); return }
-    getPath(turn.tree, turn.last).then(n => live && setNodes(n), e => live && setError((e as Error).message ?? String(e)))
+    getPath(turn.tree, turn.last).then(async n => {
+      // started from a note, a document or another chat: what it was started from is drawn above it
+      // (it is the context it was given; seeing it there says so)
+      const r = n[0] && turnsRef.current.get(`${turn.group}/${n[0].id}`)
+      const from = r?.spawn === 'seed' && r.parent ? turnsRef.current.get(r.parent) : undefined
+      const pre = from ? await getPath(from.tree, from.last).catch(() => [] as PathNode[]) : []
+      if (live) setNodes([...pre, ...n])
+    }, e => live && setError((e as Error).message ?? String(e)))
     return () => { live = false }
   }, [turn.tree, turn.last, attempt, rev])
 
   // ---- bubbles: one per turn; shown from the compaction above the target unless expanded --------
   const bubbles = useMemo(() => {
     const out: Bubble[] = []
+    const groupOf = new Map<string, string>()        // a node's tree → its conversation (the path may begin in another)
+    for (const t of turnsById.values()) groupOf.set(t.tree, t.group)
+    let skip = false
     for (const n of nodes ?? []) {
-      const t = turnsById.get(`${turn.group}/${n.id}`)
+      const t = turnsById.get(`${(n.tree && groupOf.get(n.tree)) ?? turn.group}/${n.id}`)
+      if (t) skip = !!t.auto && t.role === 'system' && !settings.automated   // an agent's own setup (Codex's instructions)
+      if (skip) continue
       if (t || !out.length) out.push({ key: n.id, turn: t, nodes: [n] })
       else out.at(-1)!.nodes.push(n)
     }
     return out
-  }, [nodes, turnsById, turn.group])
+  }, [nodes, turnsById, turn.group, settings.automated])
   const target = focus ?? turn.first
   const targetIdx = Math.max(0, bubbles.findIndex(b => b.nodes.some(n => n.id === target)))
   const compactBefore = (i: number) => { for (let j = Math.min(i, bubbles.length - 1); j > 0; j--) if (bubbles[j].turn?.kind === 'compact') return j; return 0 }
@@ -169,14 +184,16 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
     }
     for (let i = Math.min(targetIdx, bubbles.length - 1); i >= 0; i--) {
       const t = bubbles[i].turn
-      if (!t?.parent) continue
-      if (i === 0 || bubbles[i - 1].turn?.id !== t.parent) return { at: i, parent: t.parent }   // from another conversation
-      const sibs = (kids.get(t.parent) ?? []).filter(x => !x.spawn)
+      let parent = t?.parent
+      while (parent && turnsById.get(parent)?.auto && turnsById.get(parent)?.role === 'system') parent = turnsById.get(parent)!.parent   // (through a hidden setup turn)
+      if (!t || !parent) continue
+      if (i === 0 || bubbles[i - 1].turn?.id !== parent) return { at: i, parent }   // from another conversation
+      const sibs = (kids.get(parent) ?? []).filter(x => !x.spawn)
       const main = sibs.reduce<Turn | undefined>((a, x) => (!a || size(x) > size(a) || (size(x) === size(a) && x.ts < a.ts) ? x : a), undefined)
-      if (main && main.id !== t.id) return { at: i, parent: t.parent }
+      if (main && main.id !== t.id && parent === t.parent) return { at: i, parent }
     }
     return null
-  }, [bubbles, kids, targetIdx])
+  }, [bubbles, kids, targetIdx, turnsById])
   const forkAt = fork?.at ?? 0
   const first = Math.max(forkAt, settings.expandCompacted ? 0 : start ?? compactBefore(targetIdx))
   // sending from an earlier turn: the turns below it go (animated), the new branch grows in their place
@@ -716,6 +733,12 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
   useEffect(() => setNoteSide(notes.length + kept.length > 0), [notes.length, kept.length])
 
   const [editing, setEditing] = useState<EditOpen | null>(null)
+  // an edit is made in place, in the message (SPEC §2.4): saved, it is a new branch (or, for what the
+  // user wrote, the same node rewritten); null: cancelled
+  const editingCtx = useMemo(() => (editing ? { e: editing, done: (turn?: string | null) => {
+    setEditing(null)
+    if (turn) onSent(turn); else if (turn === undefined) reload()
+  } } : null), [editing])                            // eslint-disable-line react-hooks/exhaustive-deps
   const editPrompt = (index: number, text: string) => {
     if (index < 1 || pending) return
     const prev = bubbles[index - 1], key = prev.turn?.id ?? prev.key
@@ -1038,7 +1061,7 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
         <div ref={content} className="chat-content" onMouseUp={onMouseUp}>
           {rules.map(r => <div key={r.key} className="trule" style={{ top: r.y }}><span>{when(r.ts)}</span></div>)}
           <svg className="chat-wires under" width={1} height={1}>{under}</svg>
-          <PdfNav.Provider value={pdfNav}><Ops.Provider value={ops}><EditOpener.Provider value={setEditing}><PromptEditor.Provider value={editPrompt}>
+          <PdfNav.Provider value={pdfNav}><Ops.Provider value={ops}><EditOpener.Provider value={setEditing}><Editing.Provider value={editingCtx}><PromptEditor.Provider value={editPrompt}>
           <div ref={col} className="chat-col" style={colStyle}>
             {W || inBar ? <div className="chat-bar-space" style={{ height: 50 / Math.max(zMin, zoom.z) }} /> : bar}
             {error && <div className="err">{error} <button onClick={() => setAttempt(a => a + 1)}>Retry</button></div>}
@@ -1089,7 +1112,7 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
                 onSend={(t, m, br) => send(lastIdx, t, m, br || !!forking)} />
             </div>}
           </div>
-          </PromptEditor.Provider></EditOpener.Provider></Ops.Provider></PdfNav.Provider>
+          </PromptEditor.Provider></Editing.Provider></EditOpener.Provider></Ops.Provider></PdfNav.Provider>
           <svg className="chat-wires" width={1} height={1}>{wires}</svg>
           {marks.length > 1 && <div ref={spineHit} className="spine-hit" title="Scroll here to step page by page (turn by turn)"
             style={{ left: spineX - 9, top: marks[0].cy - 12, height: marks.at(-1)!.cy - marks[0].cy + 24 }} />}
@@ -1116,8 +1139,7 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
           ))}
         </div>
       </div>
-      {editing && <EditorPane e={editing} onClose={() => setEditing(null)}
-        onSaved={turn => { setEditing(null); if (turn) onSent(turn); else reload() }} />}
+
       {W > 0 && railW > 0 && bubbles.length > 0 && <Rail w={railW - 20} over={overRail} zen={zen} settings={settings} bubbles={bubbles} cur={cur} first={first} from={forkAt} onJump={jumpTo} />}
     </div>
   )
@@ -1410,10 +1432,11 @@ function Blocks({ blocks, node, live }: { blocks: Block[]; node: PathNode; live:
 const stripReminders = (s: string) => s.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '').trim()
 
 function BlockView(p: { b: Block; i: number; node: PathNode; live: boolean }) {
-  const open = useContext(EditOpener)
+  const open = useContext(EditOpener), ed = useContext(Editing)
   const { node, i } = p
   // in a note or a command, an element edited (an equation, a table) rewrites it in place
   const ctx = useMemo(() => (open && node.tree ? { at: { tree: node.tree, node: node.id, block: i }, open: mine(node) ? (e: EditOpen) => open({ ...e, rewrite: true }) : open } : null), [open, node.tree, node.id, i])  // eslint-disable-line react-hooks/exhaustive-deps
+  if (ed && ed.e.tree === node.tree && ed.e.node === node.id && ed.e.block === i) return <InlineEdit e={ed.e} block={p.b} onDone={ed.done} />
   return <EditCtx.Provider value={ctx}><BlockBody {...p} /></EditCtx.Provider>
 }
 
@@ -1426,12 +1449,9 @@ function BlockBody({ b, i, node, live }: { b: Block; i: number; node: PathNode; 
       const d = seedInfo(seed).doc, quote = d ? stickyQuote(b.md) : ''
       const own = quote ? prompt.replace(/^(?:>[^\n]*\n)+\n?/, '').trim() : prompt
       const abbr = quote.replace(/\s+/g, ' ').trim()
+      // what was above is drawn above: only a quoted selection gets a line of its own
       return <>
-        <div className="seed-chip" title={d ? undefined : 'The conversation above, given to the agent as a transcript with this prompt'}>
-          {d ? <><b>{d.notebook ? 'Notebook' : 'Document'}:</b> {d.title}{d.pages ? ` (${d.pages} pages)` : ''}{d.page && !quote ? ` · p. ${d.page}` : ''}
-            {quote && <><br /><b>Selection:</b> <span title={quote.slice(0, 1200)}>“{abbr.length > 140 ? `${abbr.slice(0, 140)}…` : abbr}”</span></>}</>
-            : <><b>Context:</b> the conversation above, as a transcript</>}
-        </div>
+        {quote && <div className="seed-chip"><b>Selection{d?.title ? ` in ${d.title}` : ''}:</b> <span title={quote.slice(0, 1200)}>“{abbr.length > 140 ? `${abbr.slice(0, 140)}…` : abbr}”</span></div>}
         {live ? <Md text={own} /> : <div className="plain"><Tagged text={stripReminders(own)} render={(t, k) => <span key={k}>{t}</span>} /></div>}
       </>
     }

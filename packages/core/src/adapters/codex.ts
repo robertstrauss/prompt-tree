@@ -12,6 +12,7 @@ import { join } from 'node:path'
 import type { Block, Event, Node } from '../types.ts'
 import type { Store } from '../store.ts'
 import { importId } from '../ulid.ts'
+import { splitSeed } from '../turns.ts'
 
 export const FORMAT = 'codex-rollout-jsonl'
 const ADAPTER = 'codex'
@@ -82,7 +83,7 @@ export function importCodex(store: Store, file: string): ImportResult {
     const node = toNode(p, model)
     if (!node) return
     const id = importId(ts, ADAPTER, `${sid}/${p.id ?? p.call_id ?? i}/${i}`)
-    if (node.role === 'user' && !title) title = textOf(p.content).split('\n')[0].slice(0, 120)
+    if (node.role === 'user' && !title) title = splitSeed(textOf(p.content)).prompt.split('\n')[0].slice(0, 120) || undefined
     if (!tree?.nodes.has(id)) {
       events.push({ e: 'node', node: { id, parents: prev ? [prev] : [], ts, ...node, source: { adapter: ADAPTER, uri: file, anchor: `line=${i + 1}` } } as Node })
       added++

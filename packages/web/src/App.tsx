@@ -102,6 +102,7 @@ export function App() {
   const [q, setQ] = useState('')
   const [hits, setHits] = useState<{ q: string; list: SearchHit[]; semantic?: Semantic } | null>(null)
   const [hitAt, setHitAt] = useState(-1)
+  const [results, setResults] = useState<{ open: boolean; sel: number }>({ open: false, sel: -1 })   // the ranked list under the search box
   const [findStep, setFindStep] = useState(0)        // Enter in the search box while a chat is open full screen
   const [zen, setZen] = useState(false)               // full screen only: chrome slides away, no wires
   const [chatTime, setChatTime] = useState<CanvasApi | null>(null)   // a chat's times, for the git sidebar in timeline mode
@@ -387,7 +388,13 @@ export function App() {
   const titleOf = useMemo(() => { const m = new Map((g?.trees ?? []).map(t => [t.id, t.title])); return (id: string) => m.get(id) ?? undefined }, [g])
   const kids = useMemo(() => {
     const m = new Map<string, Turn[]>()
-    for (const t of g?.turns ?? []) {
+    // an agent's own setup turn (Codex's instructions) is skipped: what follows it hangs where it hung
+    const byId = new Map((g?.turns ?? []).map(t => [t.id, t]))
+    const setup = (t?: Turn) => !!t?.auto && t.role === 'system'
+    for (let t of g?.turns ?? []) {
+      if (setup(t)) continue
+      const p = t.parent ? byId.get(t.parent) : undefined
+      if (setup(p)) t = { ...t, parent: p!.parent, spawn: t.spawn ?? p!.spawn }
       if (!t.parent || (!settings.guessedLinks && t.spawn === 'cli?')) continue
       ;(m.get(t.parent) ?? m.set(t.parent, []).get(t.parent)!).push(t)
     }
@@ -506,6 +513,10 @@ export function App() {
         getGraph().then(ng => {
           setG(ng)
           const groups = new Set(ng.trees.filter(x => changed.has(x.id) || x.merged.some(m => changed.has(m))).map(x => x.id))
+          // a chat started from the open one (drawn below it), or the one it started from (drawn above), counts too
+          const groupOfTurn = new Map(ng.turns.map(x => [x.id, x.group]))
+          for (const x of ng.trees) if (x.spawned_by && groups.has(x.id)) groups.add(groupOfTurn.get(x.spawned_by) ?? '')
+          for (const x of ng.trees) if (x.spawned_by && groups.has(groupOfTurn.get(x.spawned_by) ?? '')) groups.add(x.id)
           const fresh = (o: Open | null) => {
             if (!o || o.fresh) return o
             const nt = ng.turns.find(x => x.id === o.turn.id)
@@ -513,7 +524,7 @@ export function App() {
           }
           setOpen(fresh); setSide(fresh)
         }, () => {})
-      }, 300)
+      }, 60)
     })
   }, [])
   const onRefresh = useCallback(() => getGraph().then(ng => {
@@ -612,6 +623,9 @@ export function App() {
   const unit = (inChat ? isDoc.has(open!.turn.group) : docs) ? 'pages' : 'turns'      // what a document's turns are
   const chatHits = inChat && hits ? hits.list.filter(h => turnsById.get(h.id)?.group === open!.turn.group) : null
   const find = useMemo(() => (inChat && hits ? { q: hits.q, ids: new Set(hits.list.map(h => h.id)), step: findStep } : undefined), [inChat, hits, findStep])
+  // the search's matches, most relevant first (the server's order), each opened at its turn
+  const resultList = (hits?.list ?? []).flatMap(h => { const t = turnsById.get(h.id); return t ? [{ turn: t, snip: h.snip, near: !!(h as { near?: boolean }).near }] : [] })
+  const openResult = (t: Turn) => { setResults({ open: false, sel: -1 }); onOpen(t, { mode: 'full', focus: t.first }) }
   const jump = (d: number) => {
     if (open?.mode === 'full') { setFindStep(s => s + d); return }
     const list = (hits?.list ?? []).filter(h => shownIds.has(h.id))
@@ -651,11 +665,25 @@ export function App() {
             <div className={`searchbox${q ? ' has-q' : ''}`}>
               <span className="glass" title="Search" onMouseDown={e => { e.preventDefault(); (e.currentTarget.nextElementSibling as HTMLInputElement)?.focus() }}>⌕</span>
               <input value={q} placeholder={inChat ? "Search this chat" : docs ? "Search documents" : "Search all chats"} spellCheck={false}
-                onChange={e => setQ(e.target.value)}
+                onChange={e => { setQ(e.target.value); setResults({ open: true, sel: -1 }) }}
+                onFocus={() => setResults(r => ({ ...r, open: true }))} onBlur={() => setResults(r => ({ ...r, open: false }))}
                 onKeyDown={e => {
                   if (e.key === 'Escape') { setQ(''); (e.target as HTMLInputElement).blur() }
-                  if (e.key === 'Enter') jump(e.shiftKey ? -1 : 1)
+                  const n = Math.min(resultList.length, 30)
+                  if (e.key === 'ArrowDown' && n) { e.preventDefault(); setResults({ open: true, sel: (results.sel + 1) % n }) }
+                  if (e.key === 'ArrowUp' && n) { e.preventDefault(); setResults({ open: true, sel: (results.sel - 1 + n) % n }) }
+                  if (e.key === 'Enter') {
+                    if (results.open && results.sel >= 0 && resultList[results.sel]) { openResult(resultList[results.sel].turn); (e.target as HTMLInputElement).blur() }
+                    else jump(e.shiftKey ? -1 : 1)
+                  }
                 }} />
+              {results.open && !inChat && resultList.length > 0 && <div className="sresults" onMouseDown={e => e.preventDefault()}>
+                {resultList.slice(0, 30).map((r, i) => <div key={r.turn.id} className={`sres${i === results.sel ? ' sel' : ''}${r.near ? ' near' : ''}`}
+                  onMouseEnter={() => setResults(x => ({ ...x, sel: i }))} onClick={() => { openResult(r.turn); (document.activeElement as HTMLElement)?.blur() }}>
+                  <div className="sres-title">{r.turn.title || '(empty)'}<span className="sres-chat">{titleOf(r.turn.group) ?? ''}</span></div>
+                  <div className="sres-snip">{r.near ? 'similar in meaning' : r.snip.split(/(\[[^\]]*\])/).map((x, k) => x.startsWith('[') && x.endsWith(']') ? <mark key={k}>{x.slice(1, -1)}</mark> : x)}</div>
+                </div>)}
+              </div>}
               {hits && <span className="count" title={semanticNote(hits.semantic)}>{chatHits ? (chatHits.length ? `${chatHits.length} ${unit}` : 'no matches') : hits.list.length ? `${hitAt >= 0 ? `${hitAt + 1} / ` : ''}${hits.list.length} ${unit}` : 'no matches'}
                 <span className={`sem${hits.semantic && !hits.semantic.error ? ' on' : ''}`}>{hits.semantic ? (hits.semantic.error ? '≈ !' : hits.semantic.done < hits.semantic.total ? `≈ ${Math.floor(100 * hits.semantic.done / hits.semantic.total)} %` : '≈') : ''}</span></span>}
               {!hits && !inChat && <span className="count" title="What the canvas shows">{reading ? `reading ${reading.name} (${reading.done + 1} / ${reading.total}) · ` : ''}{conversations} {work ? 'open' : docs ? (conversations === 1 ? 'document' : 'documents') : kinds.size === 1 ? (conversations === 1 ? 'conversation' : 'conversations') : (conversations === 1 ? 'item' : 'items')} · {items.filter(t => (t.kind as string) !== 'draft').length} {unit}</span>}

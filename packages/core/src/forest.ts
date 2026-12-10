@@ -142,12 +142,13 @@ export function graph(trees: Tree[]): Graph {
   }
   for (const t of trees) {
     const f = facts(t), g = groupOf.get(t.info.id)!
-    if (!f || g !== t.info.id) continue                            // a group's primary tree speaks for it
+    const seeded = t.meta.seeded_from as { tree: string; node: NodeId } | undefined
+    if ((!f && !seeded) || g !== t.info.id) continue               // a group's primary tree speaks for it
     const root = rootTurn.get(g)
     if (!root) continue
     let link: string | undefined, how: GraphTurn['spawn']
-    const seeded = t.meta.seeded_from as { tree: string; node: NodeId } | undefined
-    if (seeded) { link = turnAt(seeded.tree, seeded.node); how = 'seed' }
+    if (seeded) { link = turnAt(seeded.tree, seeded.node); how = 'seed' }   // started here from another chat or a document (any agent)
+    else if (!f) continue
     else if (f.subagent) {
       for (const o of trees) {
         const at = (o.meta.cc as SessionFacts | undefined)?.agents?.[f.subagent]

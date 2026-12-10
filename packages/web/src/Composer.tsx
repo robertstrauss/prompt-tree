@@ -74,7 +74,9 @@ export function Composer({ draftKey, defaultModel, atEnd, fresh, forceBranch, di
   const [also, setAlso] = useState<string[]>([])           // send to several: the other models
   const [picking, setPicking] = useState(false)
   const S = useRef({ text, model, also }); S.current = { text, model, also }
-  const branch = !fresh && (!!forceBranch || !atEnd || (!!defaultModel && model !== defaultModel && !(isMode(model) && isMode(defaultModel))) || also.length > 0)
+  // after a note, a page or a command (the editor's, the shell's), an agent at the end starts there: it reads all above
+  const starts = !fresh && atEnd && !forceBranch && !!defaultModel && isMode(defaultModel) && !isMode(model) && !also.length
+  const branch = !fresh && !starts && (!!forceBranch || !atEnd || (!!defaultModel && model !== defaultModel && !(isMode(model) && isMode(defaultModel))) || also.length > 0)
 
   useEffect(() => { agents().then(setList, e => setError((e as Error).message)) }, [])
 
@@ -248,7 +250,7 @@ export function Composer({ draftKey, defaultModel, atEnd, fresh, forceBranch, di
         </span>}
         {error && <span className="composer-err">{error}</span>}
         {unavailable && <span className="composer-err">{chosen!.id === 'claude-code' ? 'claude not found' : chosen!.hint === 'no API key' ? `${chosen!.name}: no API key` : `${chosen!.name} isn't available`}</span>}
-        <span className="composer-hint">{shell ? 'runs in this chat\'s shell' : isEditor(model) && lang ? 'puts the code into the file here' : isEditor(model) ? 'saves a note, sends nothing' : also.length ? `sends to ${also.length + 1} models, a branch each` : branch ? (atEnd ? 'another model: sends as a branch' : 'sends as a new branch from here') : ''}</span>
+        <span className="composer-hint">{shell ? 'runs in this chat\'s shell' : isEditor(model) && lang ? 'puts the code into the file here' : isEditor(model) ? 'saves a note, sends nothing' : also.length ? `sends to ${also.length + 1} models, a branch each` : starts ? 'starts here, reading everything above' : branch ? (atEnd ? 'another model: sends as a branch' : 'sends as a new branch from here') : ''}</span>
         <button className="send" disabled={!text.trim() || busy || !!unavailable} onClick={send}
           title={shell ? 'Run (⌘↵)' : isEditor(model) ? 'Save the note (⌘↵)' : branch ? 'Branch: send with only the context above (⌘↵)' : 'Send (⌘↵)'}>{shell ? '↵' : isEditor(model) ? SAVE : branch ? BRANCH : ARROW}</button>
       </div>

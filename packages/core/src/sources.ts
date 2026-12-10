@@ -20,6 +20,8 @@ export interface Source {
   docKind?: 'md' | 'code' | 'pdf'
   /** Files of its own anywhere (agents' session folders); folder-scoped sources have none. */
   files?: () => string[]
+  /** Where those files are written, and which names there are its own (watched, so a change shows at once). */
+  watch?: { dir: () => string; name: RegExp }
   /** A file under a workspace folder is one of its own. */
   matches?: (file: string) => boolean
   /** Its tree id prefix, so "was anything imported from here?" is a cheap question. */
@@ -43,11 +45,11 @@ const stamp = () => {
 }
 
 export const SOURCES: Source[] = [
-  { adapter: 'claude-code', kind: 'chat', prefix: 'cc_', files: () => claudeCode.sessionFiles(),
+  { adapter: 'claude-code', kind: 'chat', prefix: 'cc_', files: () => claudeCode.sessionFiles(), watch: { dir: claudeCode.defaultDir, name: /\.jsonl$/ },
     read: (store, f) => { const r = claudeCode.importClaudeCode(store, f); return { tree: r.tree, changed: r.added + (r.lines ? 1 : 0) } } },
-  { adapter: 'codex', kind: 'chat', prefix: 'cx_', files: () => codex.sessionFiles(),
+  { adapter: 'codex', kind: 'chat', prefix: 'cx_', files: () => codex.sessionFiles(), watch: { dir: codex.defaultDir, name: /^rollout-.*\.jsonl$/ },
     read: (store, f) => { const r = codex.importCodex(store, f); return { tree: r.tree, changed: r.added + (r.lines ? 1 : 0) } } },
-  { adapter: 'gemini', kind: 'chat', prefix: 'gm_', files: () => gemini.sessionFiles(),
+  { adapter: 'gemini', kind: 'chat', prefix: 'gm_', files: () => gemini.sessionFiles(), watch: { dir: gemini.defaultDir, name: /^session-.*\.jsonl?$/ },
     read: (store, f) => { const r = gemini.importGemini(store, f); return { tree: r.tree, changed: r.added } } },
   { adapter: markdown.ADAPTER, kind: 'doc', docKind: 'md', prefix: 'md_', matches: f => /\.md$/i.test(f), block: 'text', treeIdFor: markdown.treeIdFor,
     read: (store, f) => markdown.importMarkdown(store, f),

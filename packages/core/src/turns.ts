@@ -226,13 +226,13 @@ function build(tree: Tree, ns: Node[]): Turn {
   return {
     id: turnKey(tree.info.id, first.id), tree: tree.info.id, parent: null, ts: first.ts, last_ts: last.ts,
     first: first.id, last: last.id, nodes: ns.length,
-    title: kind === 'compact' ? 'context compacted' : first.source?.adapter === 'script' ? scriptTitle(first) : first.source?.adapter === 'markdown' ? oneLine(sectionTitle(textOf(first)), 140) : page ? oneLine(`p. ${page.page} · ${textOf(first) || 'no text'}`, 140) : oneLine((sticky ? stickyQuestion(textOf(first)) : textOf(first)) || commandOf(first) || answer, 140),
+    title: kind === 'compact' ? 'context compacted' : first.source?.adapter === 'script' ? scriptTitle(first) : first.source?.adapter === 'markdown' ? oneLine(sectionTitle(textOf(first)), 140) : page ? oneLine(`p. ${page.page} · ${textOf(first) || 'no text'}`, 140) : oneLine((sticky ? stickyQuestion(textOf(first)) : splitSeed(textOf(first)).prompt) || commandOf(first) || answer, 140),
     preview: clip(answer, 600),
     role: first.role ?? first.kind, models: [...models], images: images.slice(0, 4), visuals: dedupe(visuals.filter(named)).slice(0, 12), tools, kind,
     ...(sticky ? { sticky } : {}),
     ...(first.meta?.ts_inferred ? { inferred: true } : {}),
     ...(first.actor?.agent === 'shell' ? { shell: true } : {}),
-    ...(kind === 'prompt' && isAutomated(textOf(first)) ? { auto: true } : {}),
+    ...((kind === 'prompt' && isAutomated(textOf(first))) || ns.every(n => n.role === 'system') ? { auto: true } : {}),   // (an agent's own setup: Codex's instructions)
   }
 }
 

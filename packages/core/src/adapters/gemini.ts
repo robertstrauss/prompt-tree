@@ -13,6 +13,7 @@ import { join } from 'node:path'
 import type { Block, Event, Node } from '../types.ts'
 import type { Store } from '../store.ts'
 import { importId } from '../ulid.ts'
+import { splitSeed } from '../turns.ts'
 
 const ADAPTER = 'gemini'
 export const defaultDir = () => join(process.env.GEMINI_HOME ?? join(homedir(), '.gemini'), 'tmp')
@@ -72,7 +73,7 @@ export function importGemini(store: Store, file: string, cwd?: string): ImportRe
     if (m.type === 'user' && /^\s*<session_context>/.test(text)) continue          // the CLI's own setup, not a prompt
     if (m.type === 'user') {
       if (!text.trim()) continue
-      title ??= text.split('\n')[0].slice(0, 120)
+      title ??= splitSeed(text).prompt.split('\n')[0].slice(0, 120) || undefined
       push(m.id, ts, { kind: 'message', role: 'user', actor: { provider: 'user' }, content: [{ t: 'text', md: text }] }, `msg=${m.id}`)
     } else if (m.type === 'gemini') {
       const thought = (m.thoughts ?? []).map((t: any) => [t.subject && `**${t.subject}**`, t.description].filter(Boolean).join('\n')).filter(Boolean).join('\n\n')

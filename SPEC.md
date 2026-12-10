@@ -790,6 +790,24 @@ inserting and the document kind all go through it; a new file kind (notebooks, �
   last message with text) folds under one ▸: tool calls and results, images it fetched for itself,
   thinking and notes along the way. The prompt, what it drew for the reader (charts, widgets,
   `run_and_show`) and the answer stay. Off: only runs of steps fold, as before. (`web/src/grouping.ts`)
+- **Codex models** are the ones its own picker lists (`~/.codex/models_cache.json`, hidden ones left out),
+  its configured default first.
+- **Started from a note or a document**: at the end of one, an agent's send button sends (it doesn't
+  fork): "starts here, reading everything above". The new session is drawn below what it was started
+  from, in the same stream (`seeded_from`, for every agent); an agent's own setup turn (Codex's
+  instructions) is hidden; no context chip (only a quoted selection gets a line); titled by AI from the
+  prompt and the start of its context.
+- **Live**: agents' session folders are watched (FSEvents, recursive), so a write shows in well under a
+  second; the 5 s sweep stays as the fallback. A change to a chat started from the open one (or the one
+  it started from) reloads the open chat.
+- **Search** ranks: a match in the turn's or chat's title first (the whole query, then every word),
+  then BM25 of the best message and how many of the turn's messages match; matches by meaning only come
+  after all exact ones. The ranked list drops down under the search box (↑↓, Enter opens). The palette's
+  matching is tiered (whole text, prefix, word start, substring, initials, a compact subsequence);
+  scattered letters no longer match.
+- **Editing is inline**: ✎ on a reply, or editing an element, turns that message into the rich editor
+  in place (code: the code editor in its language); ⌘↵ saves (an agent's: a new branch), Esc cancels.
+  There is no pop-out editor.
 
 ## 16. Graph mode
 

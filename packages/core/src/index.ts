@@ -86,7 +86,7 @@ export class Index {
     const ws = q.split(/\s+/).filter(Boolean)
     const fts = ws.map((w, i) => `"${w.replace(/"/g, '""')}"${prefix && i === ws.length - 1 ? '*' : ''}`).join(' ')
     if (!fts) return []
-    return this.db.prepare(`select f.id, f.tree, n.ts, n.role, n.preview, snippet(fts, 2, '[', ']', '…', 12) as snip
+    return this.db.prepare(`select f.id, f.tree, n.ts, n.role, n.preview, snippet(fts, 2, '[', ']', '…', 12) as snip, bm25(fts) as rank
       from fts f join nodes n on n.id = f.id where fts match ? order by bm25(fts) limit ?`).all(fts, limit) as any[]
   }
 

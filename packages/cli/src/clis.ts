@@ -117,7 +117,7 @@ export function startCliRun(r: CliReq, hooks: CliHooks): Run {
   child.stderr.setEncoding('utf8')
   child.stderr.on('data', (d: string) => { err = (err + d).slice(-4000) })
   const sync = () => { const f = find(); return f ? hooks.sync(r.cli, f) : undefined }
-  const tick = setInterval(() => { try { sync() } catch { /* mid-write */ } }, 2000)
+  const tick = setInterval(() => { try { sync() } catch { /* mid-write */ } }, 1000)
   const finish = (code: number | null, e?: Error) => {
     if (run.done) return
     clearInterval(tick)
@@ -135,9 +135,16 @@ export function startCliRun(r: CliReq, hooks: CliHooks): Run {
 /** The models each CLI offers here: its default (from its own config), and the ones commonly used. */
 export function cliModels(cli: Cli): { id: string; label: string }[] {
   if (cli === 'codex') {
+    const home = process.env.CODEX_HOME ?? join(homedir(), '.codex')
     let def = ''
-    try { def = /^\s*model\s*=\s*"([^"]+)"/m.exec(readFileSync(join(process.env.CODEX_HOME ?? join(homedir(), '.codex'), 'config.toml'), 'utf8'))?.[1] ?? '' } catch { /* none */ }
-    return [{ id: 'codex/default', label: def ? `${def} (default)` : 'default' }]
+    try { def = /^\s*model\s*=\s*"([^"]+)"/m.exec(readFileSync(join(home, 'config.toml'), 'utf8'))?.[1] ?? '' } catch { /* none */ }
+    // the models Codex itself offers (its picker's list, cached by the CLI), best first
+    let ms: { slug: string; display_name?: string; visibility?: string; priority?: number }[] = []
+    try { ms = JSON.parse(readFileSync(join(home, 'models_cache.json'), 'utf8')).models ?? [] } catch { /* none */ }
+    const list = ms.filter(m => m.slug && m.visibility !== 'hide').sort((a, b) => +(b.slug === def) - +(a.slug === def) || (a.priority ?? 99) - (b.priority ?? 99))   // its default first
+    const out = list.map(m => ({ id: `codex/${m.slug}`, label: `${m.display_name ?? m.slug}${m.slug === def ? ' (default)' : ''}` }))
+    if (def && !list.some(m => m.slug === def)) out.unshift({ id: `codex/${def}`, label: `${def} (default)` })
+    return out.length ? out : [{ id: 'codex/default', label: 'default' }]
   }
   let def = ''
   try { def = JSON.parse(readFileSync(join(homedir(), '.gemini', 'settings.json'), 'utf8'))?.model?.name ?? '' } catch { /* none */ }

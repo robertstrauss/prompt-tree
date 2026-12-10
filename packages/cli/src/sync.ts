@@ -2,8 +2,8 @@
 // source table (core/sources.ts). One mtime cache for every file: a file is read again only when it
 // changed. Agents' sessions (Claude Code, Codex) are swept every few seconds once any were imported;
 // workspace files (markdown, scripts) when their folder is listed or walked.
-import { readdirSync, statSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, readdirSync, statSync, watch as fsWatch, type FSWatcher } from 'node:fs'
+import { basename, join } from 'node:path'
 import { SOURCES, filePart, sourceForFile, type Node, type Source, type Store } from '../../core/src/mod.ts'
 
 const SKIP = new Set(['node_modules', 'Library', 'Applications', '.git', 'dist', 'build', '.venv', 'venv', '__pycache__'])
@@ -88,6 +88,30 @@ export function syncer(store: Store) {
     return [...t.nodes.values()].find(x => !before.has(x.id)) ?? (after ? t.nodes.get(after.id) : undefined)
   }
 
-  return { file, sessions, folder, write, insert }
+  /** Agents' session folders, watched: a file written shows within a fraction of a second (the sweep
+   *  stays as the fallback). Only sources with something imported, as for the sweep. */
+  const watchers: FSWatcher[] = []
+  const queued = new Map<string, NodeJS.Timeout>()
+  const watchSessions = () => {
+    for (const src of SOURCES) {
+      if (!src.watch) continue
+      const dir = src.watch.dir()
+      if (!existsSync(dir)) continue
+      try {
+        watchers.push(fsWatch(dir, { recursive: true }, (_ev, name) => {
+          if (!name || !src.watch!.name.test(basename(String(name)))) return
+          const ids = store.treeIds()
+          if (!ids.some(id => id.startsWith(src.prefix))) return
+          const f = join(dir, String(name))
+          if (process.env.PT_NO_IMPORT && !knownFiles(ids).has(f)) return
+          clearTimeout(queued.get(f))                  // a burst of writes: read once, 60 ms after the last
+          queued.set(f, setTimeout(() => { queued.delete(f); file(f, src) }, 60))
+        }))
+      } catch { /* no recursive watching here: the sweep covers it */ }
+    }
+    return () => { for (const w of watchers.splice(0)) w.close() }
+  }
+
+  return { file, sessions, folder, write, insert, watchSessions }
 }
 export type Syncer = ReturnType<typeof syncer>

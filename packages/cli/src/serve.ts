@@ -25,8 +25,8 @@ import { syncer } from './sync.ts'
 import { runIn, complete } from './shell.ts'
 import * as clis from './clis.ts'
 import { onPath } from './connections.ts'
-import { Embeddings, embedModel, fuse } from './embed.ts'
-import { Index, Store, ancestry, ulid, claudeCode, codex, gemini, filePart, sourceForFile, sourceOf, graph, path, seedPrompt, stickyPrompt, transcript, type Event, type Graph, type Node, type Tree } from '../../core/src/mod.ts'
+import { Embeddings, embedModel } from './embed.ts'
+import { Index, Store, ancestry, ulid, claudeCode, codex, gemini, filePart, sourceForFile, sourceOf, graph, path, seedPrompt, splitSeed, stickyPrompt, transcript, type Event, type Graph, type Node, type Tree } from '../../core/src/mod.ts'
 
 const WEB = fileURLToPath(new URL('../../web/dist/', import.meta.url))
 const MIME: Record<string, string> = {
@@ -102,7 +102,7 @@ export function serve(store: Store, port = 4777) {
       const msg = `data: ${JSON.stringify({ v: version, trees: [...dirty] })}\n\n`
       dirty.clear()
       for (const r of listeners) r.write(msg)
-    }, 250)
+    }, 80)
   })
   setInterval(() => { for (const r of listeners) r.write(': ping\n\n') }, 25_000).unref()
 
@@ -180,15 +180,18 @@ export function serve(store: Store, port = 4777) {
     if (t.info.adapter === 'claude-code' && t.meta.title && t.meta.title !== t.info.title) return   // Claude Code titled it
     const ns = [...t.nodes.values()].filter(n => !n.meta?.sidechain).sort((a, b) => (a.ts < b.ts ? -1 : 1))
     const text = (n?: Node) => (n?.content ?? []).map(c => (c.t === 'text' ? c.md : '')).join('\n').trim()
-    const q = text(ns.find(n => n.role === 'user' && text(n))), a = text(ns.find(n => n.role === 'assistant' && text(n)))
+    const sp = splitSeed(text(ns.find(n => n.role === 'user' && text(n)))), q = sp.seed ? `${sp.prompt}\n\n(asked about this, given above it:)\n${sp.seed.slice(0, 800)}` : sp.prompt, a = text(ns.find(n => n.role === 'assistant' && text(n)))
     if (!q || !a) return
     titling.add(id)
     agent.aiTitle(q, a).then(title => {
       if (title && store.hasTree(id)) { store.append(id, [{ e: 'meta', id, ts: new Date().toISOString(), set: { title, title_by: 'ai' } }]); get(id) }
     }).finally(() => titling.delete(id))
   }
-  const titleWhenDone = (run: agent.Run, id: () => string | undefined) => run.listeners.add(line => {
-    if (line.startsWith('{"type":"pt_done"')) { const t = id(); if (t) titleChat(t) }
+  const titleWhenDone = (run: agent.Run, id: (doneTurn?: string) => string | undefined) => run.listeners.add(line => {
+    if (!line.startsWith('{"type":"pt_done"')) return
+    let turn: string | undefined
+    try { turn = JSON.parse(line).turn } catch { /* none */ }
+    const t = id(turn); if (t) titleChat(t)
   })
   // ones started here before this, without a title yet
   setTimeout(() => { for (const t of store.treeIds()) { const m = get(t).tree.meta; if (m.started_here && !m.title_by) titleChat(t) } }, 5000).unref()
@@ -206,6 +209,7 @@ export function serve(store: Store, port = 4777) {
   }
   setTimeout(sweep, 2000).unref()
   setInterval(sweep, 5000).unref()
+  files.watchSessions()
   const sync = (file: string) => {
     claudeCode.importClaudeCode(store, file)
     ownSession(file)
@@ -282,6 +286,7 @@ export function serve(store: Store, port = 4777) {
               const cont = !!own && atEnd && t.info.adapter === cli && (cli === 'codex' || clis.geminiCan().resume)
               const run = clis.startCliRun({ cli, model: String(b.model), cwd, text: cont ? text : docSeed(tree, n, text) ?? seedPrompt(transcript(path(tree, n.id)), text),
                 ...(cont ? { session: own, fork: !!b.branch } : {}) }, { sync: syncCli(cont ? undefined : { tree: tid, node: n.id }, cwd) })
+              if (!cont) titleWhenDone(run, turn => turn?.split('/')[0])
               return json(res, { run: run.id })
             }
             if (n && n.source?.adapter !== 'claude-code') {    // not Claude Code's: a new session, seeded with the conversation
@@ -310,6 +315,7 @@ export function serve(store: Store, port = 4777) {
             const turnOf = (t: string, id: string) => { get(t); return currentGraph().turnAt(t, id) }
             if (clis.cliOf(model)) {                          // Codex or Gemini: a new session of theirs there
               const run = clis.startCliRun({ cli: clis.cliOf(model)!, model, cwd, text }, { sync: syncCli(undefined, cwd) })
+              titleWhenDone(run, turn => turn?.split('/')[0])
               return json(res, { run: run.id })
             }
             if (!modes.isMode(model) && !anthropic.isAnthropic(model) && !local.isLocal(model)) {   // Claude Code: a new session there
@@ -704,11 +710,26 @@ export function serve(store: Store, port = 4777) {
         index.sync()
         emb ??= new Embeddings(index.db)
         const g = currentGraph()
+        // exact matches, ranked: in the turn's or chat's title first (the whole query, then every word),
+        // then by how closely the best message matches (BM25) and how many of the turn's messages match
         const exact = new Map<string, string>()         // turn → snippet
+        const hit = new Map<string, { best: number; n: number }>()
         for (const r of index.search(q, 3000, true)) {
           const t = g.turnAt(r.tree, r.id)
-          if (t && !exact.has(t)) exact.set(t, r.snip)
+          if (!t) continue
+          if (!exact.has(t)) exact.set(t, r.snip)
+          const h = hit.get(t)
+          if (h) { h.n++; h.best = Math.min(h.best, r.rank) } else hit.set(t, { best: r.rank, n: 1 })
         }
+        const ql = q.toLowerCase().trim(), qw = ql.split(/\s+/).filter(Boolean)
+        const turnById = new Map(g.turns.map(t => [t.id, t])), treeTitle = new Map(g.trees.map(t => [t.id, (t.title ?? '').toLowerCase()]))
+        const titleScore = (title: string) => !title ? 0 : title.includes(ql) ? (title === ql ? 60 : title.startsWith(ql) ? 45 : 35)
+          : qw.every(w => title.includes(w)) ? 20 : qw.some(w => title.includes(w)) ? 5 : 0
+        const score = (id: string) => {
+          const t = turnById.get(id), h = hit.get(id)!
+          return Math.max(titleScore((t?.title ?? '').toLowerCase()), 0.8 * titleScore(treeTitle.get(t?.group ?? '') ?? '')) - h.best * 2 + Math.log2(1 + h.n) * 3
+        }
+        const ranked = [...exact.keys()].filter(id => !(turnById.get(id)?.auto && turnById.get(id)?.role === 'system')).map(id => [id, score(id)] as const).sort((a, b) => b[1] - a[1]).map(([id]) => id)
         ;(async () => {
         const m = await embedModel()
         let near: string[] = []
@@ -721,7 +742,7 @@ export function serve(store: Store, port = 4777) {
         // by meaning only: one of each text (a boilerplate turn repeated across chats would flood the list)
         const seen = new Set<string>()
         near = near.filter(id => exact.has(id) || (!seen.has(title.get(id) ?? '') && !!seen.add(title.get(id) ?? '')))
-        const ids = fuse([...exact.keys()], near).filter(id => title.has(id))
+        const ids = [...ranked, ...near.filter(id => !exact.has(id))].filter(id => title.has(id))   // by meaning only: after every exact match
         return json(res, {
           q, turns: ids.map(id => ({ id, snip: exact.get(id) ?? `≈ ${title.get(id)}`, ...(exact.has(id) ? {} : { near: true }) })),
           semantic: m ? { model: m.id, ...emb!.progress, ...(emb!.error ? { error: emb!.error } : {}) } : null,
