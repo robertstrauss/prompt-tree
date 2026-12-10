@@ -995,3 +995,13 @@ body.dragging-ui, body.dragging-ui * { user-select: none !important; -webkit-use
 .lrow.renaming input { width: 100%; font: inherit; font-size: 13px; padding: 3px 6px; border: 1px solid var(--accent); border-radius: 6px; outline: none; background: var(--card, #fff); }
 .item-err { position: sticky; bottom: 6px; margin: 6px; padding: 6px 9px; background: #fde8e6; color: #8a2a20; border-radius: 8px; font-size: 12px; cursor: pointer; }
 .lrow.archived .lt { color: #999; }
+
+/* structured input in a message (<skill_info>…</skill_info>): a closed box with the tag's name */
+.xtag { margin: 6px 0; border: 1px solid var(--line); border-radius: 8px; background: rgba(0,0,0,.025); font-size: 12.5px; }
+.xtag > summary { cursor: pointer; padding: 4px 9px; list-style: none; display: flex; align-items: baseline; gap: 2px; color: #555; user-select: none; }
+.xtag > summary::-webkit-details-marker { display: none; }
+.xtag > summary::before { content: '▸'; font-size: 10px; margin-right: 6px; color: #999; transition: transform .12s; display: inline-block; }
+.xtag[open] > summary::before { transform: rotate(90deg); }
+.xtag-name { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 600; color: #6b4fa0; }
+.xtag-attrs { margin-left: 6px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: #999; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.xtag-body { padding: 6px 10px 8px; border-top: 1px solid var(--line); white-space: pre-wrap; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; max-height: 50vh; overflow: auto; }

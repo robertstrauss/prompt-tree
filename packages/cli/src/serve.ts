@@ -180,6 +180,24 @@ export function serve(store: Store, port = 4777) {
   }
   setTimeout(syncCodex, 2000).unref()
   setInterval(syncCodex, 60_000).unref()
+  // Claude Code sessions (once any were imported): those whose file changed since, every 10 s, so a
+  // chat running elsewhere (the terminal, the desktop app) shows its new turns
+  const ccSeen = new Map<string, number>()
+  const syncClaude = () => {
+    let files: string[] = []
+    try { files = claudeCode.sessionFiles() } catch { return }
+    if (!files.some(f => store.hasTree(claudeCode.treeIdFor(f)))) return     // never imported here (pt import claude-code)
+    for (const f of files) {
+      try {
+        const m = statSync(f).mtimeMs
+        if (ccSeen.get(f) === m) continue
+        ccSeen.set(f, m)
+        claudeCode.importClaudeCode(store, f)          // only the lines added since are read
+      } catch { /* mid-write, or unreadable */ }
+    }
+  }
+  setTimeout(syncClaude, 3000).unref()
+  setInterval(syncClaude, 10_000).unref()
   const sync = (file: string) => {
     claudeCode.importClaudeCode(store, file)
     ownSession(file)

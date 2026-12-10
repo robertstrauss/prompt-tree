@@ -562,7 +562,7 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
   // drag the background to pan
   const drag = useRef<{ x: number; y: number; vx: number; vy: number } | null>(null)
   const onPointerDown = (e: React.PointerEvent) => {
-    if (e.button !== 0 || (e.target as HTMLElement).closest('.card, .pop, button, .ghostcard')) return
+    if (e.button !== 0 || (e.target as HTMLElement).closest('.card, .pop, button, .ghostcard, .coltitle.opens')) return
     drag.current = { x: e.clientX, y: e.clientY, vx: view.current.x, vy: view.current.y }
     ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
   }

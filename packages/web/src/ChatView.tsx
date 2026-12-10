@@ -11,7 +11,7 @@ import { Composer, EDITOR } from './Composer.tsx'
 import { drafts, useDrafts } from './drafts.ts'
 import type { Block } from '../../core/src/types.ts'
 import { oneLine, seedInfo, splitSeed, stickyQuote } from '../../core/src/turns.ts'
-import { Md } from './md.tsx'
+import { Md, Tagged } from './md.tsx'
 import { LiveView, liveInit, liveStep, type Live } from './live.tsx'
 import { EditCtx, Src, imageFormat, type EditOpen } from './Source.tsx'
 import { EditorPane } from './EditorPane.tsx'
@@ -1392,7 +1392,7 @@ function BlockBody({ b, i, node, live }: { b: Block; i: number; node: PathNode; 
   switch (b.t) {
     case 'text': {
       const { seed, prompt } = splitSeed(b.md)
-      if (!seed) return live && node.meta?.format !== 'plain' ? <Md text={prompt} /> : <div className="plain">{stripReminders(prompt)}</div>
+      if (!seed) return live && node.meta?.format !== 'plain' ? <Md text={prompt} /> : <div className="plain"><Tagged text={stripReminders(prompt)} render={(t, k) => <span key={k}>{t}</span>} /></div>
       // the context it was given is not shown (the wire above leads back to it): only what it was
       const d = seedInfo(seed).doc, quote = d ? stickyQuote(b.md) : ''
       const own = quote ? prompt.replace(/^(?:>[^\n]*\n)+\n?/, '').trim() : prompt
@@ -1403,7 +1403,7 @@ function BlockBody({ b, i, node, live }: { b: Block; i: number; node: PathNode; 
             {quote && <><br /><b>Selection:</b> <span title={quote.slice(0, 1200)}>“{abbr.length > 140 ? `${abbr.slice(0, 140)}…` : abbr}”</span></>}</>
             : <><b>Context:</b> the conversation above, as a transcript</>}
         </div>
-        {live ? <Md text={own} /> : <div className="plain">{stripReminders(own)}</div>}
+        {live ? <Md text={own} /> : <div className="plain"><Tagged text={stripReminders(own)} render={(t, k) => <span key={k}>{t}</span>} /></div>}
       </>
     }
     case 'image': return <Src kind="image" source="" formats={[imageFormat(blobUrl(b.blob, b.mime))]}><VisualView v={{ k: 'image', node: node.id, blob: b.blob, mime: b.mime }} tree="" /></Src>

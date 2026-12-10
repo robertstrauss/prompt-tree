@@ -1,13 +1,14 @@
 // Markdown with math. `$…$` is math only when it looks like math (pandoc's rule, stricter), so shell
 // variables (`$HOME`, `$P and $Q`) and prices stay text; KaTeX errors render as plain text, not red.
 // Equations, tables and code blocks keep their source: a `</>` toggle and copy menu on hover (§2.4).
-import { createContext, useContext, useMemo } from 'react'
+import { createContext, useContext, useMemo, type ReactNode } from 'react'
 import Markdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
 import rehypeKatex from 'rehype-katex'
 import 'katex/dist/katex.min.css'
 import { guardDollars } from './dollars.ts'
+import { splitTags } from './xtags.ts'
 import { MATH_FORMATS, Src, TABLE_FORMATS, texOf } from './Source.tsx'
 import { FENCE_LANGS, Fence } from './Fence.tsx'
 
@@ -30,8 +31,27 @@ function MathSpan({ node, children, ...props }: any) {
   )
 }
 
+/** Structured input in a message (`<skill_info>…</skill_info>`): a closed box with the tag's name,
+ *  opened to show what it holds, as written. */
+export function XTag({ name, attrs, body }: { name: string; attrs: string; body: string }) {
+  return <details className="xtag"><summary><span className="xtag-name">{name}</span>{attrs && <span className="xtag-attrs"> {attrs}</span>}</summary>
+    <div className="xtag-body">{body || <i>(empty)</i>}</div></details>
+}
+
+/** Text with its outermost tags as boxes; the rest drawn by `render`. */
+export function Tagged({ text, render }: { text: string; render: (s: string, k: number) => ReactNode }) {
+  const segs = useMemo(() => splitTags(text), [text])
+  if (segs.length === 1 && segs[0].t === 'text') return <>{render(segs[0].s, 0)}</>
+  return <>{segs.map((x, k) => (x.t === 'tag' ? <XTag key={k} name={x.name} attrs={x.attrs} body={x.body} /> : render(x.s, k)))}</>
+}
+
 export function Md({ text, plain }: { text: string; plain?: boolean }) {
   const md = text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '').trim()
+  if (plain) return <MdOne text={md} plain />
+  return <Tagged text={md} render={(s, k) => <MdOne key={k} text={s.trim()} />} />
+}
+
+function MdOne({ text: md, plain }: { text: string; plain?: boolean }) {
   const src = useMemo(() => guardDollars(md), [md])
   const components = useMemo<Components | undefined>(() => (plain ? undefined : {
     span: MathSpan,

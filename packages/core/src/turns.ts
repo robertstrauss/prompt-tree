@@ -251,10 +251,19 @@ function textOf(n: Node): string {
 }
 
 /** Strip harness noise (system reminders, command wrappers) and fold to one line. */
+const HTML_TAG = /^(a|b|i|u|s|em|strong|code|kbd|sub|sup|span|div|p|br|img|details|summary|pre|mark|small|table|tr|td|th|ul|ol|li|h[1-6])$/i
 export function oneLine(s: string, max: number): string {
   s = s.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, ' ').replace(/^<prior-conversation>[\s\S]*<\/prior-conversation>/, ' ')
     .replace(/<(command-name|command-message|command-args|local-command-stdout)>([\s\S]*?)<\/\1>/g, (_, tag, v) => tag === 'command-name' ? v : tag === 'command-args' ? v : ' ')
-    .replace(/<[^>]{1,40}>/g, ' ')
+  // structured input (<skill_info>…</skill_info>) is not what the message says: left out of the title,
+  // unless it is all there is (then its tags' names); tags in `code` stay as written
+  const code: string[] = []
+  s = s.replace(/`[^`\n]+`/g, m => `\u0000${code.push(m) - 1}\u0000`)
+  const blocks = /<([A-Za-z][\w.:-]*)(?:\s[^<>]*)?>[\s\S]*?<\/\1>/g
+  const names = [...s.matchAll(blocks)].map(m => m[1]).filter(n => !HTML_TAG.test(n))
+  const rest = s.replace(blocks, (m, n: string) => (HTML_TAG.test(n) ? m : ' '))
+  s = (rest.replace(/<[^>]{1,40}>/g, ' ').trim() ? rest : names.join(' '))
+  s = s.replace(/<[^>]{1,40}>/g, ' ').replace(/\u0000(\d+)\u0000/g, (_, i) => code[+i])
     .replace(/^#{1,6}\s+/gm, '')                       // markdown heading marks
     .replace(/(\*\*|__)(?=\S)([^\n]*?\S)\1/g, '$2').replace(/(^|[\s(])[*_](?=\S)([^*_\n]*?\S)[*_](?=$|[\s).,;:!?])/g, '$1$2')   // emphasis marks
     .replace(/\s+/g, ' ').trim()
