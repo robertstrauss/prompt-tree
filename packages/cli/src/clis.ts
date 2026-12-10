@@ -90,11 +90,11 @@ export function startCliRun(r: CliReq, hooks: CliHooks): Run {
   run.emit(JSON.stringify({ type: 'pt_start', model: r.model, cwd }))
   const child = spawn(r.cli, args, { cwd, stdio: ['pipe', 'pipe', 'pipe'], env: process.env })
   child.stdin.end(r.text)
-  let file: string | undefined, thread = r.cli === 'codex' && !r.fork ? r.session : undefined
+  let file: string | undefined, thread = !r.fork ? r.session : undefined
   const find = () => {
     if (file) return file
     if (r.cli === 'codex') file = thread ? codexFile(thread) : undefined
-    else file = gm.newestSession(cwd, t0)
+    else file = thread ? gm.sessionFile(thread) : gm.newestSession(cwd, t0)
     return file
   }
   let buf = '', err = '', plain = ''
@@ -110,6 +110,7 @@ export function startCliRun(r: CliReq, hooks: CliHooks): Run {
       let e: any
       try { e = JSON.parse(l) } catch { continue }
       if (e.type === 'thread.started' && e.thread_id) thread = e.thread_id
+      if (e.type === 'init' && e.session_id) thread = e.session_id                 // Gemini
       for (const x of r.cli === 'codex' ? codexEvent(e) : geminiEvent(e, gtext)) run.emit(x)
     }
   })
@@ -122,6 +123,7 @@ export function startCliRun(r: CliReq, hooks: CliHooks): Run {
     clearInterval(tick)
     let turn: string | undefined
     try { turn = sync() } catch { /* reported below */ }
+    if (/not running in a trusted directory/.test(err)) err = `Gemini doesn't trust ${cwd} yet: run \`gemini\` there once and trust the folder, then send again.`
     const why = e ? e.message : code ? err.trim().split('\n').filter(l => !/^\s*at /.test(l) && !/^Loaded cached credentials/.test(l)).slice(-6).join('\n') || `exit ${code}` : undefined
     run.finish({ code, turn, error: why ?? (turn ? undefined : `${r.cli} answered, but its session file was not found`) })
   }

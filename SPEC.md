@@ -783,6 +783,9 @@ inserting and the document kind all go through it; a new file kind (notebooks, Â
   conversation so far. `codex exec --json` events become the page's live steps (messages, reasoning,
   commands, file changes, to-dos); Gemini's `stream-json` likewise, or its plain text on older CLIs
   (then Connections suggests updating). The session file is read in every 2 s and when the run ends.
+  Newer Gemini CLIs write `.jsonl` sessions under a folder named after the project (`.project_root`
+  gives its path) and run headless only in folders the user trusted in Gemini; an untrusted folder
+  is reported, not bypassed.
 - **Fold an agent's work** (setting, on by default): in a reply, everything before the answer (its
   last message with text) folds under one â–¸: tool calls and results, images it fetched for itself,
   thinking and notes along the way. The prompt, what it drew for the reader (charts, widgets,
