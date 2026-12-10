@@ -551,6 +551,33 @@ export function App() {
     setSide({ mode: 'half', turn: t, focus, key: ++openKey.current })
   }
   useEffect(() => { if (!open && side) { setOpen(side); setSide(null) } else if (open?.mode === 'full' && side) setSide(null) }, [open, side])
+  // a link to a file in a message (an absolute path, ~/…, file://, with :line or #L…): the file opens as a
+  // document beside the chat, at that line; not the browser following it back to the canvas
+  const openRef = useRef(open); openRef.current = open
+  const openFileRef = useRef<(href: string) => void>(() => {})
+  openFileRef.current = async (href: string) => {
+    const r = await fetch(`/api/openfile?path=${encodeURIComponent(href)}`).then(x => x.json()).catch(() => ({ error: 'unreachable' }))
+    if (r.pdf) { openPdf(r.pdf).catch(() => {}); return }
+    if (r.dir) { setOpen(null); setSide(null); pickRoot(r.dir); return }
+    if (!r.turn) { if (r.error) console.warn(r.error); return }
+    const ng = await getGraph(); setG(ng)
+    const t = ng.turns.find(x => x.id === r.turn)
+    if (!t) return
+    if (openRef.current) splitFrom(false)(t, r.node)
+    else setOpen({ mode: 'full', turn: t, focus: r.node, key: ++openKey.current })
+  }
+  useEffect(() => {
+    const click = (e: MouseEvent) => {
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey) return
+      const a = (e.target as HTMLElement).closest?.('a[href]') as HTMLAnchorElement | null
+      const href = a?.getAttribute('href') ?? ''
+      if (!a || !/^(\/(?!api\/)|~\/|file:\/\/)/.test(href)) return
+      e.preventDefault(); e.stopPropagation()
+      openFileRef.current(decodeURI(href))
+    }
+    document.addEventListener('click', click, true)
+    return () => document.removeEventListener('click', click, true)
+  }, [])
   /** A PDF in the file list that was never read: read it (its pages' text), then open it. */
   const openPdf = async (path: string) => {
     const { title, pages, ars } = await pageTexts(path)

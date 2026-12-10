@@ -808,6 +808,10 @@ inserting and the document kind all go through it; a new file kind (notebooks, �
 - **Editing is inline**: ✎ on a reply, or editing an element, turns that message into the rich editor
   in place (code: the code editor in its language); ⌘↵ saves (an agent's: a new branch), Esc cancels.
   There is no pop-out editor.
+- **File links** in messages (an absolute path, `~/…` or `file://`, with `:line` or `#Lline`) open the
+  file as a document in the side pane, at the part holding that line (`/api/openfile`); a PDF opens as
+  a document, a folder becomes the workspace. An agent's setup turn is hidden even with automated
+  events shown.
 
 ## 16. Graph mode
 

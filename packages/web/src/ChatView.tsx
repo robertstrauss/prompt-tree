@@ -161,13 +161,13 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
     let skip = false
     for (const n of nodes ?? []) {
       const t = turnsById.get(`${(n.tree && groupOf.get(n.tree)) ?? turn.group}/${n.id}`)
-      if (t) skip = !!t.auto && t.role === 'system' && !settings.automated   // an agent's own setup (Codex's instructions)
+      if (t) skip = !!t.auto && t.role === 'system'   // an agent's own setup (Codex's instructions): never drawn
       if (skip) continue
       if (t || !out.length) out.push({ key: n.id, turn: t, nodes: [n] })
       else out.at(-1)!.nodes.push(n)
     }
     return out
-  }, [nodes, turnsById, turn.group, settings.automated])
+  }, [nodes, turnsById, turn.group])
   const target = focus ?? turn.first
   const targetIdx = Math.max(0, bubbles.findIndex(b => b.nodes.some(n => n.id === target)))
   const compactBefore = (i: number) => { for (let j = Math.min(i, bubbles.length - 1); j > 0; j--) if (bubbles[j].turn?.kind === 'compact') return j; return 0 }

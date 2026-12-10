@@ -584,6 +584,35 @@ export function serve(store: Store, port = 4777) {
         watchRoot(resolve(q))
         return json(res, { docs: docs.listDocs(store, resolve(q)), changed })
       }
+      if (p === '/api/openfile') {                   // a file a message links to: read in as a document; the part at its line
+        let raw = decodeURIComponent(url.searchParams.get('path') ?? '').replace(/^file:\/\//, '')
+        let line = Number(url.searchParams.get('line')) || 0
+        const m = raw.match(/^(.*?)(?::(\d+)(?::\d+)?|#L(\d+)(?:-L?\d+)?)$/)
+        if (m && !existsSync(raw)) { raw = m[1]; line ||= Number(m[2] ?? m[3]) }
+        const file = resolve(raw.replace(/^~(?=\/)/, homedir()))
+        if (!existsSync(file)) return json(res, { error: `no file ${file}` }, 404)
+        if (statSync(file).isDirectory()) return json(res, { dir: file })
+        if (/\.pdf$/i.test(file)) return json(res, { pdf: file })
+        const src = sourceForFile(file)
+        if (!src?.treeIdFor || src.kind !== 'doc') return json(res, { other: file })
+        files.file(file, src, true)
+        watchRoot(dirname(file))
+        const tid = src.treeIdFor(file)
+        if (!store.hasTree(tid)) return json(res, { other: file })
+        // the part holding the line: the file's parts in order, counting their lines
+        const t = get(tid).tree, order: Node[] = []
+        for (let n: Node | undefined = t.nodes.get(t.roots[0]); n; n = t.nodes.get((t.children.get(n.id) ?? [])[0])) order.push(n)
+        let at = order[0], seen = 0
+        for (const n of order) {
+          const b = n.content.find(x => x.t === 'code' || x.t === 'text') as { src?: string; md?: string } | undefined
+          const lines = ((b?.src ?? b?.md ?? '').match(/\n/g)?.length ?? 0) + 1
+          at = n
+          if (line && seen + lines >= line) break
+          if (!line) break
+          seen += lines
+        }
+        return json(res, { tree: tid, turn: at ? currentGraph().turnAt(tid, at.id) : null, node: at?.id, line })
+      }
       if (p === '/api/doclayout') {                  // the layouts kept for a PDF's pages
         const file = resolve(url.searchParams.get('path') ?? '')
         if (!/\.pdf$/i.test(file) || !existsSync(file)) return json(res, { pages: {} })

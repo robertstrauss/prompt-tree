@@ -138,10 +138,12 @@ export function prepare(turns: GraphTurn[], trees: GraphTree[], s: Settings, exp
 
   // ---- automated events (task notifications, slash commands): hidden, their children moved up to
   // the nearest shown turn; or (setting on) kept as thin lines
-  if (!s.automated && ts.some(t => t.auto)) {
+  // (an agent's own setup turn, Codex's instructions, always: it is not an event, nobody wrote it)
+  const hidden = (t?: GraphTurn) => !!t?.auto && (!s.automated || t.role === 'system')
+  if (ts.some(t => hidden(t))) {
     const byId = new Map(ts.map(t => [t.id, t]))
-    const up = (id: string | null): string | null => { let p = id; while (p && byId.get(p)?.auto) p = byId.get(p)!.parent; return p }
-    ts = ts.filter(t => !t.auto).map(t => (t.parent && byId.get(t.parent)?.auto ? { ...t, parent: up(t.parent) } : t))
+    const up = (id: string | null): string | null => { let p = id; while (p && hidden(byId.get(p))) p = byId.get(p)!.parent; return p }
+    ts = ts.filter(t => !hidden(t)).map(t => (t.parent && hidden(byId.get(t.parent)) ? { ...t, parent: up(t.parent), spawn: t.spawn ?? byId.get(t.parent)!.spawn } : t))
   }
 
   // ---- compaction: a compaction's ancestors fold away and it becomes the root -------------------
