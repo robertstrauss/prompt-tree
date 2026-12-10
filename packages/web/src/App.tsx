@@ -554,8 +554,8 @@ export function App() {
   // a link to a file in a message (an absolute path, ~/…, file://, with :line or #L…): the file opens as a
   // document beside the chat, at that line; not the browser following it back to the canvas
   const openRef = useRef(open); openRef.current = open
-  const openFileRef = useRef<(href: string) => void>(() => {})
-  openFileRef.current = async (href: string) => {
+  const openFileRef = useRef<(href: string, where?: 'side' | 'full') => Promise<void>>(async () => {})
+  openFileRef.current = async (href: string, where: 'side' | 'full' = 'side') => {
     const r = await fetch(`/api/openfile?path=${encodeURIComponent(href)}`).then(x => x.json()).catch(() => ({ error: 'unreachable' }))
     if (r.pdf) { openPdf(r.pdf).catch(() => {}); return }
     if (r.dir) { setOpen(null); setSide(null); pickRoot(r.dir); return }
@@ -563,7 +563,7 @@ export function App() {
     const ng = await getGraph(); setG(ng)
     const t = ng.turns.find(x => x.id === r.turn)
     if (!t) return
-    if (openRef.current) splitFrom(false)(t, r.node)
+    if (openRef.current && where === 'side') splitFrom(false)(t, r.node)
     else setOpen({ mode: 'full', turn: t, focus: r.node, key: ++openKey.current })
   }
   useEffect(() => {
@@ -682,7 +682,7 @@ export function App() {
   return (
     <div className={`app${started ? '' : ' starting'}${open?.mode === 'half' ? ' split' : ''}${split ? ' split2' : ''}${gitOn ? ' git' : ''}${zenOn ? ` zen${peek ? ' peek' : ''}` : ''}`}>
       {listOn && started && <ListSidebar docs={docs || work} work={work} root={root} home={home} items={items} trees={g.trees} openGroup={open?.turn.group} onCanvas={work ? openSet : undefined}
-        onOpen={openGroup} onOpenFull={openGroupFull} onOpenPdf={openPdf} onClose={toggleList} onChanged={onRefresh} onFork={forkGroup} showArchived={settings.archived} />}
+        onOpen={openGroup} onOpenFull={openGroupFull} onOpenFile={(p: string) => openFileRef.current(p, 'full')} onOpenPdf={openPdf} onClose={toggleList} onChanged={onRefresh} onFork={forkGroup} showArchived={settings.archived} />}
       <div className="panes" ref={panes} style={{ '--split': `${splitAt * 100}%` } as React.CSSProperties}>
       <div className="topbar" ref={sideRoom}>
           <div className="hud">

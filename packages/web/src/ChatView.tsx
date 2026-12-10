@@ -485,15 +485,19 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
   const [noteSide, setNoteSide] = useState(false)
   const extra = noteSide ? NOTE_GAP + NOTE_W + 12 : 0
   const railW = (W > 900 ? 220 : W > 640 ? 176 : 0) / (zen ? 2 : 1)                // zen: a slimmer minimap; a narrow pane: none
-  const base = Math.max(Math.min(MIN_COL, W - 32), Math.min(800, W - GUTTER - railW - 16))   // its width at zoom 1 (a narrow pane: the pane)
-  const zMin = Math.max(0.3, Math.min(1, (base + MIN_COL) / 2 / base, extra ? (W - 32 - extra) / base : 1))   // halfway down to MIN_COL, or till the notes fit
+  // its width at zoom 1: the full screen's column, or all a narrower pane has (the minimap then waits
+  // under its edge, peeking out; zooming out makes room for it)
+  const base = Math.max(Math.min(MIN_COL, W - 32), Math.min(800, W - GUTTER - 16))
+  const besideRail = (W - GUTTER - railW - 16) / base                                // the zoom at which the minimap fits beside it
+  const zMin = Math.max(0.3, Math.min(1, (base + MIN_COL) / 2 / base, railW ? besideRail : 1, extra ? (W - 32 - extra) / base : 1))   // halfway down to MIN_COL, till the minimap fits, or till the notes fit
   const V = base * Math.max(zMin, zoom.z)
   // centred; in a narrow window the space on the left is used, down to a narrow gutter
   // centred with its notes when both fit beside the minimap; else the column alone as before (zooming
   // out or panning brings the notes in)
   const E = V + extra
   const defLeft = E + GUTTER + railW + 16 <= W ? Math.max(GUTTER, Math.min((W - E) / 2, W - railW - 16 - E))
-    : V + GUTTER + railW + 16 <= W ? Math.max(GUTTER, Math.min((W - V) / 2, W - railW - 16 - V)) : clampLeft((W - V) / 2, V, W)
+    : V + GUTTER + railW + 16 <= W ? Math.max(GUTTER, Math.min((W - V) / 2, W - railW - 16 - V))
+    : V + GUTTER + 16 <= W ? GUTTER + (W - GUTTER - 16 - V) / 2 : clampLeft((W - V) / 2, V, W)
   const colLeft = zoom.left ?? defLeft
   // reaching the minimap: it goes on top. The column always counts; a note only while it is on screen
   // under where the minimap is (one many pages away is no reason to hide it)

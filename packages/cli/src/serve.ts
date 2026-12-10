@@ -26,7 +26,7 @@ import { runIn, complete } from './shell.ts'
 import * as clis from './clis.ts'
 import { onPath } from './connections.ts'
 import { Embeddings, embedModel } from './embed.ts'
-import { Index, Store, ancestry, ulid, claudeCode, codex, gemini, filePart, sourceForFile, sourceOf, graph, path, seedPrompt, splitSeed, stickyPrompt, transcript, type Event, type Graph, type Node, type Tree } from '../../core/src/mod.ts'
+import { Index, Store, ancestry, ulid, claudeCode, codex, gemini, markdown, filePart, sourceForFile, sourceOf, graph, path, seedPrompt, splitSeed, stickyPrompt, transcript, type Event, type Graph, type Node, type Tree } from '../../core/src/mod.ts'
 
 const WEB = fileURLToPath(new URL('../../web/dist/', import.meta.url))
 const MIME: Record<string, string> = {
@@ -596,6 +596,7 @@ export function serve(store: Store, port = 4777) {
         const src = sourceForFile(file)
         if (!src?.treeIdFor || src.kind !== 'doc') return json(res, { other: file })
         files.file(file, src, true)
+        if (src.adapter === markdown.ADAPTER && !store.hasTree(src.treeIdFor(file))) markdown.importMarkdown(store, file, { plain: true })   // not a notebook: its headings
         watchRoot(dirname(file))
         const tid = src.treeIdFor(file)
         if (!store.hasTree(tid)) return json(res, { other: file })

@@ -10,11 +10,11 @@ import type { Item } from './prepare.ts'
 import { tilde } from './RootPicker.tsx'
 import { ItemActions, ItemRow } from './ItemMenu.tsx'
 
-export function ListSidebar({ docs, work, root, home, items, trees, openGroup, onCanvas, onOpen, onOpenFull, onOpenPdf, onClose, onChanged, onFork, showArchived }: {
+export function ListSidebar({ docs, work, root, home, items, trees, openGroup, onCanvas, onOpen, onOpenFull, onOpenPdf, onOpenFile, onClose, onChanged, onFork, showArchived }: {
   docs: boolean; work?: boolean; root: string; home: string; items: Item[]; trees: GraphTree[]; openGroup?: string
   /** Work: what is on the canvas */
   onCanvas?: Set<string>
-  onOpen: (group: string) => void; onOpenFull?: (group: string) => void; onOpenPdf?: (path: string) => Promise<void>; onClose: () => void
+  onOpen: (group: string) => void; onOpenFull?: (group: string) => void; onOpenPdf?: (path: string) => Promise<void>; onOpenFile?: (path: string) => Promise<void>; onClose: () => void
   /** after a ⋯ action: the graph read again */
   onChanged: () => void
   /** a chat forked: opened at its end, its prompt set to branch */
@@ -34,7 +34,7 @@ export function ListSidebar({ docs, work, root, home, items, trees, openGroup, o
       </div>
       <ItemActions onChanged={() => { setTick(t => t + 1); onChanged() }} onFork={onFork}>
       {docs ? <Files tick={tick} root={root} home={home} filter={filter} openGroup={openGroup} onOpen={onOpen}
-        chats={work ? trees.filter(t => !t.doc && !t.agent && t.cwd).map(t => (t.title ? t : { ...t, title: items.filter(i => i.group === t.id).sort((a, b) => (a.ts < b.ts ? -1 : 1))[0]?.title ?? null })) : undefined} onCanvas={onCanvas} onOpenPdf={work ? onOpenPdf : undefined} />
+        chats={work ? trees.filter(t => !t.doc && !t.agent && t.cwd).map(t => (t.title ? t : { ...t, title: items.filter(i => i.group === t.id).sort((a, b) => (a.ts < b.ts ? -1 : 1))[0]?.title ?? null })) : undefined} onCanvas={onCanvas} onOpenPdf={work ? onOpenPdf : undefined} onOpenFile={onOpenFile} />
         : <Chats items={items} trees={trees} root={root} home={home} filter={filter} openGroup={openGroup} onOpen={onOpen} onOpenFull={onOpenFull} />}
       </ItemActions>
     </div>
@@ -73,7 +73,8 @@ function Chats({ items, trees, root, home, filter, openGroup, onOpen, onOpenFull
   )
 }
 
-function Files({ tick, root, home, filter, openGroup, onOpen, chats, onCanvas, onOpenPdf }: {
+function Files({ tick, root, home, filter, openGroup, onOpen, chats, onCanvas, onOpenPdf, onOpenFile }: {
+  onOpenFile?: (path: string) => Promise<void>
   tick: number; root: string; home: string; filter: string; openGroup?: string; onOpen: (group: string) => void; onOpenFull?: (group: string) => void
   chats?: GraphTree[]; onCanvas?: Set<string>; onOpenPdf?: (path: string) => Promise<void>
 }) {
@@ -111,14 +112,19 @@ function Files({ tick, root, home, filter, openGroup, onOpen, chats, onCanvas, o
         ))}
         {d?.files?.filter(x => keep(x.name)).map(x => {
           const pdf = /\.pdf$/i.test(x.name), path = `${d.path.replace(/\/$/, '')}/${x.name}`
-          const can = !!x.tree || (pdf && !!onOpenPdf)
+          const text = !pdf && !x.tree && /\.(md|markdown|txt|py|ipynb|jl|r|js|ts|tsx|jsx|sh|json|ya?ml|toml|tex|bib|c|cc|cpp|h|hpp|cu|rs|go|java|kt|scala|swift|cs|php|dart|css|html|xml|sql|lua|rb|m)$/i.test(x.name)
+          const can = !!x.tree || (pdf && !!onOpenPdf) || text
           return (
             <ItemRow key={x.name} it={{ key: `f:${path}`, label: x.name, target: { path } }}>
             <button className={`lrow file${can ? '' : ' off'}${x.tree && onCanvas?.has(x.tree) ? ' oncanvas' : ''}${x.tree && x.tree === openGroup ? ' on' : ''}`} disabled={!can || busy === path}
-              title={x.tree ? (onCanvas ? (onCanvas.has(x.tree) ? 'On the canvas: show it' : 'Put it on the canvas') : 'Open') : pdf ? (onOpenPdf ? 'Read it and put it on the canvas' : 'Not read yet: it is read when it is under the workspace') : 'Not a document'}
+              title={x.tree ? (onCanvas ? (onCanvas.has(x.tree) ? 'On the canvas: show it' : 'Put it on the canvas') : 'Open') : pdf ? (onOpenPdf ? 'Read it and put it on the canvas' : 'Not read yet: it is read when it is under the workspace') : text ? 'Read it and open it' : 'Not a document'}
               onClick={() => {
                 if (x.tree) return onOpen(x.tree)
                 if (pdf && onOpenPdf) { setBusy(path); onOpenPdf(path).catch(() => {}).finally(() => setBusy(null)) }
+                else if (text) {                         // not read in yet (deep in the folder, or new): read it now
+                  setBusy(path)
+                  onOpenFile?.(path).catch(() => {}).finally(() => setBusy(null))
+                }
               }}>
               <span className="lic">{pdf ? '▤' : /\.md$/i.test(x.name) ? '¶' : '·'}</span><span className="lt">{x.name}{busy === path ? ' · reading…' : ''}</span>
             </button></ItemRow>

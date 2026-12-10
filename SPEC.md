@@ -812,6 +812,13 @@ inserting and the document kind all go through it; a new file kind (notebooks, Â
   file as a document in the side pane, at the part holding that line (`/api/openfile`); a PDF opens as
   a document, a folder becomes the workspace. An agent's setup turn is hidden even with automated
   events shown.
+- **Every markdown file is a document**: a notebook (timestamped headings) as before; any other split at
+  its headings (`doc.plain`, parts keyed by heading text). A file in the list not read in yet is read
+  when clicked.
+- **A chat started from a note carries on the note's column** (on the canvas, not a side branch); the
+  "Continueâ€¦" bubble goes below it.
+- **Half pane**: the column is as wide as full screen's (800) or all the pane has; the minimap peeks
+  from under its edge. Zooming out can narrow it until the minimap fits beside it, then leaves.
 
 ## 16. Graph mode
 

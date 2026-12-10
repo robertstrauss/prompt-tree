@@ -60,24 +60,51 @@ export function sections(text: string): Section[] {
   })
 }
 
+/** A plain markdown file's parts (opened from a link, no timestamped headings): the text before the first
+ *  heading, then each heading to the next. Keys are the heading's text (and how many before share it). */
+export function plainSections(text: string): Section[] {
+  const lines = text.split('\n')
+  const heads: { line: number; title: string }[] = []
+  let fence = false
+  lines.forEach((l, i) => {
+    if (/^\s*(```|~~~)/.test(l)) fence = !fence
+    const h = !fence && l.match(HEAD)
+    if (h) heads.push({ line: i, title: h[2] })
+  })
+  if (!heads.length || heads[0].line > 0) heads.unshift({ line: 0, title: '' })
+  const seen = new Map<string, number>()
+  return heads.map((h, k) => {
+    const end = k + 1 < heads.length ? heads[k + 1].line : lines.length
+    const n = seen.get(h.title) ?? 0
+    seen.set(h.title, n + 1)
+    return { key: h.title ? `h:${h.title}#${n}` : 'top#0', ts: '', title: h.title, start: h.line, end, md: lines.slice(h.line, end).join('\n').replace(/\s+$/, '') }
+  }).filter(x => x.md.trim())
+}
+const isPlainKey = (k: string | null) => !!k && (k.startsWith('h:') || k === 'top#0')
+const sectionsFor = (text: string, key: string | null) => (isPlainKey(key) ? plainSections(text) : sections(text))
+
 const nodeId = (file: string, s: { ts: string; key: string }) => importId(s.ts, ADAPTER, `${file}#${s.key}`)
 
 /** Read a notebook into the store, or bring its tree up to date with the file. Returns how many events. */
-export function importMarkdown(store: Store, file: string): { tree: string; changed: number; sections: number } {
+export function importMarkdown(store: Store, file: string, opts: { plain?: boolean } = { plain: true }): { tree: string; changed: number; sections: number } {
   const text = readFileSync(file, 'utf8')
-  const secs = sections(text)
   const treeId = treeIdFor(file)
   const had = store.hasTree(treeId)
+  const was = had ? store.load(treeId) : null
+  // a plain markdown file (no timestamped headings): its headings are its parts, all at the time it was first read
+  let secs = sections(text)
+  const plain = !!(was?.meta.doc as { plain?: boolean } | undefined)?.plain || (!!opts.plain && !secs.length && !had)
+  if (plain) { const at = was?.info.created ?? statSync(file).mtime.toISOString(); secs = plainSections(text).map(x => ({ ...x, ts: at })) }
   if (!secs.length && !had) return { tree: treeId, changed: 0, sections: 0 }
   const raw = had ? store.readEvents(treeId).events : []
   const ever = new Map<string, Node>()                    // every node the tree has had, deleted or not
   for (const e of raw) if (e.e === 'node' && !ever.has(e.node.id)) ever.set(e.node.id, e.node)
-  const tree = had ? store.load(treeId) : null
+  const tree = was
   const now = new Date().toISOString(), events: Event[] = []
   const h1 = text.match(/^#\s+(.+)$/m)?.[1]?.trim()
   const title = h1 && !STAMP.test(h1) ? h1 : basename(file).replace(/\.md$/i, '')
   if (!had) events.push({ e: 'tree', tree: { id: treeId, adapter: ADAPTER, uri: file, created: secs[0]?.ts ?? statSync(file).mtime.toISOString() } })
-  if (!had || tree!.meta.title !== title) events.push({ e: 'meta', id: treeId, ts: now, set: { title, cwd: dirname(file), doc: { path: file, notebook: true } } })
+  if (!had || tree!.meta.title !== title) events.push({ e: 'meta', id: treeId, ts: now, set: { title, cwd: dirname(file), doc: { path: file, notebook: !plain, ...(plain ? { plain: true } : {}) } } })
 
   const want = new Set<string>()
   let prev: string | undefined
@@ -113,7 +140,7 @@ export function importMarkdown(store: Store, file: string): { tree: string; chan
 /** Write a section's new text into its file (`md: null` removes it). */
 export function writeSection(file: string, key: string, md: string | null): void {
   const text = readFileSync(file, 'utf8')
-  const s = sections(text).find(x => x.key === key)
+  const s = sectionsFor(text, key).find(x => x.key === key)
   if (!s) throw new Error('that section is not in the file any more')
   const lines = text.split('\n')
   // the section's lines, its blank lines after it included: the new text, then one blank line before
@@ -127,7 +154,7 @@ export function writeSection(file: string, key: string, md: string | null): void
 /** Put a section back after another one (`after` null: before the first), e.g. a delete undone. */
 export function insertSection(file: string, after: string | null, md: string): void {
   const text = readFileSync(file, 'utf8')
-  const secs = sections(text), lines = text.split('\n')
+  const secs = sectionsFor(text, after), lines = text.split('\n')
   let at = after === null ? (secs[0]?.start ?? lines.length) : (secs.find(x => x.key === after)?.end ?? lines.length)
   const atEnd = at === lines.length
   if (atEnd && lines[at - 1] === '' && at > 0) at--      // before the file's final newline

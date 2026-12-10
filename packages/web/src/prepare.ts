@@ -135,6 +135,8 @@ export function prepare(turns: GraphTurn[], trees: GraphTree[], s: Settings, exp
   const archived = s.archived ? new Set<string>() : new Set(trees.filter(t => t.archived).map(t => t.id))
   let ts: GraphTurn[] = turns.filter(t => (s.subagents || !agent.has(t.group)) && (s.checks || !check.has(t.group)) && !archived.has(t.group))
     .map(t => (!s.guessedLinks && t.spawn === 'cli?' ? { ...t, parent: null, spawn: undefined } : t))
+    // a chat started from a note, a document or another chat carries on its lane (it read all above): not a side branch
+    .map(t => (t.spawn === 'seed' ? { ...t, spawn: undefined } : t))
 
   // ---- automated events (task notifications, slash commands): hidden, their children moved up to
   // the nearest shown turn; or (setting on) kept as thin lines
@@ -143,7 +145,7 @@ export function prepare(turns: GraphTurn[], trees: GraphTree[], s: Settings, exp
   if (ts.some(t => hidden(t))) {
     const byId = new Map(ts.map(t => [t.id, t]))
     const up = (id: string | null): string | null => { let p = id; while (p && hidden(byId.get(p))) p = byId.get(p)!.parent; return p }
-    ts = ts.filter(t => !hidden(t)).map(t => (t.parent && hidden(byId.get(t.parent)) ? { ...t, parent: up(t.parent), spawn: t.spawn ?? byId.get(t.parent)!.spawn } : t))
+    ts = ts.filter(t => !hidden(t)).map(t => (t.parent && hidden(byId.get(t.parent)) ? { ...t, parent: up(t.parent), spawn: t.spawn ?? (byId.get(t.parent)!.spawn === 'seed' ? undefined : byId.get(t.parent)!.spawn) } : t))
   }
 
   // ---- compaction: a compaction's ancestors fold away and it becomes the root -------------------
