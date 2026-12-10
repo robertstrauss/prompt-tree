@@ -6,11 +6,13 @@ import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
 import { claudeAvailable } from './agent.ts'
+import { geminiCan } from './clis.ts'
 import * as anthropic from './anthropic.ts'
 import { embedModel } from './embed.ts'
 import { ENDPOINTS, discover } from './local.ts'
 
-export interface Step { label: string; cmd: string }   // what is left to do: "Install", "Connect", "Start", …
+// what is left to do: "Install", "Connect", "Start", …; `action`: a button the server runs, not a command to copy
+export interface Step { label: string; cmd: string; action?: string }
 export interface Connection {
   id: string
   kind: 'agent' | 'local' | 'api' | 'embed'
@@ -21,7 +23,7 @@ export interface Connection {
   testable: boolean
 }
 
-const onPath = (bin: string) => (process.env.PATH ?? '').split(delimiter).some(d => d && existsSync(join(d, bin)))
+export const onPath = (bin: string) => (process.env.PATH ?? '').split(delimiter).some(d => d && existsSync(join(d, bin)))
 const step = (label: string, cmd: string): Step => ({ label, cmd })
 
 const INSTALL: Record<string, Step[]> = {
@@ -38,17 +40,20 @@ const START: Record<string, Step[]> = {
   custom: [step('Connect', 'PT_OPENAI_BASE=<url> PT_OPENAI_KEY=<key> pnpm pt serve')],
 }
 
-export async function connections(): Promise<Connection[]> {
+/** `imported`: how many sessions of each agent the store has (none: an Import button). */
+export async function connections(imported: Record<string, number> = {}): Promise<Connection[]> {
   const [locals, emb] = await Promise.all([discover(), embedModel().catch(() => null)])
   const claude = claudeAvailable(), codex = onPath('codex'), gemini = onPath('gemini'), ollama = onPath('ollama')
   const a = anthropic.agentInfo()
   return [
-    { id: 'claude-code', kind: 'agent', name: 'Claude Code', status: claude ? 'ready' : 'missing', testable: claude,
-      detail: claude ? 'installed and connected' : 'not installed', setup: claude ? [] : INSTALL['claude-code'] },
-    { id: 'codex', kind: 'agent', name: 'Codex CLI', status: codex ? 'partial' : 'missing', testable: codex,
-      detail: codex ? 'installed · import only' : 'not installed', setup: codex ? [step('Import its sessions', 'pnpm pt import codex')] : INSTALL.codex },
-    { id: 'gemini', kind: 'agent', name: 'Gemini CLI', status: gemini ? 'partial' : 'missing', testable: gemini,
-      detail: gemini ? 'installed · sending not supported yet' : 'not installed', setup: gemini ? [] : INSTALL.gemini },
+    ...([['claude-code', 'Claude Code', claude], ['codex', 'Codex CLI', codex], ['gemini', 'Gemini CLI', gemini]] as const).map(([id, name, on]) => {
+      const n = imported[id] ?? 0
+      const importStep: Step = { label: n ? 'Sessions' : 'Import its sessions', cmd: n ? `Import again (${n} here)` : 'Import', action: `import:${id}` }
+      return { id, kind: 'agent' as const, name, status: on ? 'ready' as const : 'missing' as const, testable: on,
+        detail: on ? `installed · sends through its CLI${n ? ` · ${n} session${n === 1 ? "" : "s"} imported, kept up to date` : ''}` : n ? `not installed · ${n} session${n === 1 ? "" : "s"} imported` : 'not installed',
+        setup: [...(on ? [] : INSTALL[id]), ...(on && id === 'gemini' && !geminiCan().resume ? [step('Update (this one is old: no resuming, no live events)', 'npm install -g @google/gemini-cli@latest')] : []),
+          ...(on || n ? [importStep] : [])] }
+    }),
     ...locals.map(l => {
       const ep = ENDPOINTS.find(e => e.id === l.id)
       const api = !!ep?.key

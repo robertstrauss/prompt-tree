@@ -10,6 +10,7 @@ import type { Node } from './types.ts'
 import type { Store } from './store.ts'
 import * as claudeCode from './adapters/claudeCode.ts'
 import * as codex from './adapters/codex.ts'
+import * as gemini from './adapters/gemini.ts'
 import * as markdown from './adapters/markdown.ts'
 import * as script from './adapters/script.ts'
 
@@ -46,6 +47,8 @@ export const SOURCES: Source[] = [
     read: (store, f) => { const r = claudeCode.importClaudeCode(store, f); return { tree: r.tree, changed: r.added + (r.lines ? 1 : 0) } } },
   { adapter: 'codex', kind: 'chat', prefix: 'cx_', files: () => codex.sessionFiles(),
     read: (store, f) => { const r = codex.importCodex(store, f); return { tree: r.tree, changed: r.added + (r.lines ? 1 : 0) } } },
+  { adapter: 'gemini', kind: 'chat', prefix: 'gm_', files: () => gemini.sessionFiles(),
+    read: (store, f) => { const r = gemini.importGemini(store, f); return { tree: r.tree, changed: r.added } } },
   { adapter: markdown.ADAPTER, kind: 'doc', docKind: 'md', prefix: 'md_', matches: f => /\.md$/i.test(f), block: 'text', treeIdFor: markdown.treeIdFor,
     read: (store, f) => markdown.importMarkdown(store, f),
     write: markdown.writeSection, insert: markdown.insertSection,

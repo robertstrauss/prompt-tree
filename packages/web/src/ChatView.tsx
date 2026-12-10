@@ -6,6 +6,7 @@
 // background, pinch out, Esc, ✕) zooms back out from the turn on screen.
 import { createPortal } from 'react-dom'
 import { Fragment, createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { group, renderTool, runCalls, type Item } from './grouping.ts'
 import { blobUrl, deleteNode, getGraph, getPath, insertNode, modelBadge, newChat, makeDir, runEvents, sendPrompt, setSticky, when, type PathNode, type Turn, reveal as revealFile, setTitle, rewriteNode } from './api.ts'
 import { Composer, EDITOR } from './Composer.tsx'
 import { drafts, useDrafts } from './drafts.ts'
@@ -1052,7 +1053,7 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
               const midDraft = i < lastIdx && !pending && (opened.has(key) || !!allDrafts[key])
               return (
                 <Fragment key={b.key}>
-                  <TurnBubble b={b} index={i} current={i === targetIdx} focus={target} live={live.has(b.key)} doc={doc}
+                  <TurnBubble b={b} index={i} current={i === targetIdx} focus={target} live={live.has(b.key)} doc={doc} foldWork={settings.foldWork}
                     leaving={!!pending && i > pending.after && cut === null}
                     fold={fold} onFold={() => setStart(fold === 'folded' ? compactBefore(i - 1) : i)}
                     onBranch={i < lastIdx && !pending ? () => setOpened(o => new Set(o).add(key)) : undefined}
@@ -1227,7 +1228,8 @@ function RefLink({ r }: { r: Ref }) {
 
 const PLUS = <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"><path d="M8 3v10M3 8h10" /></svg>
 
-function TurnBubble({ b, index, current, focus, live, leaving, fold, onFold, onBranch, miss, onReveal, doc }: {
+function TurnBubble({ b, index, current, focus, live, leaving, fold, onFold, onBranch, miss, onReveal, doc, foldWork }: {
+  foldWork?: boolean
   b: Bubble; index: number; current: boolean; focus: string; live: boolean; leaving: boolean; fold?: 'folded' | 'expanded'; onFold: () => void
   doc?: boolean
   onBranch?: () => void
@@ -1237,7 +1239,7 @@ function TurnBubble({ b, index, current, focus, live, leaving, fold, onFold, onB
   const t = b.turn
   const model = b.nodes.find(n => n.actor?.model && n.actor.model !== '<synthetic>')?.actor?.model
   const badge = modelBadge(model)
-  const items = group(b.nodes)
+  const items = group(b.nodes, foldWork)
   // the prompt is a card of its own above the reply (a page, a note or a lone prompt is one card)
   const first = items[0]
   const page = b.nodes.some(n => n.content.some(c => c.t === 'page') || n.source?.adapter === 'script')
@@ -1264,13 +1266,7 @@ function TurnBubble({ b, index, current, focus, live, leaving, fold, onFold, onB
   )
 }
 
-type Item = { type: 'msg'; node: PathNode } | { type: 'steps'; nodes: PathNode[] }
 
-/** pt-render's tools (SPEC §2.5), under any MCP prefix: their input is drawn, not listed. */
-const RENDER = /(?:^|__)(show_chart|show_table|show_math|show_diagram|run_and_show)$/
-const renderTool = (name: string) => name.match(RENDER)?.[1]
-/** The ids of run_and_show calls seen, so their results (the output) show beside them. */
-const runCalls = new Set<string>()
 const fence = (lang: string, src: string) => { const f = '`'.repeat(Math.max(3, ...[...src.matchAll(/`{3,}/g)].map(m => m[0].length + 1))); return `${f}${lang}\n${src}\n${f}` }
 const cell = (v: unknown) => (v == null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v)).replace(/\|/g, '\\|').replace(/\n/g, ' ')
 /** A pt-render call as markdown, so the renderers (and the `</>` toolbars) of fenced blocks draw it. */
@@ -1308,24 +1304,6 @@ function ForkFrom({ parent, titleOf, onOpen, onSplit }: { parent?: Turn; titleOf
 
 /** Runs of tool calls, tool results, thinking-only and meta nodes fold into one "steps" item,
  *  except nodes with rich output (images, widgets), which show. */
-function group(nodes: PathNode[]): Item[] {
-  const out: Item[] = []
-  const drawn = new Set<string>()                  // show_* calls: their results only say "shown"
-  for (const n of nodes) for (const b of n.content) if (b.t === 'tool_use') { const t = renderTool(b.name); if (t === 'run_and_show') runCalls.add(b.id); else if (t) drawn.add(b.id) }
-  nodes = nodes.filter(n => !(n.content.length && n.content.every(b => b.t === 'tool_result' && drawn.has(b.for) && !b.is_error)))
-  const rich = (n: PathNode) => n.content.some(b => b.t === 'image' || (b.t === 'tool_use' && (/show_widget$/.test(b.name) || !!renderTool(b.name)))
-    || (b.t === 'tool_result' && (runCalls.has(b.for) || b.content.some(c => c.t === 'image'))))
-  const isStep = (n: PathNode) => !rich(n) && (n.kind === 'tool_call' || n.kind === 'tool_result' || !!n.meta?.is_meta
-    || (n.content.length > 0 && n.content.every(b => b.t === 'thinking')))
-  for (const n of nodes) {
-    if (isStep(n)) {
-      const last = out.at(-1)
-      if (last?.type === 'steps') last.nodes.push(n)
-      else out.push({ type: 'steps', nodes: [n] })
-    } else out.push({ type: 'msg', node: n })
-  }
-  return out
-}
 
 const PEN = <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round"><path d="M10.5 2.5l3 3-8 8H2.5v-3z" /></svg>
 
@@ -1408,9 +1386,15 @@ function Message({ node, live, index, turn }: { node: PathNode; live: boolean; i
 
 function Steps({ nodes, open, live }: { nodes: PathNode[]; open: boolean; live: boolean }) {
   const names: string[] = []
-  for (const n of nodes) for (const b of n.content) if (b.t === 'tool_use') names.push(b.name)
+  let images = 0, notes = 0
+  for (const n of nodes) for (const b of n.content) {
+    if (b.t === 'tool_use') names.push(b.name)
+    else if (b.t === 'image' || (b.t === 'tool_result' && b.content.some(c => c.t === 'image'))) images++
+    else if (b.t === 'text' && n.role === 'assistant') notes++
+  }
   const counts = [...names.reduce((m, x) => m.set(x, (m.get(x) ?? 0) + 1), new Map<string, number>())]
-  const label = names.length ? counts.map(([k, v]) => (v > 1 ? `${k} ×${v}` : k)).join(', ') : 'thinking'
+  const label = [names.length ? counts.map(([k, v]) => (v > 1 ? `${k} ×${v}` : k)).join(', ') : notes || images ? '' : 'thinking',
+    images ? `${images} image${images > 1 ? 's' : ''}` : '', notes ? `${notes} note${notes > 1 ? 's' : ''} along the way` : ''].filter(Boolean).join(' · ')
   return (
     <details className="steps" open={open} data-node={nodes[0].id}>
       <summary>⚒ {names.length || nodes.length} {names.length === 1 ? 'step' : 'steps'}: {label}</summary>

@@ -4,6 +4,7 @@ import type { Visual } from '../../core/src/turns.ts'
 
 export interface Settings {
   expandCompacted: boolean   // show the turns before each context compaction
+  foldWork: boolean          // an agent's work (tool calls, images it fetched, notes along the way) folded: only its answer shows
   subagents: boolean         // subagent branches, and sessions other agents started
   archived: boolean          // chats archived from the list (⋯ → Archive)
   checks: boolean            // automated checks other agents ran (Codex's guardian reviews, safety monitors)
@@ -35,7 +36,7 @@ export interface Settings {
 }
 
 export const DEFAULTS: Settings = {
-  expandCompacted: false, subagents: true, checks: false, archived: false, guessedLinks: true, previews: true, cardMeta: false,
+  expandCompacted: false, foldWork: true, subagents: true, checks: false, archived: false, guessedLinks: true, previews: true, cardMeta: false,
   hoverPreview: true, axisSnap: true, dotGrid: true, timeline: false, gitSidebar: false, automated: false, dark: false, renderTools: false, citations: true, railVisuals: false, defaultNew: 'claude-opus-5-5',
   showImages: true, showEquations: true, showWidgets: true, showPdfs: true, showMarkdown: true, showFiles: true, showTables: true, showCode: true,
 }
@@ -61,6 +62,7 @@ export const visualKind = (v: Visual): Flag =>
 
 /** Shown in the settings pane; `advanced` ones sit in a section that must be opened, with a hint. */
 export const LABELS: { key: Flag; label: string; hint?: string; advanced?: boolean }[] = [
+  { key: 'foldWork', label: 'Fold an agent\'s work', hint: 'Tool calls, images it fetched for itself and its notes along the way fold under ▸; only its answer (and charts it drew for you) shows' },
   { key: 'expandCompacted', label: 'Show compacted context' },
   { key: 'subagents', label: 'Show subagent branches' },
   { key: 'archived', label: 'Show archived chats' },

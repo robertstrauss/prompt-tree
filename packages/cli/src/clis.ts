@@ -1,0 +1,144 @@
+// Sending to other agents' CLIs (SPEC §2.2): Codex and Gemini, each through its own unmodified binary,
+// headless, in the chat's folder. A chat of theirs is continued where it ends (`codex exec resume`,
+// `gemini --resume` where the installed Gemini CLI has it); anywhere else (a branch from an earlier
+// turn, another agent's chat, a new chat) starts a session of their own, given the conversation so far
+// as its prompt. Their JSON events are passed to the page as the Claude Code events it already shows
+// (text, thinking, tool calls and results); the session file they write is read in as it grows.
+import { execFileSync, spawn } from 'node:child_process'
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import { codex as cx, gemini as gm } from '../../core/src/mod.ts'
+import { newRun, type Run } from './agent.ts'
+
+export type Cli = 'codex' | 'gemini'
+export const cliOf = (model: string): Cli | null => (model.startsWith('codex/') ? 'codex' : model.startsWith('gemini/') ? 'gemini' : null)
+const modelArg = (model: string) => { const m = model.replace(/^\w+\//, ''); return m && m !== 'default' ? ['-m', m] : [] }
+
+let help: Record<string, string> = {}
+const helpOf = (bin: string) => (help[bin] ??= (() => { try { return execFileSync(bin, ['--help'], { encoding: 'utf8', timeout: 8000 }) } catch { return '' } })())
+/** What the installed Gemini CLI can do (old ones print text only and can't resume). */
+export const geminiCan = () => ({ resume: /--resume\b/.test(helpOf('gemini')), json: /stream-json/.test(helpOf('gemini')) })
+export const forgetHelp = () => { help = {} }
+
+export interface CliReq {
+  cli: Cli; model: string; cwd?: string
+  text: string                     // what is sent
+  session?: string                 // continue this session of theirs (at its end)
+  fork?: boolean                   // Codex: a copy of it, continued (a branch from its end)
+}
+export interface CliHooks {
+  /** Read the session file in; the turn it now ends at. */
+  sync: (cli: Cli, file: string) => string | undefined
+}
+
+const asst = (content: unknown[]) => JSON.stringify({ type: 'assistant', message: { content } })
+const done = (id: string, error = false) => JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, is_error: error }] } })
+
+/** Codex `exec --json` events, as Claude Code's. */
+function codexEvent(e: any): string[] {
+  const it = e.item ?? {}
+  if (e.type === 'item.started') {
+    if (it.type === 'command_execution') return [asst([{ type: 'tool_use', id: it.id, name: 'Bash', input: { command: it.command } }])]
+    if (it.type === 'mcp_tool_call') return [asst([{ type: 'tool_use', id: it.id, name: `${it.server}.${it.tool}`, input: it.arguments ?? {} }])]
+    if (it.type === 'web_search') return [asst([{ type: 'tool_use', id: it.id, name: 'WebSearch', input: { query: it.query } }])]
+    return []
+  }
+  if (e.type === 'item.completed') {
+    if (it.type === 'agent_message' && it.text) return [asst([{ type: 'text', text: it.text }])]
+    if (it.type === 'reasoning' && it.text) return [asst([{ type: 'thinking', thinking: it.text }])]
+    if (it.type === 'command_execution' || it.type === 'mcp_tool_call' || it.type === 'web_search') return [done(it.id, it.status === 'failed' || (typeof it.exit_code === 'number' && it.exit_code !== 0))]
+    if (it.type === 'file_change') return [asst([{ type: 'tool_use', id: it.id, name: 'Edit', input: { file_path: (it.changes ?? []).map((c: any) => c.path).join(', ') } }]), done(it.id, it.status === 'failed')]
+    if (it.type === 'todo_list') return [asst([{ type: 'tool_use', id: it.id, name: 'TodoWrite', input: { todos: (it.items ?? []).map((x: any) => ({ content: x.text, status: x.completed ? 'completed' : 'pending' })) } }])]
+    if (it.type === 'error') return [JSON.stringify({ type: 'result', is_error: true, result: it.message })]
+  }
+  if (e.type === 'turn.failed' || e.type === 'error') return [JSON.stringify({ type: 'result', is_error: true, result: e.error?.message ?? e.message ?? 'Codex failed' })]
+  return []
+}
+
+/** Gemini `--output-format stream-json` events (newer CLIs), as Claude Code's. */
+function geminiEvent(e: any, text: { s: string }): string[] {
+  if (e.type === 'message' && e.role === 'assistant' && typeof e.content === 'string') {
+    text.s = e.delta ? text.s + e.content : e.content
+    return [JSON.stringify({ type: 'pt_text', text: text.s })]
+  }
+  if (e.type === 'tool_use') return [asst([{ type: 'tool_use', id: e.tool_id, name: e.tool_name, input: e.parameters ?? {} }])]
+  if (e.type === 'tool_result') return [done(e.tool_id, e.status === 'error')]
+  if (e.type === 'error') return [JSON.stringify({ type: 'result', is_error: true, result: e.message ?? 'Gemini failed' })]
+  return []
+}
+
+/** The Codex rollout file of a thread (the newest, if a resume wrote another). */
+function codexFile(thread: string): string | undefined {
+  const files = cx.sessionFiles().filter(f => f.endsWith(`${thread}.jsonl`))
+  return files.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0]
+}
+
+export function startCliRun(r: CliReq, hooks: CliHooks): Run {
+  if (!r.text.trim()) throw new Error('empty prompt')
+  const cwd = r.cwd && existsSync(r.cwd) ? r.cwd : homedir()
+  const run = newRun('')
+  const t0 = Date.now()
+  let args: string[]
+  const g = r.cli === 'gemini' ? geminiCan() : { resume: false, json: false }
+  if (r.cli === 'codex') {
+    const common = ['--json', '--skip-git-repo-check', ...modelArg(r.model)]
+    args = r.session ? ['exec', r.fork ? 'fork' : 'resume', ...common, r.session, '-'] : ['exec', ...common, '-']
+  } else {
+    args = [...modelArg(r.model), ...(g.json ? ['--output-format', 'stream-json'] : []), ...(r.session && g.resume ? ['--resume', r.session] : [])]
+  }
+  run.emit(JSON.stringify({ type: 'pt_start', model: r.model, cwd }))
+  const child = spawn(r.cli, args, { cwd, stdio: ['pipe', 'pipe', 'pipe'], env: process.env })
+  child.stdin.end(r.text)
+  let file: string | undefined, thread = r.cli === 'codex' && !r.fork ? r.session : undefined
+  const find = () => {
+    if (file) return file
+    if (r.cli === 'codex') file = thread ? codexFile(thread) : undefined
+    else file = gm.newestSession(cwd, t0)
+    return file
+  }
+  let buf = '', err = '', plain = ''
+  const gtext = { s: '' }
+  child.stdout.setEncoding('utf8')
+  child.stdout.on('data', (d: string) => {
+    if (r.cli === 'gemini' && !g.json) { plain += d; run.emit(JSON.stringify({ type: 'pt_text', text: plain })); return }   // an old Gemini CLI: its text
+    buf += d
+    let i
+    while ((i = buf.indexOf('\n')) >= 0) {
+      const l = buf.slice(0, i).trim(); buf = buf.slice(i + 1)
+      if (!l) continue
+      let e: any
+      try { e = JSON.parse(l) } catch { continue }
+      if (e.type === 'thread.started' && e.thread_id) thread = e.thread_id
+      for (const x of r.cli === 'codex' ? codexEvent(e) : geminiEvent(e, gtext)) run.emit(x)
+    }
+  })
+  child.stderr.setEncoding('utf8')
+  child.stderr.on('data', (d: string) => { err = (err + d).slice(-4000) })
+  const sync = () => { const f = find(); return f ? hooks.sync(r.cli, f) : undefined }
+  const tick = setInterval(() => { try { sync() } catch { /* mid-write */ } }, 2000)
+  const finish = (code: number | null, e?: Error) => {
+    if (run.done) return
+    clearInterval(tick)
+    let turn: string | undefined
+    try { turn = sync() } catch { /* reported below */ }
+    const why = e ? e.message : code ? err.trim().split('\n').filter(l => !/^\s*at /.test(l) && !/^Loaded cached credentials/.test(l)).slice(-6).join('\n') || `exit ${code}` : undefined
+    run.finish({ code, turn, error: why ?? (turn ? undefined : `${r.cli} answered, but its session file was not found`) })
+  }
+  child.on('error', e => finish(null, e))
+  child.on('close', code => finish(code))
+  return run
+}
+
+/** The models each CLI offers here: its default (from its own config), and the ones commonly used. */
+export function cliModels(cli: Cli): { id: string; label: string }[] {
+  if (cli === 'codex') {
+    let def = ''
+    try { def = /^\s*model\s*=\s*"([^"]+)"/m.exec(readFileSync(join(process.env.CODEX_HOME ?? join(homedir(), '.codex'), 'config.toml'), 'utf8'))?.[1] ?? '' } catch { /* none */ }
+    return [{ id: 'codex/default', label: def ? `${def} (default)` : 'default' }]
+  }
+  let def = ''
+  try { def = JSON.parse(readFileSync(join(homedir(), '.gemini', 'settings.json'), 'utf8'))?.model?.name ?? '' } catch { /* none */ }
+  return [{ id: 'gemini/default', label: def ? `${def} (default)` : 'default' }]
+}
+export const sessionsDirExists = (cli: Cli) => existsSync(cli === 'codex' ? cx.defaultDir() : gm.defaultDir()) && readdirSync(cli === 'codex' ? cx.defaultDir() : gm.defaultDir()).length > 0

@@ -23,8 +23,10 @@ import { relocator } from './moved.ts'
 import * as items from './items.ts'
 import { syncer } from './sync.ts'
 import { runIn, complete } from './shell.ts'
+import * as clis from './clis.ts'
+import { onPath } from './connections.ts'
 import { Embeddings, embedModel, fuse } from './embed.ts'
-import { Index, Store, ancestry, ulid, claudeCode, filePart, sourceForFile, graph, path, seedPrompt, stickyPrompt, transcript, type Event, type Graph, type Node, type Tree } from '../../core/src/mod.ts'
+import { Index, Store, ancestry, ulid, claudeCode, codex, gemini, filePart, sourceForFile, sourceOf, graph, path, seedPrompt, stickyPrompt, transcript, type Event, type Graph, type Node, type Tree } from '../../core/src/mod.ts'
 
 const WEB = fileURLToPath(new URL('../../web/dist/', import.meta.url))
 const MIME: Record<string, string> = {
@@ -198,6 +200,7 @@ export function serve(store: Store, port = 4777) {
   const roots = new Map<string, number>()
   const watchRoot = (r: string) => { if (r && r !== homedir() && r !== '/' && existsSync(r)) roots.set(r, Date.now()) }
   const sweep = () => {
+    gemini.knowDirs(currentGraph().trees.map(t => t.cwd ?? ''))     // (Gemini names a session's folder only by its hash)
     files.sessions()
     for (const [r, at] of roots) { if (Date.now() - at > 600_000) roots.delete(r); else files.folder(r) }
   }
@@ -210,6 +213,16 @@ export function serve(store: Store, port = 4777) {
     let last: { id: string; ts: string } | undefined
     for (const n of get(id).tree.nodes.values()) if (!n.meta?.sidechain && (!last || n.ts >= last.ts)) last = n
     return last ? currentGraph().turnAt(id, last.id) ?? undefined : undefined
+  }
+  // Codex and Gemini (their own CLIs): read their session file in; the turn it now ends at
+  const syncCli = (seeded?: { tree: string; node: string }, cwd?: string) => (cli: clis.Cli, file: string) => {
+    const r = cli === 'codex' ? codex.importCodex(store, file) : gemini.importGemini(store, file, cwd)
+    if (!r.tree) return undefined
+    const t = get(r.tree).tree
+    if (seeded && !t.meta.seeded_from) { store.append(r.tree, [{ e: 'meta', id: r.tree, ts: new Date().toISOString(), set: { seeded_from: seeded } }]); get(r.tree) }
+    let last: Node | undefined
+    for (const n of t.nodes.values()) if (!last || n.ts >= last.ts) last = n
+    return last ? currentGraph().turnAt(r.tree, last.id) ?? undefined : undefined
   }
   const body = (req: import('node:http').IncomingMessage) => new Promise<any>((ok, bad) => {
     let s = ''
@@ -259,6 +272,18 @@ export function serve(store: Store, port = 4777) {
                 turnOf: (t, id) => { get(t); return currentGraph().turnAt(t, id) } })
               return json(res, { run: run.id })
             }
+            const cli = clis.cliOf(String(b.model))
+            if (cli) {                                         // Codex or Gemini: their chat continued at its end, else a session of their own
+              if (!n) throw new Error('that turn is not in the store')
+              const tid = String(b.tree), t = get(tid).tree, cwd = cwdAt(tid, tree, n.id), text = String(b.text ?? '')
+              if (!text.trim()) throw new Error('empty prompt')
+              const atEnd = !(t.children.get(n.id)?.length)
+              const own = cli === 'codex' ? (t.meta.codex as { session?: string } | undefined)?.session : (t.meta.gemini as { session?: string } | undefined)?.session
+              const cont = !!own && atEnd && t.info.adapter === cli && (cli === 'codex' || clis.geminiCan().resume)
+              const run = clis.startCliRun({ cli, model: String(b.model), cwd, text: cont ? text : docSeed(tree, n, text) ?? seedPrompt(transcript(path(tree, n.id)), text),
+                ...(cont ? { session: own, fork: !!b.branch } : {}) }, { sync: syncCli(cont ? undefined : { tree: tid, node: n.id }, cwd) })
+              return json(res, { run: run.id })
+            }
             if (n && n.source?.adapter !== 'claude-code') {    // not Claude Code's: a new session, seeded with the conversation
               const tid = String(b.tree), cwd = cwdAt(tid, tree, n.id)
               const prompt = docSeed(tree, n, String(b.text ?? '')) ?? seedPrompt(transcript(path(tree, n.id)), String(b.text ?? ''))
@@ -283,6 +308,10 @@ export function serve(store: Store, port = 4777) {
             const content = model === modes.EDITOR && Array.isArray(b.content) && b.content.length ? b.content as Node['content'] : undefined
             if (!text.trim() && !content) throw new Error('empty prompt')
             const turnOf = (t: string, id: string) => { get(t); return currentGraph().turnAt(t, id) }
+            if (clis.cliOf(model)) {                          // Codex or Gemini: a new session of theirs there
+              const run = clis.startCliRun({ cli: clis.cliOf(model)!, model, cwd, text }, { sync: syncCli(undefined, cwd) })
+              return json(res, { run: run.id })
+            }
             if (!modes.isMode(model) && !anthropic.isAnthropic(model) && !local.isLocal(model)) {   // Claude Code: a new session there
               const run = agent.startSeededRun({ prompt: text, cwd, model, render: !!b.render }, sync, file => { claudeCode.importClaudeCode(store, file); ownSession(file) })
               titleWhenDone(run, () => run.file ? claudeCode.treeIdFor(run.file) : undefined)
@@ -432,6 +461,14 @@ export function serve(store: Store, port = 4777) {
           // an agent's turn is only ever copied (/api/edit)
           const mine = (n: Node) => n.actor?.agent === 'editor' || n.actor?.agent === 'shell' || !!n.meta?.ref
           if (p === '/api/connections/test' && req.method === 'POST') return json(res, await conns.test(String(b.id)))
+          if (p === '/api/connections/import' && req.method === 'POST') {   // an agent's sessions, all read in now (then kept up to date)
+            if (process.env.PT_NO_IMPORT) throw new Error('importing is off for this store (PT_NO_IMPORT)')
+            const src = sourceOf(String(b.id))
+            if (!src?.files) throw new Error('nothing to import for that')
+            let n = 0
+            for (const f of src.files()) if (files.file(f, src, true)) n++
+            return json(res, { imported: n })
+          }
           if (p === '/api/rewrite' && req.method === 'POST') {   // a note or a command rewritten (a command runs again)
             const tid = String(b.tree), n = get(tid).tree.nodes.get(String(b.node))
             if (!n) throw new Error('that node is not in the store')
@@ -523,9 +560,13 @@ export function serve(store: Store, port = 4777) {
       return
     }
     try {
-      if (p === '/api/connections') { conns.connections().then(list => json(res, { connections: list }), e => json(res, { error: String(e) }, 500)); return }
+      if (p === '/api/connections') {
+        const ids = store.treeIds(), count = (pre: string) => ids.filter(i => i.startsWith(pre)).length
+        conns.connections({ 'claude-code': count('cc_'), codex: count('cx_'), gemini: count('gm_') }).then(list => json(res, { connections: list }), e => json(res, { error: String(e) }, 500)); return }
       if (p === '/api/agents') {
-        local.discover().then(ls => json(res, { agents: [{ id: 'claude-code', name: 'Claude Code', available: agent.claudeAvailable(), models: agent.CLAUDE_MODELS }, anthropic.agentInfo(), ...ls] }))
+        local.discover().then(ls => json(res, { agents: [{ id: 'claude-code', name: 'Claude Code', available: agent.claudeAvailable(), models: agent.CLAUDE_MODELS },
+          ...(['codex', 'gemini'] as const).map(c => ({ id: c, name: c === 'codex' ? 'Codex' : 'Gemini', available: onPath(c), models: clis.cliModels(c), ...(onPath(c) ? {} : { hint: 'not installed' }) })),
+          anthropic.agentInfo(), ...ls] }))
         return
       }
       if (p === '/api/drafts') return json(res, drafts.list())

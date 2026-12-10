@@ -26,14 +26,25 @@ export function syncer(store: Store) {
   }
 
   /** Agents' sessions: every file whose time changed, for each source with anything imported. */
+  // PT_NO_IMPORT (a demo store): only the files of chats it already has, never the rest of the agent's sessions
+  let known: { count: number; files: Set<string> } | undefined
+  const knownFiles = (ids: string[]) => {
+    if (known?.count !== ids.length) {
+      const files = new Set<string>()
+      for (const id of ids) if (SOURCES.some(s => s.files && id.startsWith(s.prefix))) { try { const u = store.load(id).info.uri; if (u) files.add(u) } catch { /* unreadable */ } }
+      known = { count: ids.length, files }
+    }
+    return known.files
+  }
   const sessions = (): number => {
     const ids = store.treeIds()
+    const only = process.env.PT_NO_IMPORT ? knownFiles(ids) : null
     let n = 0
     for (const src of SOURCES) {
       if (!src.files || !ids.some(id => id.startsWith(src.prefix))) continue
       let fs: string[] = []
       try { fs = src.files() } catch { continue }
-      for (const f of fs) if (file(f, src)) n++
+      for (const f of fs) if ((!only || only.has(f)) && file(f, src)) n++
     }
     return n
   }

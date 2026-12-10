@@ -694,6 +694,7 @@ export function App() {
                   onClick={() => set('dark', !settings.dark)}>{SUN}{MOON}<span className="tknob" /></button>
               </div>
               <div className="seg-row"><span className="slabel">New prompts</span><DefaultNew value={settings.defaultNew} set={v => set('defaultNew', v)} /></div>
+              {flag('foldWork')}
               {flag('expandCompacted')}
               {flag('subagents')}
               {flag('checks')}

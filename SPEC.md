@@ -768,6 +768,26 @@ which files, the tree id, how to read one, and for files edited here how to writ
 part. A node's place in its file is `source.anchor`. Syncing, rewriting, deleting (with undo),
 inserting and the document kind all go through it; a new file kind (notebooks, §18) is one entry.
 
+### 15.aa Other agents' CLIs; importing; folded work (built 2026-12-10)
+
+- **Import is a button.** Settings › Connections shows, for Claude Code, Codex and Gemini, an Import
+  button (`POST /api/connections/import {id}`) that reads in every session of that agent now; the
+  sweep keeps them up to date after that. A store run with `PT_NO_IMPORT` (the demo) refuses it, and
+  its sweep follows only the files of chats it already has.
+- **Gemini sessions** (`~/.gemini/tmp/<sha256 of folder>/chats/session-*.json`, prefix `gm_`): user
+  prompts, replies with their thoughts, tool calls and results, info and error notes, chained in order.
+  A session's folder is known from a run started here, or by hashing the folders of other chats.
+- **Sending through the CLIs** (`cli/src/clis.ts`, models `codex/…`, `gemini/…`). A Codex or Gemini
+  chat is continued at its end (`codex exec resume <id> -`, `codex exec fork` for a branch;
+  `gemini --resume` where the installed CLI has it); anywhere else, a new session of theirs, given the
+  conversation so far. `codex exec --json` events become the page's live steps (messages, reasoning,
+  commands, file changes, to-dos); Gemini's `stream-json` likewise, or its plain text on older CLIs
+  (then Connections suggests updating). The session file is read in every 2 s and when the run ends.
+- **Fold an agent's work** (setting, on by default): in a reply, everything before the answer (its
+  last message with text) folds under one ▸: tool calls and results, images it fetched for itself,
+  thinking and notes along the way. The prompt, what it drew for the reader (charts, widgets,
+  `run_and_show`) and the answer stay. Off: only runs of steps fold, as before. (`web/src/grouping.ts`)
+
 ## 16. Graph mode
 
 A button left of the top-right ones (on the canvas only) switches between columns (each chat or document
