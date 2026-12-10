@@ -25,6 +25,8 @@ export interface GraphTree {
    *  approved, a safety or permission review. Hidden unless "Show automated checks" is on. */
   check?: boolean
   cwd?: string         // the working directory the session had workspace access to
+  moved_from?: string  // the folder it recorded, when that was moved (cwd is where it is now)
+  archived?: boolean   // put away from the list (shown again with "Show archived")
   doc?: boolean        // a document (a PDF's pages, or a note written in documents mode), not a chat
   docKind?: 'pdf' | 'md' | 'code'   // which: a PDF, a markdown note(book), a script or other text file
 }
@@ -39,6 +41,7 @@ export interface Graph {
 }
 
 export function graph(trees: Tree[]): Graph {
+  trees = trees.filter(t => !t.meta.removed)                 // deleted from the list (its files in the Trash)
   const facts = (t: Tree) => t.meta.cc as SessionFacts | undefined
 
   // ---- 1. components of trees sharing nodes --------------------------------------------------
@@ -90,7 +93,8 @@ export function graph(trees: Tree[]): Graph {
                   ...(primary.info.adapter === 'pdf' || primary.meta.doc ? { doc: true, docKind: primary.info.adapter === 'pdf' || /\.pdf$/i.test(String((primary.meta.doc as { path?: string })?.path ?? '')) ? 'pdf' as const : (primary.meta.doc as { script?: boolean } | undefined)?.script ? 'code' as const : 'md' as const } : {}),
                   // (a headless session this app started is the user's own chat, not another agent's)
                   ...(pf && (pf.subagent || (pf.entrypoint?.startsWith('sdk') && !primary.meta.started_here)) || codexOf(primary)?.parent ? { agent: true } : {}),
-                  ...(isCheck(primary) ? { check: true } : {}) })
+                  ...(isCheck(primary) ? { check: true } : {}),
+                  ...(members.some(m => m.meta.archived) ? { archived: true } : {}) })
   }
 
   // ---- 2. spawned sessions -----------------------------------------------------------------

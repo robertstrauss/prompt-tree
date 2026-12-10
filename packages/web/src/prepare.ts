@@ -132,7 +132,8 @@ function pagePreview(t: GraphTurn, s: Settings, lay: (path: string, page: number
 export function prepare(turns: GraphTurn[], trees: GraphTree[], s: Settings, expanded: Set<string>, search: Search | null,
   lay?: (path: string, page: number) => PageLayout | undefined): Item[] {
   const agent = new Set(trees.filter(t => t.agent && !t.check).map(t => t.id)), check = new Set(trees.filter(t => t.check).map(t => t.id))
-  let ts: GraphTurn[] = turns.filter(t => (s.subagents || !agent.has(t.group)) && (s.checks || !check.has(t.group)))
+  const archived = s.archived ? new Set<string>() : new Set(trees.filter(t => t.archived).map(t => t.id))
+  let ts: GraphTurn[] = turns.filter(t => (s.subagents || !agent.has(t.group)) && (s.checks || !check.has(t.group)) && !archived.has(t.group))
     .map(t => (!s.guessedLinks && t.spawn === 'cli?' ? { ...t, parent: null, spawn: undefined } : t))
 
   // ---- automated events (task notifications, slash commands): hidden, their children moved up to

@@ -5,6 +5,7 @@ import type { Visual } from '../../core/src/turns.ts'
 export interface Settings {
   expandCompacted: boolean   // show the turns before each context compaction
   subagents: boolean         // subagent branches, and sessions other agents started
+  archived: boolean          // chats archived from the list (⋯ → Archive)
   checks: boolean            // automated checks other agents ran (Codex's guardian reviews, safety monitors)
   guessedLinks: boolean      // link headless runs found only by timing (`cli?`); off: they stand alone
   previews: boolean          // images, markdown files and widgets on cards
@@ -34,7 +35,7 @@ export interface Settings {
 }
 
 export const DEFAULTS: Settings = {
-  expandCompacted: false, subagents: true, checks: false, guessedLinks: true, previews: true, cardMeta: false,
+  expandCompacted: false, subagents: true, checks: false, archived: false, guessedLinks: true, previews: true, cardMeta: false,
   hoverPreview: true, axisSnap: true, dotGrid: true, timeline: false, gitSidebar: false, automated: false, dark: false, renderTools: false, citations: true, railVisuals: false, defaultNew: 'claude-opus-5-5',
   showImages: true, showEquations: true, showWidgets: true, showPdfs: true, showMarkdown: true, showFiles: true, showTables: true, showCode: true,
 }
@@ -62,6 +63,7 @@ export const visualKind = (v: Visual): Flag =>
 export const LABELS: { key: Flag; label: string; hint?: string; advanced?: boolean }[] = [
   { key: 'expandCompacted', label: 'Show compacted context' },
   { key: 'subagents', label: 'Show subagent branches' },
+  { key: 'archived', label: 'Show archived chats' },
   { key: 'checks', label: 'Show automated checks', hint: 'Reviews an agent ran before acting (Codex approval reviews, safety monitors), as branches where they ran' },
   { key: 'citations', label: 'Citation wires', hint: 'Documents: a wire from a reference list to each document it cites (titles and DOIs, from Zotero when there is a library)' },
   { key: 'hoverPreview', label: 'Hover preview' },

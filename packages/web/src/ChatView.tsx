@@ -55,6 +55,7 @@ interface Props {
   onRefresh: () => Promise<void>
   /** focus the prompt at the end (opened from a tree's ghost bubble) */
   compose?: boolean
+  fork?: boolean               // the end composer sends as a new branch: a fork of the chat
   /** the search box, in this chat: turns not in `ids` fold to thin lines, the words are highlighted;
    *  `step` moves between the matches (its sign is the direction) */
   find?: { q: string; ids: Set<string>; step: number }
@@ -117,7 +118,7 @@ const hash = (s: string) => { let h = 5381; for (let i = 0; i < s.length; i++) h
 const lerp = (a: DOMRect, b: DOMRect, e: number) =>
   new DOMRect(a.x + (b.x - a.x) * e, a.y + (b.y - a.y) * e, a.width + (b.width - a.width) * e, a.height + (b.height - a.height) * e)
 
-export function ChatView({ turn, focus, from, mode, compose, title, turnsById, kids, settings, onOpen, zoomCanvas, onLeave, onClosed, onSent, onRefresh, find, zen, onTimeApi, doc, onSplit, noEsc, titleOf, barSlot, fresh }: Props) {
+export function ChatView({ turn, focus, from, mode, compose, fork: forking, title, turnsById, kids, settings, onOpen, zoomCanvas, onLeave, onClosed, onSent, onRefresh, find, zen, onTimeApi, doc, onSplit, noEsc, titleOf, barSlot, fresh }: Props) {
   const [nodes, setNodes] = useState<PathNode[] | null>(null)
   const nodesRef = useRef(nodes); nodesRef.current = nodes
   const [error, setError] = useState<string | null>(null)
@@ -1038,8 +1039,8 @@ export function ChatView({ turn, focus, from, mode, compose, title, turnsById, k
               <Composer draftKey={fresh.key} defaultModel={fresh.doc ? EDITOR : undefined} atEnd fresh autoFocus onSend={(t, m) => startNew(t, m)} />
             </div>}
             {nodes && !pending && bubbles.length > 0 && <div className="composer-slot end">
-              <Composer draftKey={bubbles[lastIdx].turn?.id ?? bubbles[lastIdx].key} defaultModel={modelOf(bubbles[lastIdx])} atEnd autoFocus={compose}
-                onSend={(t, m, br) => send(lastIdx, t, m, br)} />
+              <Composer draftKey={bubbles[lastIdx].turn?.id ?? bubbles[lastIdx].key} defaultModel={modelOf(bubbles[lastIdx])} atEnd autoFocus={compose} forceBranch={forking}
+                onSend={(t, m, br) => send(lastIdx, t, m, br || !!forking)} />
             </div>}
           </div>
           </PromptEditor.Provider></EditOpener.Provider></Ops.Provider></PdfNav.Provider>

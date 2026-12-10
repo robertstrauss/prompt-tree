@@ -8,14 +8,22 @@ import { getDirs, when, type Dirs } from './api.ts'
 import type { GraphTree } from '../../core/src/forest.ts'
 import type { Item } from './prepare.ts'
 import { tilde } from './RootPicker.tsx'
+import { ItemActions, ItemRow } from './ItemMenu.tsx'
 
-export function ListSidebar({ docs, work, root, home, items, trees, openGroup, onCanvas, onOpen, onOpenFull, onOpenPdf, onClose }: {
+export function ListSidebar({ docs, work, root, home, items, trees, openGroup, onCanvas, onOpen, onOpenFull, onOpenPdf, onClose, onChanged, onFork, showArchived }: {
   docs: boolean; work?: boolean; root: string; home: string; items: Item[]; trees: GraphTree[]; openGroup?: string
   /** Work: what is on the canvas */
   onCanvas?: Set<string>
   onOpen: (group: string) => void; onOpenFull?: (group: string) => void; onOpenPdf?: (path: string) => Promise<void>; onClose: () => void
+  /** after a ⋯ action: the graph read again */
+  onChanged: () => void
+  /** a chat forked: opened at its end, its prompt set to branch */
+  onFork: (group: string) => void
+  showArchived?: boolean
 }) {
   const [filter, setFilter] = useState('')
+  const [tick, setTick] = useState(0)                 // the folder read again after a ⋯ action
+  trees = showArchived ? trees : trees.filter(t => !t.archived)
   return (
     <div className="listbar">
       <div className="lhead">
@@ -24,9 +32,11 @@ export function ListSidebar({ docs, work, root, home, items, trees, openGroup, o
           onKeyDown={e => { if (e.key === 'Escape') setFilter('') }} />
         <button onClick={onClose} title="Hide the list">×</button>
       </div>
-      {docs ? <Files root={root} home={home} filter={filter} openGroup={openGroup} onOpen={onOpen} onOpenFull={onOpenFull}
+      <ItemActions onChanged={() => { setTick(t => t + 1); onChanged() }} onFork={onFork}>
+      {docs ? <Files tick={tick} root={root} home={home} filter={filter} openGroup={openGroup} onOpen={onOpen}
         chats={work ? trees.filter(t => !t.doc && !t.agent && t.cwd).map(t => (t.title ? t : { ...t, title: items.filter(i => i.group === t.id).sort((a, b) => (a.ts < b.ts ? -1 : 1))[0]?.title ?? null })) : undefined} onCanvas={onCanvas} onOpenPdf={work ? onOpenPdf : undefined} />
         : <Chats items={items} trees={trees} root={root} home={home} filter={filter} openGroup={openGroup} onOpen={onOpen} onOpenFull={onOpenFull} />}
+      </ItemActions>
     </div>
   )
 }
@@ -43,7 +53,7 @@ function Chats({ items, trees, root, home, filter, openGroup, onOpen, onOpenFull
       last.set(t.group, { ts: !l || t.last_ts > l.ts ? t.last_ts : l.ts, n: (l?.n ?? 0) + 1, first: !l || t.ts < l.first.ts ? t : l.first })
     }
     // (untitled: named by its first turn)
-    return [...last].map(([g, l]) => ({ g, ts: l.ts, n: l.n, title: byId.get(g)?.title || l.first.title || '(untitled)', cwd: byId.get(g)?.cwd }))
+    return [...last].filter(([g]) => byId.has(g)).map(([g, l]) => ({ g, ts: l.ts, n: l.n, title: byId.get(g)?.title || l.first.title || '(untitled)', cwd: byId.get(g)?.cwd, t: byId.get(g)! }))
       .sort((a, b) => (a.ts < b.ts ? 1 : -1))
   }, [items, trees])
   const f = filter.trim().toLowerCase()
@@ -52,18 +62,19 @@ function Chats({ items, trees, root, home, filter, openGroup, onOpen, onOpenFull
   return (
     <div className="lscroll">
       {shown.map(c => (
-        <button key={c.g} className={`lrow${c.g === openGroup ? ' on' : ''}`} onClick={() => onOpen(c.g)} title={`${c.cwd} · click: show on the canvas, again: open`}>
+        <ItemRow key={c.g} it={{ key: `c:${c.g}`, label: c.title, target: { tree: c.g }, chat: { adapter: c.t.adapter, archived: c.t.archived } }}>
+        <button className={`lrow${c.g === openGroup ? ' on' : ''}${c.t.archived ? ' archived' : ''}`} onClick={() => onOpen(c.g)} title={`${c.cwd} · click: show on the canvas, again: open`}>
           <span className="lt">{c.title}</span>
           <span className="lm">{when(c.ts)} · {c.n} {c.n === 1 ? 'turn' : 'turns'}{rel(c.cwd) && rel(c.cwd) !== '.' ? ` · ${rel(c.cwd)}` : ''}</span>
-        </button>
+        </button></ItemRow>
       ))}
       {!shown.length && <div className="lnone">{f ? 'no chat matches' : 'no chats in this workspace'}</div>}
     </div>
   )
 }
 
-function Files({ root, home, filter, openGroup, onOpen, onOpenFull, chats, onCanvas, onOpenPdf }: {
-  root: string; home: string; filter: string; openGroup?: string; onOpen: (group: string) => void; onOpenFull?: (group: string) => void
+function Files({ tick, root, home, filter, openGroup, onOpen, chats, onCanvas, onOpenPdf }: {
+  tick: number; root: string; home: string; filter: string; openGroup?: string; onOpen: (group: string) => void; onOpenFull?: (group: string) => void
   chats?: GraphTree[]; onCanvas?: Set<string>; onOpenPdf?: (path: string) => Promise<void>
 }) {
   const [busy, setBusy] = useState<string | null>(null)
@@ -77,7 +88,7 @@ function Files({ root, home, filter, openGroup, onOpen, onOpenFull, chats, onCan
     setErr(null)
     getDirs(dir, true).then(x => live && setD(x), e => live && setErr((e as Error).message))
     return () => { live = false }
-  }, [dir])
+  }, [dir, tick])
   const f = filter.trim().toLowerCase()
   const keep = (n: string) => !f || n.toLowerCase().includes(f)
   return (
@@ -86,27 +97,31 @@ function Files({ root, home, filter, openGroup, onOpen, onOpenFull, chats, onCan
       <div className="lscroll">
         {err && <div className="lnone">{err}</div>}
         {d?.parent && <button className="lrow dir" onClick={() => setDir(d.parent!)}><span className="lic">↰</span><span className="lt">..</span></button>}
-        {d?.dirs.filter(keep).map(n => (
-          <button key={n} className="lrow dir" onClick={() => setDir(`${d.path.replace(/\/$/, '')}/${n}`)}><span className="lic">▸</span><span className="lt">{n}</span></button>
-        ))}
+        {d?.dirs.filter(keep).map(n => {
+          const path = `${d.path.replace(/\/$/, '')}/${n}`
+          return <ItemRow key={n} it={{ key: `d:${path}`, label: n, target: { path } }}>
+            <button className="lrow dir" onClick={() => setDir(path)}><span className="lic">▸</span><span className="lt">{n}</span></button></ItemRow>
+        })}
         {d && chats?.filter(c => c.cwd === d.path && keep(c.title ?? '')).map(c => (
-          <button key={c.id} className={`lrow file chat${onCanvas?.has(c.id) ? ' oncanvas' : ''}${c.id === openGroup ? ' on' : ''}`} title={onCanvas?.has(c.id) ? 'On the canvas: show it' : 'Put it on the canvas'}
+          <ItemRow key={c.id} it={{ key: `c:${c.id}`, label: c.title || '(untitled)', target: { tree: c.id }, chat: { adapter: c.adapter, archived: c.archived } }}>
+          <button className={`lrow file chat${onCanvas?.has(c.id) ? ' oncanvas' : ''}${c.id === openGroup ? ' on' : ''}`} title={onCanvas?.has(c.id) ? 'On the canvas: show it' : 'Put it on the canvas'}
             onClick={() => onOpen(c.id)}>
             <span className="lic">💬</span><span className="lt">{c.title || '(untitled)'}</span>
-          </button>
+          </button></ItemRow>
         ))}
         {d?.files?.filter(x => keep(x.name)).map(x => {
           const pdf = /\.pdf$/i.test(x.name), path = `${d.path.replace(/\/$/, '')}/${x.name}`
           const can = !!x.tree || (pdf && !!onOpenPdf)
           return (
-            <button key={x.name} className={`lrow file${can ? '' : ' off'}${x.tree && onCanvas?.has(x.tree) ? ' oncanvas' : ''}${x.tree && x.tree === openGroup ? ' on' : ''}`} disabled={!can || busy === path}
+            <ItemRow key={x.name} it={{ key: `f:${path}`, label: x.name, target: { path } }}>
+            <button className={`lrow file${can ? '' : ' off'}${x.tree && onCanvas?.has(x.tree) ? ' oncanvas' : ''}${x.tree && x.tree === openGroup ? ' on' : ''}`} disabled={!can || busy === path}
               title={x.tree ? (onCanvas ? (onCanvas.has(x.tree) ? 'On the canvas: show it' : 'Put it on the canvas') : 'Open') : pdf ? (onOpenPdf ? 'Read it and put it on the canvas' : 'Not read yet: it is read when it is under the workspace') : 'Not a document'}
               onClick={() => {
                 if (x.tree) return onOpen(x.tree)
                 if (pdf && onOpenPdf) { setBusy(path); onOpenPdf(path).catch(() => {}).finally(() => setBusy(null)) }
               }}>
               <span className="lic">{pdf ? '▤' : /\.md$/i.test(x.name) ? '¶' : '·'}</span><span className="lt">{x.name}{busy === path ? ' · reading…' : ''}</span>
-            </button>
+            </button></ItemRow>
           )
         })}
         {d && !d.dirs.length && !d.files?.length && !chats?.some(c => c.cwd === d.path) && <div className="lnone">empty folder</div>}

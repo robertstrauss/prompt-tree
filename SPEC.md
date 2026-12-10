@@ -714,6 +714,21 @@ is the agent's: an edit to it stays in the file, which is then left alone. `sync
 body as written) is how an edit is told; `notes/index.json` lists the files written, so a deletion
 is too. Explore never writes there.
 
+**The list's ⋯ menu** (on every row: folders, files, chats): Rename (a chat's title; a file's name on
+disk), Fork (a chat opens at its newest turn with its prompt set to branch, so the first send starts a
+separate session, Claude Code's own fork; a file gets a copy beside it), Open in (Finder; a chat in its
+own agent in a terminal, `claude --resume` or `codex resume`; a file in the system's default app),
+Archive (chats; "Show archived chats" shows them again), Delete. A deleted row is a banner with Undo for
+5 s (⌘Z too); only then does it go to the system's Trash (macOS's `trash`, so Put Back works): a file
+or folder, or a chat's session files (each merged one, and Claude Code's subagent folder). In Explore a
+column's title, which can't be dragged there, opens the chat at its newest turn.
+
+**Moved folders.** Agents record the absolute folder a session ran in and never update it (Claude Code
+in every line's `cwd` and in its project folder's name under `~/.claude/projects/`; Codex in
+`session_meta`). A folder that is gone is looked for by name under home (`moved.ts`); one clear match
+(the rest of the path exists there, not nested in another match, a project root preferred) is where
+its chats now show and where they run. Found moves are kept in the store's `moves.json`, editable.
+
 Every folder shows as it is (a chain of empty ones as one); each folder's row counts up from the
 headers by the depth of what is under it, so a shallow folder sits just above its columns instead
 of a long drop to headers that deeper folders elsewhere pushed down.

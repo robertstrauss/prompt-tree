@@ -534,6 +534,13 @@ export function App() {
   // a click in the list: in a chat (or a split), that chat or document opens in its place; on the
   // canvas, its card is brought into view, and a second click on the same row opens it
   const lastPick = useRef<{ group: string; at: number } | null>(null)
+  /** Forked from the list: open at its newest turn, the prompt there set to start a new branch. */
+  const forkGroup = (group: string) => {
+    const ts = (g?.turns ?? []).filter(t => t.group === group)
+    if (!ts.length) return
+    const t = ts.reduce((a, b) => (b.last_ts > a.last_ts ? b : a))
+    onOpen(t, { mode: 'full', focus: t.last, compose: true, fork: true })
+  }
   const openGroup = (group: string) => {
     const again = lastPick.current?.group === group && Date.now() - lastPick.current.at < 8000
     lastPick.current = { group, at: Date.now() }
@@ -559,7 +566,7 @@ export function App() {
   if (!g) return <div className="boot">loading…</div>
   const conversations = new Set(items.map(t => t.group)).size
   const chat = open && (
-    <ChatView key={open.key} fresh={open.fresh} doc={isDoc.has(open.turn.group)} turn={open.turn} focus={open.focus} from={open.from} mode={open.mode} compose={open.compose} title={g.trees.find(t => t.id === open.turn.group)?.title} turnsById={turnsById} kids={kids} titleOf={titleOf}
+    <ChatView key={open.key} fresh={open.fresh} doc={isDoc.has(open.turn.group)} turn={open.turn} focus={open.focus} from={open.from} mode={open.mode} compose={open.compose} fork={open.fork} title={g.trees.find(t => t.id === open.turn.group)?.title} turnsById={turnsById} kids={kids} titleOf={titleOf}
       settings={settings} onOpen={onOpen} zoomCanvas={zoomCanvas} onLeave={onLeave} onClosed={onClosed} onSent={onSent} onRefresh={onRefresh} find={find} zen={zenOn} onTimeApi={setChatTime} barSlot={barSlot}
       onSplit={splitFrom(false)} noEsc={split} />
   )
@@ -575,7 +582,7 @@ export function App() {
   return (
     <div className={`app${started ? '' : ' starting'}${open?.mode === 'half' ? ' split' : ''}${split ? ' split2' : ''}${gitOn ? ' git' : ''}${zenOn ? ` zen${peek ? ' peek' : ''}` : ''}`}>
       {listOn && started && <ListSidebar docs={docs || work} work={work} root={root} home={home} items={items} trees={g.trees} openGroup={open?.turn.group} onCanvas={work ? openSet : undefined}
-        onOpen={openGroup} onOpenFull={openGroupFull} onOpenPdf={openPdf} onClose={toggleList} />}
+        onOpen={openGroup} onOpenFull={openGroupFull} onOpenPdf={openPdf} onClose={toggleList} onChanged={onRefresh} onFork={forkGroup} showArchived={settings.archived} />}
       <div className="panes" ref={panes} style={{ '--split': `${splitAt * 100}%` } as React.CSSProperties}>
       <div className="topbar" ref={sideRoom}>
           <div className="hud">
@@ -631,6 +638,7 @@ export function App() {
               {flag('expandCompacted')}
               {flag('subagents')}
               {flag('checks')}
+              {flag('archived')}
               {docs && flag('citations')}
               <div className="seg-row"><span className="slabel">Keyboard shortcuts</span><button className="keys-open" onClick={() => setKeysOpen(true)}>View and change…</button></div>
               <div className="settings-sec">Appearance</div>
@@ -661,7 +669,7 @@ export function App() {
       <div className="stage">
         <Canvas scope={`${view}:${root}${gmode ? ':graph' : ''}`} items={graphView?.items ?? items} graph={graphView?.graph} extraStamps={gitStamps} commitsByTurn={commitsByTurn} onCommit={openDiff} trees={g.trees} settings={settings} selected={open?.turn.id} entered={entered} api={canvas}
           onOpen={openFromOutside} onFold={onFold} dirs={graphView ? undefined : dirs} onDir={pickRoot} cites={graphView ? undefined : cites}
-          onCloseGroup={work ? closeGroup : undefined} onMoveGroup={work && !graphView ? moveGroup : undefined} onPlace={graphView ? onPlace : undefined} topPad={open?.mode === 'half' ? 6 : 58} />
+          onCloseGroup={work ? closeGroup : undefined} onMoveGroup={work && !graphView ? moveGroup : undefined} onOpenGroup={openGroupFull} onPlace={graphView ? onPlace : undefined} topPad={open?.mode === 'half' ? 6 : 58} />
         {sideChat}
         {started && work && !openList.length && !open && wsLoaded === root && <EmptyHint />}
         {!started && <div className="startup">

@@ -211,3 +211,7 @@ export const setTitle = (tree: string, title: string) => write('POST', '/api/tit
 /** Chats that read or wrote a document's file: from the chat to the document. */
 export const getLinks = (): Promise<{ from: string; to: string; kind: 'read' | 'wrote' }[]> => fetch('/api/links').then(r => r.json())
 export const syncNotes = (root: string): Promise<{ changed?: boolean }> => write('POST', '/api/notes/sync', { root })
+/** The list's ⋯ menu (SPEC §15): a file by path, or a chat by tree. */
+export type ItemTarget = { path: string } | { tree: string }
+export const itemOp = (t: ItemTarget, op: 'trash' | 'rename' | 'duplicate' | 'archive' | 'open', extra: Record<string, unknown> = {}) =>
+  write('POST', '/api/item', { ...t, op, ...extra }) as Promise<{ ok: boolean; path?: string; did?: string; trashed?: string[] }>

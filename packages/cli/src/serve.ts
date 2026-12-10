@@ -17,6 +17,8 @@ import * as cites from './citations.ts'
 import * as eqocr from './eqocr.ts'
 import * as workspace from './workspace.ts'
 import * as thumbs from './thumbs.ts'
+import { relocator } from './moved.ts'
+import * as items from './items.ts'
 import { Embeddings, embedModel, fuse } from './embed.ts'
 import { Index, Store, ancestry, ulid, claudeCode, codex, markdown, script, graph, path, seedPrompt, stickyPrompt, transcript, type Event, type Graph, type Node, type Tree } from '../../core/src/mod.ts'
 
@@ -40,11 +42,17 @@ export function serve(store: Store, port = 4777) {
     return c
   }
 
+  const moved = relocator(store.home)
   let graphCache: Graph | null = null, graphKey = ''
   const currentGraph = () => {
     const ids = store.treeIds()
     const key = ids.map(id => `${id}:${store.treeSize(id)}`).join(',')
-    if (key !== graphKey) { graphCache = graph(ids.map(id => get(id).tree)); graphKey = key }
+    if (key !== graphKey) {
+      graphCache = graph(ids.map(id => get(id).tree)); graphKey = key
+      // a chat whose folder was moved sits where the folder is now (moved.ts)
+      moved.learn([...new Set(graphCache.trees.map(t => t.cwd).filter((c): c is string => !!c))])
+      for (const t of graphCache.trees) if (t.cwd) { const w = moved.where(t.cwd); if (w !== t.cwd) { t.moved_from = t.cwd; t.cwd = w } }
+    }
     return graphCache!
   }
   let index: Index | null = null
@@ -72,9 +80,11 @@ export function serve(store: Store, port = 4777) {
   }
 
   /** The folder a turn worked in: its node's, the nearest one above it on the path, or its conversation's. */
-  const cwdAt = (tid: string, tree: Tree, node: string): string | undefined =>
-    (tree.nodes.get(node)?.meta?.cwd as string | undefined) ?? path(tree, node).findLast(x => x.meta?.cwd)?.meta?.cwd as string | undefined
+  const cwdAt = (tid: string, tree: Tree, node: string): string | undefined => {
+    const c = (tree.nodes.get(node)?.meta?.cwd as string | undefined) ?? path(tree, node).findLast(x => x.meta?.cwd)?.meta?.cwd as string | undefined
       ?? currentGraph().trees.find(t => t.id === tid || t.merged.includes(tid))?.cwd
+    return c && moved.where(c)
+  }
 
   const drafts = new agent.Drafts(store.home)
   // a workspace's note files (.prompt-tree/notes/) and the store kept the same, the files winning: what
@@ -291,6 +301,49 @@ export function serve(store: Store, port = 4777) {
             if (!b.root || !existsSync(root) || !statSync(root).isDirectory()) throw new Error(`no folder at ${root}`)
             workspace.writeWorkspace(root, b)
             return json(res, { ok: true, ...syncNotes(root) })
+          }
+          if (p === '/api/item' && req.method === 'POST') {     // the list's ⋯ menu: on a file (path) or a chat (tree)
+            const op = String(b.op ?? ''), now = new Date().toISOString()
+            const gt = b.tree ? currentGraph().trees.find(t => t.id === String(b.tree)) : undefined
+            if (b.tree && !gt) throw new Error('no such chat')
+            const members = gt ? [gt.id, ...gt.merged].filter(id => store.hasTree(id)).map(id => get(id).tree) : []
+            const docPath = members.map(t => (t.meta.doc as { path?: string } | undefined)?.path).find(Boolean)
+            const file = b.path ? resolve(String(b.path)) : docPath
+            const forget = (ids: string[]) => { for (const id of ids) store.append(id, [{ e: 'meta', id, ts: now, set: { removed: true } }]) }
+            const treesAt = (f: string) => store.treeIds().filter(id => { const m = get(id).tree.meta.doc as { path?: string } | undefined; return m?.path === f })
+            if (op === 'trash') {
+              if (file) { items.trash(file); forget(treesAt(file)); return json(res, { ok: true, trashed: [file] }) }
+              const fs = items.chatFiles(members)
+              for (const f of fs) items.trash(f)
+              forget(members.map(t => t.info.id))
+              return json(res, { ok: true, trashed: fs })
+            }
+            if (op === 'rename') {
+              if (!file) throw new Error('a chat is renamed by its title')
+              const to = items.renameFile(file, String(b.name ?? ''))
+              forget(treesAt(file))
+              if (script.isScript(to)) docs.syncScript(store, to)
+              return json(res, { ok: true, path: to })
+            }
+            if (op === 'duplicate') {
+              if (!file) throw new Error('a chat is forked in the chat')
+              const to = items.duplicate(file)
+              if (script.isScript(to)) docs.syncScript(store, to)
+              return json(res, { ok: true, path: to })
+            }
+            if (op === 'archive') {
+              if (!gt) throw new Error('only chats are archived')
+              const on = b.on !== false
+              for (const t of members) store.append(t.info.id, [{ e: 'meta', id: t.info.id, ts: now, set: { archived: on ? true : null } }])
+              return json(res, { ok: true })
+            }
+            if (op === 'open') {
+              const how = String(b.how ?? '')
+              const primary = members[0]
+              const at = how === 'agent' ? undefined : file ?? (primary?.info.uri && isAbsolute(primary.info.uri) ? primary.info.uri : undefined)
+              return json(res, { ok: true, did: items.openIn(how, { path: at, tree: primary, cwd: gt?.cwd }) })
+            }
+            throw new Error(`unknown op ${op}`)
           }
           if (p === '/api/title' && req.method === 'POST') {    // a chat or document renamed
             const id = String(b.tree ?? ''), title = String(b.title ?? '').trim().slice(0, 200)

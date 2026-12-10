@@ -35,6 +35,7 @@ export interface ComposerProps {
   defaultModel?: string       // the model of that turn
   atEnd: boolean              // after the chat's last turn (else sending branches)
   fresh?: boolean             // a new chat's first prompt: nothing above it, so nothing to branch from
+  forceBranch?: boolean       // always sends as a new branch (a fork from the chat's end)
   dismissable?: boolean       // goes away when left empty
   autoFocus?: boolean
   single?: boolean            // no "send to several" (sticky notes)
@@ -43,7 +44,7 @@ export interface ComposerProps {
   onDismiss?: () => void
 }
 
-export function Composer({ draftKey, defaultModel, atEnd, fresh, dismissable, autoFocus, single, busy, onSend, onDismiss }: ComposerProps) {
+export function Composer({ draftKey, defaultModel, atEnd, fresh, forceBranch, dismissable, autoFocus, single, busy, onSend, onDismiss }: ComposerProps) {
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView | null>(null)
   const saved = drafts.get(draftKey)
@@ -57,7 +58,7 @@ export function Composer({ draftKey, defaultModel, atEnd, fresh, dismissable, au
   const [also, setAlso] = useState<string[]>([])           // send to several: the other models
   const [picking, setPicking] = useState(false)
   const S = useRef({ text, model, also }); S.current = { text, model, also }
-  const branch = !fresh && (!atEnd || (!!defaultModel && model !== defaultModel && !(isMode(model) && isMode(defaultModel))) || also.length > 0)
+  const branch = !fresh && (!!forceBranch || !atEnd || (!!defaultModel && model !== defaultModel && !(isMode(model) && isMode(defaultModel))) || also.length > 0)
 
   useEffect(() => { agents().then(setList, e => setError((e as Error).message)) }, [])
 

@@ -33,7 +33,7 @@ interface View { x: number; y: number; z: number }     // screen = (world - (x, 
 type Band = 'far' | 'mid' | 'near'
 const bandOf = (z: number): Band => (z < FAR ? 'far' : z < 1.4 ? 'mid' : 'near')
 
-export interface OpenOpts { mode: 'full' | 'half'; focus?: string; from?: DOMRect; /** focus the prompt at the chat's end */ compose?: boolean }
+export interface OpenOpts { mode: 'full' | 'half'; focus?: string; from?: DOMRect; /** focus the prompt at the chat's end */ compose?: boolean; /** and send from it as a new branch (a fork) */ fork?: boolean }
 export interface CanvasApi {
   /** Center a card at zoom z (default: keep zoom); returns its screen rect. */
   focus: (id: string, z?: number) => DOMRect | null
@@ -78,6 +78,8 @@ export interface CanvasProps {
   /** Work: a column's title closes it (×, on hover) and drags it left or right among the others */
   onCloseGroup?: (group: string) => void
   onMoveGroup?: (group: string, target: string, after: boolean) => void
+  /** A click on a title that can't be dragged: open the chat at its newest turn (a document at its start). */
+  onOpenGroup?: (group: string) => void
   /** Graph: a card was dragged by its title, by (dx, dy) in the world. */
   onPlace?: (id: string, dx: number, dy: number) => void
   /** how far below the screen's top the stuck folder tree and titles sit (under a floating top bar, or not) */
@@ -123,7 +125,7 @@ const dirTop = (height: number) => HEAD_H + 22 + height * DIR_ROW + DIR_LABEL   
 const dirRows = (D: { tree: DirNode; height: number }) => D.height - 1
 const hsOf = (z: number) => Math.min(5, Math.max(1, 0.85 / z))
 
-export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, settings, selected, entered, api, onOpen, onFold, dirs, onDir, scope, cites, onNear, topPad = 58, onCloseGroup, onMoveGroup, onPlace, graph }: CanvasProps) {
+export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, settings, selected, entered, api, onOpen, onFold, dirs, onDir, scope, cites, onNear, topPad = 58, onCloseGroup, onMoveGroup, onOpenGroup, onPlace, graph }: CanvasProps) {
   const nearCb = useRef(onNear)
   nearCb.current = onNear
   const nearT = useRef(0)
@@ -782,8 +784,9 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
     return (
       <div key={c.root} className={`colhead${(graph ? onPlace : onMoveGroup) ? ' movable' : ''}${moving?.id === c.root ? ' moving' : ''}`} data-group={root.group} style={{ left: graph ? (P(c.root)?.x ?? c.x) : colX(c), top: graph ? (P(c.root)?.y ?? 0) - 84 : -84, ['--cw' as string]: `${c.lanes * LANE_W - 20}px` }}>
         <div className="colhead-in">
-          <div className="coltop"><span className="coltitle" onPointerDown={graph && onPlace ? e => dragNode(e, c.root) : onMoveGroup ? e => dragHead(e, root.group) : undefined}
-            title={graph && onPlace ? 'Drag to move it' : onMoveGroup ? 'Drag to move it left or right' : undefined}>{treeTitle.get(root.group) ?? root.title}</span>
+          <div className="coltop"><span className={`coltitle${!(graph && onPlace) && !onMoveGroup && onOpenGroup ? ' opens' : ''}`} onPointerDown={graph && onPlace ? e => dragNode(e, c.root) : onMoveGroup ? e => dragHead(e, root.group) : undefined}
+            onClick={!(graph && onPlace) && !onMoveGroup && onOpenGroup ? e => { e.stopPropagation(); onOpenGroup(root.group) } : undefined}
+            title={graph && onPlace ? 'Drag to move it' : onMoveGroup ? 'Drag to move it left or right' : onOpenGroup ? 'Open at the newest turn' : undefined}>{treeTitle.get(root.group) ?? root.title}</span>
             {onCloseGroup && <button className="colx" title="Close: take it off the canvas (it stays in its folder; the file list opens it again)"
               onClick={e => { e.stopPropagation(); onCloseGroup(root.group) }} onPointerDown={e => e.stopPropagation()}>×</button>}
             <button className="reveal" title="Show its file in the file manager" onPointerDown={e => e.stopPropagation()}
