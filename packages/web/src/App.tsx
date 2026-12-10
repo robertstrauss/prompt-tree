@@ -2,7 +2,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { Canvas, LANE_W, type CanvasApi, type GraphLink, type OpenOpts } from './Canvas.tsx'
 import { ChatView } from './ChatView.tsx'
 import { DiffView, GitSidebar } from './GitSidebar.tsx'
-import { getDirs, getGraph, getLog, getRepos, getShow, search as searchApi, getAgents, type Agent, type SearchHit, type Semantic, type Commit, type Graph, type Repo, type Turn, listDocs, importDoc, getWorkspace, saveWorkspace, syncNotes, getLinks } from './api.ts'
+import { onStoreChange, getDirs, getGraph, getLog, getRepos, getShow, search as searchApi, getAgents, type Agent, type SearchHit, type Semantic, type Commit, type Graph, type Repo, type Turn, listDocs, importDoc, getWorkspace, saveWorkspace, syncNotes, getLinks } from './api.ts'
 import { EmptyHint, KindFilter, ModeSwitch, type Kind, type Mode } from './Workspace.tsx'
 import { pageTexts } from './pdf.tsx'
 import { CARD, prepare, type Item, type Search } from './prepare.ts'
@@ -69,7 +69,7 @@ function DefaultNew({ value, set }: { value: string; set: (v: string) => void })
   )
 }
 
-interface Open extends OpenOpts { turn: Turn; key: number; fresh?: { key: string; dir: string; doc: boolean; home: string } }
+interface Open extends OpenOpts { turn: Turn; key: number; /** bumped when its conversation changed in the store */ rev?: number; fresh?: { key: string; dir: string; doc: boolean; home: string } }
 
 export function App() {
   const [g, setG] = useState<Graph | null>(null)
@@ -480,8 +480,29 @@ export function App() {
       setOpen(o => o && { ...o, turn: t, focus: t.last, from: undefined, fresh: undefined, key: ++openKey.current })
       if (workRef.current) addRef.current(t.group)
       // (a new chat's title is written a moment after its reply: shown when it is)
-      if (!t.parent) for (const ms of [4000, 12000]) setTimeout(() => getGraph().then(setG, () => {}), ms)
     }, () => {})
+  }, [])
+  // the store changed (a chat running elsewhere, a file edited, a run here): the graph read again, and
+  // an open chat whose conversation changed reloads
+  useEffect(() => {
+    let t = 0, pending = new Set<string>()
+    return onStoreChange(trees => {
+      for (const x of trees) pending.add(x)
+      clearTimeout(t)
+      t = window.setTimeout(() => {
+        const changed = pending; pending = new Set()
+        getGraph().then(ng => {
+          setG(ng)
+          const groups = new Set(ng.trees.filter(x => changed.has(x.id) || x.merged.some(m => changed.has(m))).map(x => x.id))
+          const fresh = (o: Open | null) => {
+            if (!o || o.fresh) return o
+            const nt = ng.turns.find(x => x.id === o.turn.id)
+            return nt ? { ...o, turn: nt, rev: groups.has(o.turn.group) ? (o.rev ?? 0) + 1 : o.rev } : o
+          }
+          setOpen(fresh); setSide(fresh)
+        }, () => {})
+      }, 300)
+    })
   }, [])
   const onRefresh = useCallback(() => getGraph().then(ng => {
     setG(ng)
@@ -566,13 +587,13 @@ export function App() {
   if (!g) return <div className="boot">loading…</div>
   const conversations = new Set(items.map(t => t.group)).size
   const chat = open && (
-    <ChatView key={open.key} fresh={open.fresh} doc={isDoc.has(open.turn.group)} turn={open.turn} focus={open.focus} from={open.from} mode={open.mode} compose={open.compose} fork={open.fork} title={g.trees.find(t => t.id === open.turn.group)?.title} turnsById={turnsById} kids={kids} titleOf={titleOf}
+    <ChatView key={open.key} fresh={open.fresh} doc={isDoc.has(open.turn.group)} turn={open.turn} focus={open.focus} from={open.from} mode={open.mode} compose={open.compose} fork={open.fork} rev={open.rev} title={g.trees.find(t => t.id === open.turn.group)?.title} turnsById={turnsById} kids={kids} titleOf={titleOf}
       settings={settings} onOpen={onOpen} zoomCanvas={zoomCanvas} onLeave={onLeave} onClosed={onClosed} onSent={onSent} onRefresh={onRefresh} find={find} zen={zenOn} onTimeApi={setChatTime} barSlot={barSlot}
       onSplit={splitFrom(false)} noEsc={split} />
   )
   const sideChat = split && side && (
     <div className="sidepane">
-      <ChatView key={side.key} doc={isDoc.has(side.turn.group)} turn={side.turn} focus={side.focus} mode="half" title={g.trees.find(t => t.id === side.turn.group)?.title} turnsById={turnsById} kids={kids} titleOf={titleOf}
+      <ChatView key={side.key} doc={isDoc.has(side.turn.group)} turn={side.turn} focus={side.focus} rev={side.rev} mode="half" title={g.trees.find(t => t.id === side.turn.group)?.title} turnsById={turnsById} kids={kids} titleOf={titleOf}
         settings={settings} zen={zenOn} zoomCanvas={zoomCanvas} onLeave={() => {}} onClosed={() => setSide(null)} onRefresh={onRefresh}
         onOpen={(t, o) => (o.mode === 'full' ? (setSide(null), onOpen(t, o)) : setSide({ ...o, turn: t, key: ++openKey.current }))}
         onSent={turnId => getGraph().then(ng => { setG(ng); const t = ng.turns.find(x => x.id === turnId); if (t) setSide(o => o && { ...o, turn: t, focus: t.last, key: ++openKey.current }) }, () => {})}

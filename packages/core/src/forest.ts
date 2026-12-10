@@ -12,6 +12,7 @@ import type { Node, NodeId } from './types.ts'
 import type { Tree } from './store.ts'
 import type { SessionFacts } from './adapters/claudeCode.ts'
 import { turnIndex, type Turn } from './turns.ts'
+import { sourceOf } from './sources.ts'
 
 export interface GraphTurn extends Turn {
   group: string        // the merged conversation (its primary tree's id); `id` = `${group}/${first}`
@@ -90,7 +91,7 @@ export function graph(trees: Tree[]): Graph {
     const pf = facts(primary)
     gtrees.push({ id: primary.info.id, title, adapter: primary.info.adapter, merged: members.slice(1).map(m => m.info.id),
                   ...(pf?.cwd ?? primary.meta.cwd ? { cwd: (pf?.cwd ?? primary.meta.cwd) as string } : {}),
-                  ...(primary.info.adapter === 'pdf' || primary.meta.doc ? { doc: true, docKind: primary.info.adapter === 'pdf' || /\.pdf$/i.test(String((primary.meta.doc as { path?: string })?.path ?? '')) ? 'pdf' as const : (primary.meta.doc as { script?: boolean } | undefined)?.script ? 'code' as const : 'md' as const } : {}),
+                  ...(sourceOf(primary.info.adapter)?.kind === 'doc' || primary.meta.doc ? { doc: true, docKind: sourceOf(primary.info.adapter)?.docKind ?? 'md' } : {}),
                   // (a headless session this app started is the user's own chat, not another agent's)
                   ...(pf && (pf.subagent || (pf.entrypoint?.startsWith('sdk') && !primary.meta.started_here)) || codexOf(primary)?.parent ? { agent: true } : {}),
                   ...(isCheck(primary) ? { check: true } : {}),

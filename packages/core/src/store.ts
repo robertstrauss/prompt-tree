@@ -55,7 +55,12 @@ export class Store {
   append(id: TreeId, events: Event[]) {
     if (!events.length) return
     appendFileSync(this.treePath(id), events.map(e => JSON.stringify(e) + '\n').join(''))
+    for (const f of this.listeners) f(id)
   }
+
+  private listeners = new Set<(id: TreeId) => void>()
+  /** Called with a tree's id after each append to it (the server tells open pages what changed). */
+  onChange(f: (id: TreeId) => void): () => void { this.listeners.add(f); return () => this.listeners.delete(f) }
 
   /** Raw events, optionally from a byte offset (for incremental indexing). */
   readEvents(id: TreeId, from = 0): { events: Event[]; end: number } {

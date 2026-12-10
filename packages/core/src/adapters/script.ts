@@ -232,8 +232,8 @@ export function importScript(store: Store, file: string): { tree: string; change
   return { tree: treeId, changed: events.length, units: us.length }
 }
 
-/** Write a scope's new text into its file, keeping the blank lines after it. */
-export function writeUnit(file: string, key: string, src: string): void {
+/** Write a scope's new text into its file, keeping the blank lines after it (`null` removes it). */
+export function writeUnit(file: string, key: string, src: string | null): void {
   const text = readFileSync(file, 'utf8')
   const u = units(text, file).find(x => x.key === key)
   if (!u) throw new Error('that part is not in the file any more')
@@ -241,7 +241,22 @@ export function writeUnit(file: string, key: string, src: string): void {
   const own = u.text.split('\n')
   let trail = 0
   while (trail < own.length && !own[own.length - 1 - trail].trim()) trail++
-  const repl = [...src.replace(/\s+$/, '').split('\n'), ...Array(trail).fill('')]
+  const repl = src === null ? [] : [...src.replace(/\s+$/, '').split('\n'), ...Array(trail).fill('')]
   lines.splice(u.start, u.end - u.start, ...repl)
   writeFileSync(file, lines.join('\n'))
+}
+
+/** New code after a scope (`after` null: at the top), set off by a blank line on each side. */
+export function insertUnit(file: string, after: string | null, src: string): void {
+  const text = readFileSync(file, 'utf8')
+  const lines = text.split('\n')
+  const u = after === null ? null : units(text, file).find(x => x.key === after)
+  if (after !== null && !u) throw new Error('that part is not in the file any more')
+  let at = u ? u.end : 0
+  while (at > 0 && at <= lines.length && !lines[at - 1].trim() && u && at > u.start + 1) at--      // after its own last line
+  const body = src.replace(/\s+$/, '').split('\n')
+  const def = /^(def|class|function|fn|async|struct|impl|module|macro)\b/.test(body[0] ?? '')
+  const gap = def ? ['', ''] : ['']
+  lines.splice(at, 0, ...(at > 0 ? gap : []), ...body, ...(at < lines.length ? gap : []))
+  writeFileSync(file, lines.join('\n').replace(/\n{4,}/g, '\n\n\n'))
 }

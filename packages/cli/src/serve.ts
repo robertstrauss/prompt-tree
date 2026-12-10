@@ -5,6 +5,8 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, statSync } from 'node
 import { homedir } from 'node:os'
 import { dirname, extname, isAbsolute, join, normalize, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { gzipSync } from 'node:zlib'
+import { createHash } from 'node:crypto'
 import * as gitx from './git.ts'
 import * as agent from './agent.ts'
 import * as local from './local.ts'
@@ -19,8 +21,9 @@ import * as workspace from './workspace.ts'
 import * as thumbs from './thumbs.ts'
 import { relocator } from './moved.ts'
 import * as items from './items.ts'
+import { syncer } from './sync.ts'
 import { Embeddings, embedModel, fuse } from './embed.ts'
-import { Index, Store, ancestry, ulid, claudeCode, codex, markdown, script, graph, path, seedPrompt, stickyPrompt, transcript, type Event, type Graph, type Node, type Tree } from '../../core/src/mod.ts'
+import { Index, Store, ancestry, ulid, claudeCode, filePart, sourceForFile, graph, path, seedPrompt, stickyPrompt, transcript, type Event, type Graph, type Node, type Tree } from '../../core/src/mod.ts'
 
 const WEB = fileURLToPath(new URL('../../web/dist/', import.meta.url))
 const MIME: Record<string, string> = {
@@ -74,10 +77,31 @@ export function serve(store: Store, port = 4777) {
   }
   // a conversation spread over several files (resumes, forks, a moved project) reads as one tree
   const conv = (id: string) => currentGraph().conversation(id) ?? get(id).tree
-  const json = (res: ServerResponse, body: unknown, status = 200) => {
-    res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' })
-    res.end(JSON.stringify(body))
+  const json = (res: ServerResponse, body: unknown, status = 200, headers: Record<string, string> = {}) => {
+    const s = JSON.stringify(body)
+    // big answers (the graph, a long path) compressed: about 8× smaller
+    const gz = s.length > 16_000 && /\bgzip\b/.test(String(res.req?.headers['accept-encoding'] ?? ''))
+    res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store', ...(gz ? { 'content-encoding': 'gzip', vary: 'accept-encoding' } : {}), ...headers })
+    res.end(gz ? gzipSync(s, { level: 4 }) : s)
   }
+
+  // ---- what changed, told to open pages (one server-sent event stream each) ---------------------
+  // every append to the store marks its tree; a quarter second after the last, the pages are told
+  // { v, trees }, and re-read what they show of those trees
+  const listeners = new Set<ServerResponse>()
+  let version = 0, flushT: NodeJS.Timeout | undefined
+  const dirty = new Set<string>()
+  store.onChange(id => {
+    dirty.add(id)
+    if (!flushT) flushT = setTimeout(() => {
+      flushT = undefined
+      version++
+      const msg = `data: ${JSON.stringify({ v: version, trees: [...dirty] })}\n\n`
+      dirty.clear()
+      for (const r of listeners) r.write(msg)
+    }, 250)
+  })
+  setInterval(() => { for (const r of listeners) r.write(': ping\n\n') }, 25_000).unref()
 
   /** The folder a turn worked in: its node's, the nearest one above it on the path, or its conversation's. */
   const cwdAt = (tid: string, tree: Tree, node: string): string | undefined => {
@@ -163,41 +187,19 @@ export function serve(store: Store, port = 4777) {
   })
   // ones started here before this, without a title yet
   setTimeout(() => { for (const t of store.treeIds()) { const m = get(t).tree.meta; if (m.started_here && !m.title_by) titleChat(t) } }, 5000).unref()
-  // Codex sessions (once any were imported): read at start and each minute, those whose file changed (their sub-sessions, such
-  // as the guardian's reviews, link to the session that started them)
-  const cxSeen = new Map<string, number>()
-  const syncCodex = () => {
-    if (!store.treeIds().some(t => t.startsWith('cx_'))) return     // only once Codex was imported here (pt import codex)
-    for (const f of codex.sessionFiles()) {
-      try {
-        const m = statSync(f).mtimeMs
-        if (cxSeen.get(f) === m) continue
-        cxSeen.set(f, m)
-        const r = codex.importCodex(store, f)
-        if (r.tree && store.hasTree(r.tree)) get(r.tree)
-      } catch { /* unreadable */ }
-    }
+  // agents' sessions (Claude Code, Codex; once any were imported here): each file whose time changed,
+  // every 5 s, so a chat running elsewhere (a terminal, the desktop app) shows its new turns
+  const files = syncer(store)
+  // and the workspace folders a page showed in the last 10 minutes: an edit made elsewhere (an editor,
+  // an agent) to a markdown file or a script shows here within seconds
+  const roots = new Map<string, number>()
+  const watchRoot = (r: string) => { if (r && r !== homedir() && r !== '/' && existsSync(r)) roots.set(r, Date.now()) }
+  const sweep = () => {
+    files.sessions()
+    for (const [r, at] of roots) { if (Date.now() - at > 600_000) roots.delete(r); else files.folder(r) }
   }
-  setTimeout(syncCodex, 2000).unref()
-  setInterval(syncCodex, 60_000).unref()
-  // Claude Code sessions (once any were imported): those whose file changed since, every 10 s, so a
-  // chat running elsewhere (the terminal, the desktop app) shows its new turns
-  const ccSeen = new Map<string, number>()
-  const syncClaude = () => {
-    let files: string[] = []
-    try { files = claudeCode.sessionFiles() } catch { return }
-    if (!files.some(f => store.hasTree(claudeCode.treeIdFor(f)))) return     // never imported here (pt import claude-code)
-    for (const f of files) {
-      try {
-        const m = statSync(f).mtimeMs
-        if (ccSeen.get(f) === m) continue
-        ccSeen.set(f, m)
-        claudeCode.importClaudeCode(store, f)          // only the lines added since are read
-      } catch { /* mid-write, or unreadable */ }
-    }
-  }
-  setTimeout(syncClaude, 3000).unref()
-  setInterval(syncClaude, 10_000).unref()
+  setTimeout(sweep, 2000).unref()
+  setInterval(sweep, 5000).unref()
   const sync = (file: string) => {
     claudeCode.importClaudeCode(store, file)
     ownSession(file)
@@ -233,22 +235,15 @@ export function serve(store: Store, port = 4777) {
             const api = anthropic.isAnthropic(String(b.model))
             if (modes.isMode(String(b.model))) {              // the editor (a note) or the shell (a command run here)
               if (!n) throw new Error('that turn is not in the store')
-              // a note after a notebook's last section: a new timestamped section at the end of the file
-              const file = n.source?.adapter === markdown.ADAPTER ? n.source.uri : null
-              if (b.model === modes.EDITOR && file && n.meta?.md_key === markdown.sections(readFileSync(file, 'utf8')).at(-1)?.key) {
-                const text = String(b.text ?? '').trim()
-                if (!text) throw new Error('empty note')
-                const d = new Date(), p2 = (x: number) => String(x).padStart(2, '0')
-                const stamp = `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}`
-                // a heading of its own, or a short first line followed by more, titles the section
-                const h = text.match(/^#{1,6}\s+(.*)(?:\n([\s\S]*))?$/) ?? text.match(/^([^\n]{1,80})\n([\s\S]+)$/)
-                const key = n.meta!.md_key as string
-                markdown.insertSection(file, key, h ? `## ${stamp} ${h[1]}\n${h[2] ?? ''}` : `## ${stamp}\n${text}`)
-                const r = markdown.importMarkdown(store, file)
-                const secs = markdown.sections(readFileSync(file, 'utf8')), next = secs[secs.findIndex(x => x.key === key) + 1]
-                const last = [...get(r.tree).tree.nodes.values()].find(x => x.source?.adapter === markdown.ADAPTER && x.meta?.md_key === next?.key)
+              // a note after a part of a file edited here (a markdown section, a script's scope): into the file
+              const fp = filePart(n)
+              if ((b.model === modes.EDITOR || b.model === modes.EDITOR_PLAIN) && fp?.src.insert) {
+                const text = String(b.text ?? '')
+                if (!text.trim()) throw new Error('empty note')
+                const added = files.insert(String(b.tree), n, text, fp.src, fp.file)
+                get(String(b.tree))
                 const run = agent.newRun('')
-                run.finish({ code: 0, turn: last ? currentGraph().turnAt(r.tree, last.id) : undefined })
+                run.finish({ code: 0, turn: added ? currentGraph().turnAt(String(b.tree), added.id) : undefined })
                 return json(res, { run: run.id })
               }
               const r = { store, tree: String(b.tree), anchor: n.id, text: String(b.text ?? ''), plain: b.model === modes.EDITOR_PLAIN, cwd: cwdAt(String(b.tree), tree, n.id),
@@ -340,13 +335,13 @@ export function serve(store: Store, port = 4777) {
               if (!file) throw new Error('a chat is renamed by its title')
               const to = items.renameFile(file, String(b.name ?? ''))
               forget(treesAt(file))
-              if (script.isScript(to)) docs.syncScript(store, to)
+              files.file(to)
               return json(res, { ok: true, path: to })
             }
             if (op === 'duplicate') {
               if (!file) throw new Error('a chat is forked in the chat')
               const to = items.duplicate(file)
-              if (script.isScript(to)) docs.syncScript(store, to)
+              files.file(to)
               return json(res, { ok: true, path: to })
             }
             if (op === 'archive') {
@@ -438,19 +433,10 @@ export function serve(store: Store, port = 4777) {
             const tid = String(b.tree), n = get(tid).tree.nodes.get(String(b.node))
             if (!n) throw new Error('that node is not in the store')
             if (!mine(n)) throw new Error('only notes and commands are rewritten in place')
-            if (n.source?.adapter === script.ADAPTER && typeof n.meta?.script_key === 'string') {   // a script's part: the file first
-              const was = (n.content.find(x => x.t === 'code') as { src: string } | undefined)?.src ?? ''
-              const src = typeof b.from === 'string' && b.from !== was ? was.replace(String(b.from), String(b.to ?? '')) : String(b.to ?? '')
-              script.writeUnit(n.source.uri, n.meta.script_key, src)
-              docs.syncScript(store, n.source.uri)
-              get(tid)
-              return json(res, { ok: true })
-            }
-            if (n.source?.adapter === markdown.ADAPTER && typeof n.meta?.md_key === 'string') {   // a notebook's section: the file first
-              const was = (n.content.find(x => x.t === 'text') as { md: string } | undefined)?.md ?? ''
-              const md = typeof b.from === 'string' && b.from !== was ? was.replace(String(b.from), String(b.to ?? '')) : String(b.to ?? '')
-              markdown.writeSection(n.source.uri, n.meta.md_key, md)
-              markdown.importMarkdown(store, n.source.uri)
+            const fp = filePart(n)
+            if (fp) {                                     // a part of a file (a markdown section, a script's scope): the file first
+              const text = typeof b.from === 'string' && b.from !== fp.text ? fp.text.replace(String(b.from), String(b.to ?? '')) : String(b.to ?? '')
+              files.write(n, text)
               get(tid)
               return json(res, { ok: true })
             }
@@ -481,12 +467,13 @@ export function serve(store: Store, port = 4777) {
             if (!b.undo && !n) throw new Error('that node is not in the store')
             if (n && !mine(n)) throw new Error('only notes, commands and pasted nodes are deleted')
             const sec = n ?? (b.undo ? store.readEvents(tid).events.find(e => e.e === 'node' && e.node.id === String(b.node)) as { node: Node } | undefined : undefined)?.node
-            if (sec?.source?.adapter === markdown.ADAPTER && typeof sec.meta?.md_key === 'string') {   // a notebook's section: in the file
+            const fp = filePart(sec)
+            if (fp) {                                     // a part of a file: taken out of it (or, undone, put back after the part before)
               if (b.undo) {
-                const parent = sec.parents[0] ? get(tid).tree.nodes.get(sec.parents[0]) : undefined
-                markdown.insertSection(sec.source.uri, (parent?.meta?.md_key as string | undefined) ?? null, (sec.content.find(x => x.t === 'text') as { md: string } | undefined)?.md ?? '')
-              } else markdown.writeSection(sec.source.uri, sec.meta.md_key, null)
-              markdown.importMarkdown(store, sec.source.uri)
+                const parent = sec!.parents[0] ? get(tid).tree.nodes.get(sec!.parents[0]) : undefined
+                fp.src.insert?.(fp.file, parent?.source?.anchor ?? null, fp.text)
+                files.file(fp.file, fp.src, true)
+              } else files.write(sec!, null)
               get(tid)
               return json(res, { ok: true })
             }
@@ -500,6 +487,12 @@ export function serve(store: Store, port = 4777) {
             if (!after) throw new Error('that node is not in the store')
             const content = Array.isArray(b.content) ? b.content as Node['content'] : [{ t: 'text' as const, md: String(b.text ?? '') }]
             if (!content.length) throw new Error('empty')
+            const fp = filePart(after)
+            if (fp?.src.insert && !b.ref && typeof b.text === 'string') {     // between parts of a file: into the file
+              const added = files.insert(tid, after, String(b.text), fp.src, fp.file)
+              get(tid)
+              return json(res, { node: added?.id, turn: added ? currentGraph().turnAt(tid, added.id) : undefined })
+            }
             const ref = b.ref && typeof b.ref === 'object' ? b.ref as Record<string, string> : undefined
             const ts = new Date().toISOString()
             const node: Node = { id: ulid(ts), parents: [after.id], ts, kind: 'message', role: 'user', actor: { provider: 'user', agent: 'editor' }, content,
@@ -537,7 +530,8 @@ export function serve(store: Store, port = 4777) {
       if (xm) return json(res, externals.read(xm[1]))
       if (p === '/api/docs') {                       // the PDFs under a folder (the documents view)
         const q = url.searchParams.get('root') || homedir()
-        const changed = docs.syncNotebooks(store, resolve(q))     // and its markdown notebooks, read here
+        const changed = files.folder(resolve(q))                 // and its markdown and scripts, read here
+        watchRoot(resolve(q))
         return json(res, { docs: docs.listDocs(store, resolve(q)), changed })
       }
       if (p === '/api/doclayout') {                  // the layouts kept for a PDF's pages
@@ -547,6 +541,7 @@ export function serve(store: Store, port = 4777) {
       }
       if (p === '/api/workspace') {                  // a workspace's kept canvas (null: none yet)
         const root = resolve(url.searchParams.get('root') ?? '')
+        if (url.searchParams.get('root')) watchRoot(root)
         return json(res, { ws: url.searchParams.get('root') ? workspace.readWorkspace(root) : null })
       }
       if (p === '/api/thumb') {                      // a page's thumbnail, drawn here (thumbs.ts); 501: nothing here draws, the browser does
@@ -574,15 +569,16 @@ export function serve(store: Store, port = 4777) {
         try { ents = readdirSync(dir, { withFileTypes: true }).filter(d => !d.name.startsWith('.')); dirs = ents.filter(d => d.isDirectory()).map(d => d.name).sort((a, b) => a.localeCompare(b)) }
         catch (e) { return json(res, { error: `cannot read ${dir}: ${(e as NodeJS.ErrnoException).code ?? e}` }, 400) }
         // with files=1 (the file browser), its files too, each with the tree it opens as (PDFs, notebooks)
-        const files = url.searchParams.get('files') ? ents.filter(d => d.isFile()).map(d => {
+        const listing = url.searchParams.get('files') ? ents.filter(d => d.isFile()).map(d => {
           const f = join(dir, d.name)
-          if (script.isScript(f) && docs.syncScript(store, f)) get(script.treeIdFor(f))    // a script: read now, so it opens
-          const tree = /\.pdf$/i.test(d.name) ? docs.docTreeId(f) : /\.md$/i.test(d.name) ? markdown.treeIdFor(f) : script.isScript(f) ? script.treeIdFor(f) : undefined
+          const changed = files.file(f)                                 // markdown, a script: read now, so it opens
+          if (changed) get(changed)
+          const tree = sourceForFile(f)?.treeIdFor?.(f)
           let st: { size: number; mtime: Date } | undefined
           try { st = statSync(f) } catch { /* gone */ }
           return { name: d.name, size: st?.size ?? 0, mtime: st?.mtime.toISOString() ?? '', ...(tree && store.hasTree(tree) ? { tree } : {}) }
         }).sort((a, b) => a.name.localeCompare(b.name)) : undefined
-        return json(res, { path: dir, parent: dirname(dir) === dir ? null : dirname(dir), home: homedir(), dirs, ...(files ? { files } : {}) })
+        return json(res, { path: dir, parent: dirname(dir) === dir ? null : dirname(dir), home: homedir(), dirs, ...(listing ? { files: listing } : {}) })
       }
       const rm = p.match(/^\/api\/run\/([\w-]+)$/)
       if (rm) {                                       // a run's events (server-sent), from the start
@@ -597,7 +593,18 @@ export function serve(store: Store, port = 4777) {
         req.on('close', () => run.listeners.delete(f))
         return
       }
-      if (p === '/api/graph') return json(res, currentGraph())
+      if (p === '/api/events') {                     // what changed (see above), as it changes
+        res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' })
+        res.write(`data: ${JSON.stringify({ v: version, trees: [] })}\n\n`)
+        listeners.add(res)
+        req.on('close', () => listeners.delete(res))
+        return
+      }
+      if (p === '/api/graph') {                      // unchanged since the page last had it: 304
+        const g = currentGraph(), tag = `"${createHash('sha1').update(graphKey).digest('hex').slice(0, 16)}"`
+        if (req.headers['if-none-match'] === tag) { res.writeHead(304, { etag: tag }); return res.end() }
+        return json(res, g, 200, { etag: tag, 'cache-control': 'no-cache' })
+      }
       if (p === '/api/git') return json(res, { repos: gitInfo().repos })
       if (p === '/api/links') {                      // which chats read or wrote which documents' files (graph mode's wires)
         if (linkCache?.key !== graphKey) {
@@ -605,7 +612,7 @@ export function serve(store: Store, port = 4777) {
           for (const t of g.trees) for (const m of t.merged) if (!groupOf.has(m)) groupOf.set(m, t.id)
           const fileOf = new Map<string, string>()      // a document's file → its group
           for (const id of store.treeIds()) {
-            const t = get(id).tree, f = (t.meta.doc as { path?: string } | undefined)?.path ?? (t.info.adapter === markdown.ADAPTER ? t.info.uri : undefined)
+            const t = get(id).tree, f = (t.meta.doc as { path?: string } | undefined)?.path ?? (sourceForFile(t.info.uri ?? '')?.write ? t.info.uri : undefined)
             if (f && isAbsolute(f)) fileOf.set(resolve(f), groupOf.get(id) ?? id)
           }
           const seen = new Set<string>(), out: { from: string; to: string; kind: 'read' | 'wrote' }[] = []

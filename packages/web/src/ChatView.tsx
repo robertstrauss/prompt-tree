@@ -56,6 +56,7 @@ interface Props {
   /** focus the prompt at the end (opened from a tree's ghost bubble) */
   compose?: boolean
   fork?: boolean               // the end composer sends as a new branch: a fork of the chat
+  rev?: number                 // its conversation changed in the store: read again
   /** the search box, in this chat: turns not in `ids` fold to thin lines, the words are highlighted;
    *  `step` moves between the matches (its sign is the direction) */
   find?: { q: string; ids: Set<string>; step: number }
@@ -118,7 +119,7 @@ const hash = (s: string) => { let h = 5381; for (let i = 0; i < s.length; i++) h
 const lerp = (a: DOMRect, b: DOMRect, e: number) =>
   new DOMRect(a.x + (b.x - a.x) * e, a.y + (b.y - a.y) * e, a.width + (b.width - a.width) * e, a.height + (b.height - a.height) * e)
 
-export function ChatView({ turn, focus, from, mode, compose, fork: forking, title, turnsById, kids, settings, onOpen, zoomCanvas, onLeave, onClosed, onSent, onRefresh, find, zen, onTimeApi, doc, onSplit, noEsc, titleOf, barSlot, fresh }: Props) {
+export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev, title, turnsById, kids, settings, onOpen, zoomCanvas, onLeave, onClosed, onSent, onRefresh, find, zen, onTimeApi, doc, onSplit, noEsc, titleOf, barSlot, fresh }: Props) {
   const [nodes, setNodes] = useState<PathNode[] | null>(null)
   const nodesRef = useRef(nodes); nodesRef.current = nodes
   const [error, setError] = useState<string | null>(null)
@@ -137,7 +138,7 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, titl
     if (fresh) { setNodes([]); return }
     getPath(turn.tree, turn.last).then(n => live && setNodes(n), e => live && setError((e as Error).message ?? String(e)))
     return () => { live = false }
-  }, [turn.tree, turn.last, attempt])
+  }, [turn.tree, turn.last, attempt, rev])
 
   // ---- bubbles: one per turn; shown from the compaction above the target unless expanded --------
   const bubbles = useMemo(() => {

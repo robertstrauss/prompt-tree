@@ -215,3 +215,21 @@ export const syncNotes = (root: string): Promise<{ changed?: boolean }> => write
 export type ItemTarget = { path: string } | { tree: string }
 export const itemOp = (t: ItemTarget, op: 'trash' | 'rename' | 'duplicate' | 'archive' | 'open', extra: Record<string, unknown> = {}) =>
   write('POST', '/api/item', { ...t, op, ...extra }) as Promise<{ ok: boolean; path?: string; did?: string; trashed?: string[] }>
+
+/** What changed in the store, as the server tells it (`/api/events`): one stream, shared. Cached paths
+ *  are dropped when anything changed (they are few and cheap to fetch again). */
+const liveFns = new Set<(trees: string[]) => void>()
+let liveSrc: EventSource | null = null
+export function onStoreChange(f: (trees: string[]) => void): () => void {
+  liveFns.add(f)
+  if (!liveSrc) {
+    liveSrc = new EventSource('/api/events')
+    liveSrc.onmessage = e => {
+      const { trees } = JSON.parse(e.data) as { v: number; trees: string[] }
+      if (!trees.length) return
+      paths.clear()
+      for (const g of liveFns) g(trees)
+    }
+  }
+  return () => { liveFns.delete(f); if (!liveFns.size) { liveSrc?.close(); liveSrc = null } }
+}
