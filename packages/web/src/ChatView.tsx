@@ -162,10 +162,15 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
     const groupOf = new Map<string, string>()        // a node's tree → its conversation (the path may begin in another)
     for (const t of turnsById.values()) groupOf.set(t.tree, t.group)
     let skip = false
-    for (const n of nodes ?? []) {
+    for (let n of nodes ?? []) {
       const t = turnsById.get(`${(n.tree && groupOf.get(n.tree)) ?? turn.group}/${n.id}`)
       if (t) skip = !!t.auto && t.role === 'system'   // an agent's own setup (Codex's instructions): never drawn
       if (skip) continue
+      // an agent's notes to itself mid-run (Codex's "<command_sessions>…", "<turn_aborted>…"): not shown,
+      // but for a stopped run, which says so
+      const note = n.role === 'system' && n.actor?.provider === 'codex' && n.content[0]?.t === 'text' ? /^\s*<([a-z_]+)>/.exec(n.content[0].md)?.[1] : undefined
+      if (note && note !== 'turn_aborted') continue
+      if (note) n = { ...n, content: [{ t: 'text', md: '*Stopped before it finished.*' }] }
       if (t || !out.length) out.push({ key: n.id, turn: t, nodes: [n] })
       else out.at(-1)!.nodes.push(n)
     }
