@@ -1,3 +1,4 @@
+import { AgentIcon } from './agentIcons.tsx'
 // The list sidebar (left): in the chats view, every chat in the workspace, most recent first; in the
 // documents view, a file browser (folders, "..", files) like JupyterLab's. A click opens the chat or the
 // document; files that are not documents yet are listed dimmed. In Work, the file browser also lists
@@ -64,7 +65,7 @@ function Chats({ items, trees, root, home, filter, openGroup, onOpen, onOpenFull
       {shown.map(c => (
         <ItemRow key={c.g} it={{ key: `c:${c.g}`, label: c.title, target: { tree: c.g }, chat: { adapter: c.t.adapter, archived: c.t.archived } }}>
         <button className={`lrow${c.g === openGroup ? ' on' : ''}${c.t.archived ? ' archived' : ''}`} onClick={() => onOpen(c.g)} title={`${c.cwd} · click: show on the canvas, again: open`}>
-          <span className="lt">{c.title}</span>
+          <span className="lt"><AgentIcon t={c.t} />{c.title}</span>
           <span className="lm">{when(c.ts)} · {c.n} {c.n === 1 ? 'turn' : 'turns'}{rel(c.cwd) && rel(c.cwd) !== '.' ? ` · ${rel(c.cwd)}` : ''}</span>
         </button></ItemRow>
       ))}
@@ -107,7 +108,7 @@ function Files({ tick, root, home, filter, openGroup, onOpen, chats, onCanvas, o
           <ItemRow key={c.id} it={{ key: `c:${c.id}`, label: c.title || '(untitled)', target: { tree: c.id }, chat: { adapter: c.adapter, archived: c.archived } }}>
           <button className={`lrow file chat${onCanvas?.has(c.id) ? ' oncanvas' : ''}${c.id === openGroup ? ' on' : ''}`} title={onCanvas?.has(c.id) ? 'On the canvas: show it' : 'Put it on the canvas'}
             onClick={() => onOpen(c.id)}>
-            <span className="lic">💬</span><span className="lt">{c.title || '(untitled)'}</span>
+            <AgentIcon t={c} /><span className="lt">{c.title || '(untitled)'}</span>
           </button></ItemRow>
         ))}
         {d?.files?.filter(x => keep(x.name)).map(x => {

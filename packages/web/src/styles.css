@@ -1091,3 +1091,10 @@ body.dragging-ui, body.dragging-ui * { user-select: none !important; -webkit-use
 .live-status.working .typing { display: inline-flex; gap: 3px; margin: 0; }
 .agent-working { margin: 8px 0 4px 4px; }
 .agent-working .hint { opacity: .7; }
+
+/* a chat's agent (or shell, or editor) */
+.lic.ai { display: inline-flex; align-items: center; justify-content: center; }
+.lic.ai svg { display: block; }
+.lt > .lic.ai { display: inline-flex; vertical-align: -2px; margin-right: 6px; width: auto; }
+.ai-codex { color: #1f1f1f; }
+.dark .ai-codex { color: #e8e8e8; }

@@ -8,11 +8,12 @@ Local-first: your Claude Code sessions, ChatGPT exports and PDFs, kept in a stor
 
 ```bash
 pnpm install && pnpm build
-pnpm pt import claude-code          # or: pnpm pt import chatgpt ~/Downloads/conversations.json
-pnpm pt serve                       # http://127.0.0.1:4777
+pnpm pt serve                       # prints the address to open, with its access token
 ```
 
-Needs Node 24+. Design notes are in [SPEC.md](SPEC.md).
+Needs Node 24+. To bring in your Claude Code, Codex or Gemini CLI sessions, open Settings → Connections and
+click **Import** beside the agent; after that they stay in sync as the agents write them. (A ChatGPT export
+is read in from the terminal: `pnpm pt import chatgpt ~/Downloads/conversations.json`.) Design notes are in [SPEC.md](SPEC.md).
 
 ## Chats and documents
 

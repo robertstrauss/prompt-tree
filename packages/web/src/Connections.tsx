@@ -27,7 +27,7 @@ export function Connections() {
     setActing(a => ({ ...a, [action]: 'importing…' }))
     const r = await fetch('/api/connections/import', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id }) })
       .then(r => r.json()).catch(e => ({ error: String(e.message ?? e) }))
-    setActing(a => ({ ...a, [action]: r.error ? r.error : `${r.imported} sessions read in` }))
+    setActing(a => ({ ...a, [action]: r.error ? r.error : `${r.imported} ${r.imported === 1 ? 'session' : 'sessions'} read in` }))
     load()
   }
   const copy = (s: string) => navigator.clipboard.writeText(s.replace(/\s+#.*$/, '')).then(() => { setCopied(s); setTimeout(() => setCopied(c => (c === s ? null : c)), 1200) })

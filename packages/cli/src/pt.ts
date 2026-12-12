@@ -22,7 +22,7 @@ const HELP = `pt — prompt-tree
   pt export <tree> [-o file]         back to the source format, byte for byte
   pt search <words…>                 full-text search
   pt reindex                         rebuild index.sqlite from the logs
-  pt serve [--port 4777]             the canvas, at http://127.0.0.1:4777
+  pt serve [--port 4777]             the canvas, at the address it prints (with its access token)
   pt render-mcp                      the pt-render MCP server on stdio (charts, diagrams, tables, math, widgets)
 
   Ids can be shortened to any unique prefix. Store: $PT_HOME or ~/.prompt-tree`

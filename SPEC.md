@@ -817,6 +817,17 @@ inserting and the document kind all go through it; a new file kind (notebooks, �
   when clicked.
 - **A chat started from a note carries on the note's column** (on the canvas, not a side branch); the
   "Continue…" bubble goes below it.
+- **Access needs a token (as Jupyter)**: random at each start (or `PT_TOKEN`), printed in the address
+  `http://127.0.0.1:<port>/?token=…` and kept in `<store>/auth/server.json` (600). Opening it sets a
+  signed login cookie (HMAC with `<store>/auth/cookie_secret`, 600; HttpOnly, SameSite=Strict, named for
+  the port, 30 days) and drops the token from the address; programs may send `Authorization: token …`.
+  Otherwise 401 and a sign-in page; failed tries are slowed; secrets compared in constant time. Every
+  request must name this machine as its host (DNS rebinding); pages can't be framed; no referrer.
+  (`auth.ts`, `test/auth.test.ts`.)
+- **Chat icons**: each chat's agent (Claude, Codex, Gemini; for a chat run here, the agent of its newest
+  reply), or a shell or an editor when it has no agent in it (`agentIcons.tsx`; `GraphTree.mode`, `by`).
+- **Imports from the app**: Settings → Connections → Import reads an agent's sessions in (no terminal
+  step). An empty store no longer crashes the server's first sweep.
 - **Runs are the server's, not the page's**: each run is labelled with the chat and prompt it answers
   (`/api/live`); a chat opened (or the page reloaded) mid-run shows it and follows it from its first
   event. A turn that ends at the chat's end is shown by reading the chat again (its path runs down to

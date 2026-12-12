@@ -24,6 +24,7 @@ import * as items from './items.ts'
 import { syncer } from './sync.ts'
 import { runIn, complete } from './shell.ts'
 import * as clis from './clis.ts'
+import { auth } from './auth.ts'
 import { onPath } from './connections.ts'
 import { Embeddings, embedModel } from './embed.ts'
 import { Index, Store, ancestry, ulid, claudeCode, codex, gemini, markdown, filePart, sourceForFile, sourceOf, graph, path, seedPrompt, splitSeed, stickyPrompt, transcript, type Event, type Graph, type Node, type Tree } from '../../core/src/mod.ts'
@@ -49,7 +50,7 @@ export function serve(store: Store, port = 4777) {
   }
 
   const moved = relocator(store.home)
-  let graphCache: Graph | null = null, graphKey = ''
+  let graphCache: Graph | null = null, graphKey = '\0'   // (not any store's key: an empty store's is '', and its graph is built too)
   const currentGraph = () => {
     const ids = store.treeIds()
     const key = ids.map(id => `${id}:${store.treeSize(id)}`).join(',')
@@ -235,9 +236,11 @@ export function serve(store: Store, port = 4777) {
     req.on('end', () => { try { ok(JSON.parse(s || '{}')) } catch (e) { bad(e) } })
   })
 
+  const access = auth(store.home, port)
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://x')
     const p = url.pathname
+    if (access.gate(req, res, url)) return             // not signed in (or the sign-in itself): see auth.ts
     // writes only from this UI: JSON (a cross-site form can't send it without a preflight we never
     // answer) from this origin, addressed to this machine by name (a rebound DNS name pointing a site
     // at 127.0.0.1 would pass the origin check, but not this)
@@ -880,7 +883,8 @@ export function serve(store: Store, port = 4777) {
     }
   })
   server.listen(port, '127.0.0.1', () => {
-    console.log(`prompt-tree: http://127.0.0.1:${port}`)
+    console.log(`prompt-tree: open ${access.url}`)
+    console.log(`  (the token is needed once per browser; it is also in ${store.home}/auth/server.json)`)
     // compactions an older import left cut off from the conversation before them: re-link them
     setTimeout(() => {
       try { const f = claudeCode.repairCompactions(store); if (f.length) console.log(`prompt-tree: re-linked compactions in ${f.length} sessions`) }

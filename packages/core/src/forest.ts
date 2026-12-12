@@ -30,6 +30,32 @@ export interface GraphTree {
   archived?: boolean   // put away from the list (shown again with "Show archived")
   doc?: boolean        // a document (a PDF's pages, or a note written in documents mode), not a chat
   docKind?: 'pdf' | 'md' | 'code'   // which: a PDF, a markdown note(book), a script or other text file
+  mode?: 'shell' | 'editor'          // a chat of commands run here, or of notes written in the editor (no agent in it)
+  by?: 'claude' | 'codex' | 'gemini' // the agent its newest reply is from (for a chat this app runs, any agent)
+}
+
+/** The agent of a tree's newest reply. */
+function byOf(t: Tree): GraphTree['by'] {
+  let last: { ts: string; actor?: { provider?: string; agent?: string } } | undefined
+  for (const n of t.nodes.values()) if (n.role === 'assistant' && (!last || n.ts >= last.ts)) last = n
+  const a = last?.actor
+  if (!a) return undefined
+  if (a.agent === 'codex') return 'codex'
+  if (a.agent === 'gemini' || a.provider === 'google') return 'gemini'
+  if (a.agent === 'claude-code' || a.provider === 'anthropic') return 'claude'
+  return undefined
+}
+
+/** A chat with no agent in it: only commands run here (a shell), or only notes written here (an editor). */
+function modeOf(t: Tree): 'shell' | 'editor' | undefined {
+  let shell = 0, editor = 0
+  for (const n of t.nodes.values()) {
+    const a = n.actor?.agent
+    if (a === 'shell') shell++
+    else if (a === 'editor') editor++
+    else if (n.role === 'assistant' || (n.actor?.provider && n.actor.provider !== 'user')) return undefined
+  }
+  return shell ? 'shell' : editor ? 'editor' : undefined
 }
 
 export interface Graph {
@@ -95,6 +121,8 @@ export function graph(trees: Tree[]): Graph {
                   // (a headless session this app started is the user's own chat, not another agent's)
                   ...(pf && (pf.subagent || (pf.entrypoint?.startsWith('sdk') && !primary.meta.started_here)) || codexOf(primary)?.parent ? { agent: true } : {}),
                   ...(isCheck(primary) ? { check: true } : {}),
+                  ...(modeOf(primary) ? { mode: modeOf(primary) } : {}),
+                  ...(byOf(primary) ? { by: byOf(primary) } : {}),
                   ...(members.some(m => m.meta.archived) ? { archived: true } : {}) })
   }
 
