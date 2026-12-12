@@ -4,12 +4,13 @@
 // turn, another agent's chat, a new chat) starts a session of their own, given the conversation so far
 // as its prompt. Their JSON events are passed to the page as the Claude Code events it already shows
 // (text, thinking, tool calls and results); the session file they write is read in as it grows.
-import { execFileSync, spawn } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { codex as cx, gemini as gm } from '../../core/src/mod.ts'
 import { newRun, type ModelInfo, type Run } from './agent.ts'
+import { launch, type Proc, type RunRecord } from './detach.ts'
 
 export type Cli = 'codex' | 'gemini'
 export const cliOf = (model: string): Cli | null => (model.startsWith('codex/') ? 'codex' : model.startsWith('gemini/') ? 'gemini' : null)
@@ -27,6 +28,7 @@ export interface CliReq {
   text: string                     // what is sent
   session?: string                 // continue this session of theirs (at its end)
   fork?: boolean                   // Codex: a copy of it, continued (a branch from its end)
+  rec?: Partial<RunRecord>         // kept in its record (a chat it was started from, whether to title it)
 }
 export interface CliHooks {
   /** Read the session file in; the turn it now ends at. */
@@ -92,50 +94,51 @@ export function startCliRun(r: CliReq, hooks: CliHooks): Run {
     args = [...modelArg(r.model), ...(g.json ? ['--output-format', 'stream-json'] : []), ...(r.session && g.resume ? ['--resume', r.session] : [])]
   }
   run.emit(JSON.stringify({ type: 'pt_start', model: r.model, cwd }))
-  const child = spawn(r.cli, args, { cwd, stdio: ['pipe', 'pipe', 'pipe'], env: process.env })
-  child.stdin.end(r.text)
-  let file: string | undefined, thread = !r.fork ? r.session : undefined
+  // detached: it keeps going (and writing its session) if the server stops; see detach.ts
+  const proc = launch(run.id, r.cli, args, cwd, r.text, { kind: r.cli, ...(r.session ? { session: r.session } : {}), ...(r.fork ? { fork: true } : {}), ...r.rec })
+  followCli(run, proc, hooks, t0, !g.json && r.cli === 'gemini')
+  return run
+}
+
+/** A Codex or Gemini turn (begun here, or before a restart): its events, translated, to the run; its
+ *  session found (by the thread its first event names) and synced while it runs and when it ends. */
+export function followCli(run: Run, proc: Proc, hooks: CliHooks, t0 = Date.parse(proc.rec.started), plainText = false) {
+  const rec = proc.rec, cli = rec.kind as Cli, cwd = rec.cwd
+  run.proc = proc
+  let file: string | undefined, thread = !rec.fork ? rec.session : undefined
+  if (thread) active.add(thread)
   const find = () => {
     if (file) return file
-    if (r.cli === 'codex') file = thread ? codexFile(thread) : undefined
+    if (cli === 'codex') file = thread ? codexFile(thread) : undefined
     else file = thread ? gm.sessionFile(thread) : gm.newestSession(cwd, t0)
     return file
   }
-  let buf = '', err = '', plain = ''
+  let plain = ''
   const gtext = { s: '' }
-  child.stdout.setEncoding('utf8')
-  child.stdout.on('data', (d: string) => {
-    if (r.cli === 'gemini' && !g.json) { plain += d; run.emit(JSON.stringify({ type: 'pt_text', text: plain })); return }   // an old Gemini CLI: its text
-    buf += d
-    let i
-    while ((i = buf.indexOf('\n')) >= 0) {
-      const l = buf.slice(0, i).trim(); buf = buf.slice(i + 1)
-      if (!l) continue
-      let e: any
-      try { e = JSON.parse(l) } catch { continue }
-      if (e.type === 'thread.started' && e.thread_id) { thread = e.thread_id; active.add(thread!) }
-      if (e.type === 'init' && e.session_id) thread = e.session_id                 // Gemini
-      for (const x of r.cli === 'codex' ? codexEvent(e) : geminiEvent(e, gtext)) run.emit(x)
-    }
+  proc.onLine(l => {
+    if (plainText) { plain += (plain ? '\n' : '') + l; run.emit(JSON.stringify({ type: 'pt_text', text: plain })); return }   // an old Gemini CLI: its text
+    let e: any
+    try { e = JSON.parse(l) } catch { return }
+    if (e.type === 'thread.started' && e.thread_id) { thread = e.thread_id; active.add(thread!) }
+    if (e.type === 'init' && e.session_id) thread = e.session_id                 // Gemini
+    for (const x of cli === 'codex' ? codexEvent(e) : geminiEvent(e, gtext)) run.emit(x)
   })
-  child.stderr.setEncoding('utf8')
-  child.stderr.on('data', (d: string) => { err = (err + d).slice(-4000) })
-  const sync = () => { const f = find(); return f ? hooks.sync(r.cli, f) : undefined }
+  const sync = () => { const f = find(); return f ? hooks.sync(cli, f) : undefined }
   const tick = setInterval(() => { try { sync() } catch { /* mid-write */ } }, 1000)
-  const finish = (code: number | null, e?: Error) => {
+  proc.onExit(code => {
     if (run.done) return
     clearInterval(tick)
     if (thread) active.delete(thread)
     let turn: string | undefined
     try { turn = sync() } catch { /* reported below */ }
+    let err = proc.stderr()
     if (/already has an active writer/.test(err)) err = 'Codex is already running this session elsewhere (another run, or `codex resume` in a terminal). Send again when it ends.'
     if (/not running in a trusted directory/.test(err)) err = `Gemini doesn't trust ${cwd} yet: run \`gemini\` there once and trust the folder, then send again.`
-    const why = e ? e.message : code ? err.trim().split('\n').filter(l => !/^\s*at /.test(l) && !/^Loaded cached credentials/.test(l)).slice(-6).join('\n') || `exit ${code}` : undefined
-    run.finish({ code, turn, error: why ?? (turn ? undefined : `${r.cli} answered, but its session file was not found`) })
-  }
-  child.on('error', e => finish(null, e))
-  child.on('close', code => finish(code))
-  return run
+    if (code === 127 && !err.trim()) err = `${cli} could not be started`
+    const why = code === null ? (turn ? undefined : 'it stopped before it finished')
+      : code ? err.trim().split('\n').filter(l => !/^\s*at /.test(l) && !/^Loaded cached credentials/.test(l)).slice(-6).join('\n') || `exit ${code}` : undefined
+    run.finish({ code, turn, error: why ?? (turn ? undefined : `${cli} answered, but its session file was not found`) })
+  })
 }
 
 /** The models each CLI offers here: its default (from its own config), and the ones commonly used. */

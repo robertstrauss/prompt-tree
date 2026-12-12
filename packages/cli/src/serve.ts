@@ -26,6 +26,7 @@ import { runIn, complete } from './shell.ts'
 import * as clis from './clis.ts'
 import { auth } from './auth.ts'
 import { usageOf } from './usage.ts'
+import * as detach from './detach.ts'
 import { onPath } from './connections.ts'
 import { Embeddings, embedModel } from './embed.ts'
 import { Index, Store, ancestry, ulid, claudeCode, codex, gemini, markdown, filePart, sourceForFile, sourceOf, graph, path, seedPrompt, splitSeed, stickyPrompt, transcript, type Event, type Graph, type Node, type Tree } from '../../core/src/mod.ts'
@@ -230,6 +231,36 @@ export function serve(store: Store, port = 4777) {
     for (const n of t.nodes.values()) if (!last || n.ts >= last.ts) last = n
     return last ? currentGraph().turnAt(r.tree, last.id) ?? undefined : undefined
   }
+  // turns begun before this server started (it was stopped while they ran: they kept going, detached):
+  // followed again from their output files, so pages see them, their sessions sync, and they end here
+  const reattach = () => {
+    for (const rec of detach.unfinished()) {
+      if (agent.runs.has(rec.id)) continue
+      const run = agent.newRun(rec.file ?? '', rec.id)
+      if (rec.info) run.info = rec.info
+      const proc = detach.follow(rec)
+      if (rec.kind === 'claude') {
+        let file = rec.file
+        agent.followClaude(run, proc, () => {
+          if (!file && rec.sessionId) {
+            file = agent.sessionFile(rec.sessionId, rec.cwd)
+            if (file) {
+              run.file = file
+              claudeCode.importClaudeCode(store, file); ownSession(file)
+              const id = claudeCode.treeIdFor(file)
+              if (rec.seeded && !get(id).tree.meta.seeded_from) { store.append(id, [{ e: 'meta', id, ts: new Date().toISOString(), set: { seeded_from: rec.seeded } }]); get(id) }
+            }
+          }
+          return file
+        }, sync)
+        if (rec.title) titleWhenDone(run, () => run.file ? claudeCode.treeIdFor(run.file) : undefined)
+      } else {
+        clis.followCli(run, proc, { sync: syncCli(rec.seeded, rec.cwd) })
+        if (rec.title) titleWhenDone(run, turn => turn?.split('/')[0])
+      }
+      console.log(`prompt-tree: following a turn begun before this start (${rec.kind}${rec.info ? `: ${rec.info.prompt.slice(0, 50)}` : ''})`)
+    }
+  }
   const body = (req: import('node:http').IncomingMessage) => new Promise<any>((ok, bad) => {
     let s = ''
     req.setEncoding('utf8')
@@ -238,6 +269,7 @@ export function serve(store: Store, port = 4777) {
   })
 
   const access = auth(store.home, port)
+  detach.setRunsDir(join(store.home, 'runs'))
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://x')
     const p = url.pathname
@@ -257,7 +289,7 @@ export function serve(store: Store, port = 4777) {
           if (p === '/api/send' && req.method === 'POST') {
             // the run this starts is labelled with what it answers, once it exists
             const before = new Set(agent.runs.keys()), info = { tree: String(b.tree), node: String(b.node), prompt: String(b.text ?? ''), model: String(b.model ?? ''), started: new Date().toISOString() }
-            res.once('finish', () => { for (const [id, r] of agent.runs) if (!before.has(id) && !r.info) r.info = info })
+            res.once('finish', () => { for (const [id, r] of agent.runs) if (!before.has(id) && !r.info) { r.info = info; detach.annotate(id, { info }) } })
             // a turn still running in this chat (a page reloaded mid-run sends again): not a second one beside it
             for (const r of agent.runs.values()) if (!r.done && r.info?.tree === info.tree && r.info.model !== modes.EDITOR && r.info.model !== modes.EDITOR_PLAIN)
               throw new Error('This chat is still answering: wait for its turn to end (it is shown at the end of the chat).')
@@ -309,7 +341,7 @@ export function serve(store: Store, port = 4777) {
                 for (const pid of pids) try { process.kill(Number(pid)) } catch { /* gone */ }
               }
               const run = clis.startCliRun({ cli, model: String(b.model), effort: eff, cwd, text: cont ? text : docSeed(tree, n, text) ?? seedPrompt(transcript(path(tree, n.id)), text),
-                ...(cont ? { session: own, fork: !!b.branch } : {}) }, { sync: syncCli(cont ? undefined : { tree: tid, node: n.id }, cwd) })
+                ...(cont ? { session: own, fork: !!b.branch } : {}), rec: cont ? {} : { seeded: { tree: tid, node: n.id }, title: true } }, { sync: syncCli(cont ? undefined : { tree: tid, node: n.id }, cwd) })
               if (!cont) titleWhenDone(run, turn => turn?.split('/')[0])
               return json(res, { run: run.id })
             }
@@ -317,7 +349,7 @@ export function serve(store: Store, port = 4777) {
               const tid = String(b.tree), cwd = cwdAt(tid, tree, n.id)
               const prompt = docSeed(tree, n, String(b.text ?? '')) ?? seedPrompt(transcript(path(tree, n.id)), String(b.text ?? ''))
               if (!String(b.text ?? '').trim()) throw new Error('empty prompt')
-              const run = agent.startSeededRun({ prompt, cwd, model: String(b.model ?? ''), render: !!b.render, effort: eff }, sync, file => {
+              const run = agent.startSeededRun({ prompt, cwd, model: String(b.model ?? ''), render: !!b.render, effort: eff, rec: { seeded: { tree: tid, node: n.id } } }, sync, file => {
                 claudeCode.importClaudeCode(store, file); ownSession(file)
                 const id = claudeCode.treeIdFor(file)
                 if (!get(id).tree.meta.seeded_from) { store.append(id, [{ e: 'meta', id, ts: new Date().toISOString(), set: { seeded_from: { tree: tid, node: n.id } } }]); get(id) }
@@ -338,12 +370,12 @@ export function serve(store: Store, port = 4777) {
             if (!text.trim() && !content) throw new Error('empty prompt')
             const turnOf = (t: string, id: string) => { get(t); return currentGraph().turnAt(t, id) }
             if (clis.cliOf(model)) {                          // Codex or Gemini: a new session of theirs there
-              const run = clis.startCliRun({ cli: clis.cliOf(model)!, model, cwd, text, effort: eff }, { sync: syncCli(undefined, cwd) })
+              const run = clis.startCliRun({ cli: clis.cliOf(model)!, model, cwd, text, effort: eff, rec: { title: true } }, { sync: syncCli(undefined, cwd) })
               titleWhenDone(run, turn => turn?.split('/')[0])
               return json(res, { run: run.id })
             }
             if (!modes.isMode(model) && !anthropic.isAnthropic(model) && !local.isLocal(model)) {   // Claude Code: a new session there
-              const run = agent.startSeededRun({ prompt: text, cwd, model, render: !!b.render, effort: eff }, sync, file => { claudeCode.importClaudeCode(store, file); ownSession(file) })
+              const run = agent.startSeededRun({ prompt: text, cwd, model, render: !!b.render, effort: eff, rec: { title: true } }, sync, file => { claudeCode.importClaudeCode(store, file); ownSession(file) })
               titleWhenDone(run, () => run.file ? claudeCode.treeIdFor(run.file) : undefined)
               return json(res, { run: run.id })
             }
@@ -889,7 +921,30 @@ export function serve(store: Store, port = 4777) {
       json(res, { error: String((e as Error).message ?? e) }, 500)
     }
   })
+  // stopping the server: turns still running say so (those of agents keep going, detached, and are
+  // followed again at the next start; a reply from an API or a local model, or a command, stops here)
+  let closing = false
+  const shutdown = () => {
+    if (closing) process.exit(0)
+    closing = true
+    const live = [...agent.runs.values()].filter(r => !r.done)
+    const kept = live.filter(r => r.proc), lost = live.filter(r => !r.proc)
+    const what = (r: agent.Run) => (r.info ? `${r.info.model}: ${r.info.prompt.replace(/\s+/g, ' ').slice(0, 60)}` : r.id)
+    if (kept.length) {
+      console.warn(`\nprompt-tree: ${kept.length} agent ${kept.length === 1 ? 'turn is' : 'turns are'} still running. They keep going and keep writing their sessions;`)
+      console.warn('  the next `pt serve` follows them again:')
+      for (const r of kept) console.warn(`  · ${what(r)}`)
+    }
+    if (lost.length) {
+      console.warn(`\nprompt-tree: ${lost.length} ${lost.length === 1 ? 'reply stops' : 'replies stop'} now (run by this server, not an agent's own process):`)
+      for (const r of lost) console.warn(`  · ${what(r)}`)
+    }
+    process.exit(0)
+  }
+  process.on('SIGINT', shutdown)
+  process.on('SIGTERM', shutdown)
   server.listen(port, '127.0.0.1', () => {
+    reattach()
     console.log(`prompt-tree: open ${access.url}`)
     console.log(`  (the token is needed once per browser; it is also in ${store.home}/auth/server.json)`)
     // compactions an older import left cut off from the conversation before them: re-link them

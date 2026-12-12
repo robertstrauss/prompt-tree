@@ -4,6 +4,7 @@
 // file and resumes that, so the original stays as it was and the importer sees a fork. A turn Claude
 // Code did not write (a local model's, an edit) is continued in a new session seeded with a transcript.
 import { spawn } from 'node:child_process'
+import { launch, type Proc, type RunRecord } from './detach.ts'
 import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -32,6 +33,8 @@ export interface Run {
   lines: string[]          // stream-json events, then a final { type: 'pt_done' }
   done: boolean
   listeners: Set<(line: string) => void>
+  /** Its agent's process, detached (a turn that outlives the server); none for one run in-process. */
+  proc?: Proc
   /** What it answers (for a page opened, or reloaded, while it runs: it shows it and follows it). */
   info?: { tree: string; node: string; prompt: string; model: string; started: string }
   emit: (line: string) => void
@@ -41,9 +44,9 @@ export interface Run {
 export const runs = new Map<string, Run>()
 export const getRun = (id: string) => runs.get(id)
 
-export function newRun(file: string): Run {
+export function newRun(file: string, id: string = randomUUID()): Run {
   const run: Run = {
-    id: randomUUID(), file, lines: [], done: false, listeners: new Set(),
+    id, file, lines: [], done: false, listeners: new Set(),
     emit: line => { run.lines.push(line); for (const f of run.listeners) f(line) },
     finish: end => {
       if (run.done) return
@@ -89,7 +92,7 @@ export function isLeaf(file: string, anchor: string): boolean {
   return lines.some(l => parse(l)?.uuid === anchor)
 }
 
-export interface SendReq { file: string; anchor: string; cwd?: string; text: string; model: string; branch: boolean; render?: boolean; effort?: string }
+export interface SendReq { file: string; anchor: string; cwd?: string; text: string; model: string; branch: boolean; render?: boolean; effort?: string; rec?: Partial<RunRecord> }
 /** `--effort` (Claude Code: low, medium, high, xhigh, max), when one was chosen. */
 const effortArgs = (e?: string) => (e && /^(low|medium|high|xhigh|max)$/.test(e) ? ['--effort', e] : [])
 
@@ -111,30 +114,28 @@ export function startRun(r: SendReq, sync: (file: string) => string | undefined)
   emit(JSON.stringify({ type: 'pt_start', branch, file: s.file }))
 
   const cwd = r.cwd && existsSync(r.cwd) ? r.cwd : homedir()
-  const child = spawn(bin(), ['-p', '--resume', s.sessionId, '--model', r.model, ...effortArgs(r.effort), '--output-format', 'stream-json', '--verbose', '--include-partial-messages', ...renderFlags(r.render)],
-    { cwd, stdio: ['pipe', 'pipe', 'pipe'], env: process.env })
-  child.stdin.end(r.text)
-  let buf = '', err = ''
-  child.stdout.setEncoding('utf8')
-  child.stdout.on('data', (d: string) => {
-    buf += d
-    let i
-    while ((i = buf.indexOf('\n')) >= 0) { const l = buf.slice(0, i).trim(); buf = buf.slice(i + 1); if (l) emit(l) }
-  })
-  child.stderr.setEncoding('utf8')
-  child.stderr.on('data', (d: string) => { err = (err + d).slice(-4000) })
-  const tick = setInterval(() => { try { sync(s.file) } catch { /* the file may be mid-write */ } }, 1500)
-  const finish = (code: number | null, e?: Error) => {
+  // detached: it keeps going (and writing its session) if the server stops; see detach.ts
+  const proc = launch(run.id, bin(), ['-p', '--resume', s.sessionId, '--model', r.model, ...effortArgs(r.effort), '--output-format', 'stream-json', '--verbose', '--include-partial-messages', ...renderFlags(r.render)],
+    cwd, r.text, { kind: 'claude', file: s.file, ...r.rec })
+  followClaude(run, proc, () => s.file, sync)
+  return run
+}
+
+/** A Claude Code turn (begun here, or before a restart): its events to the run, its session synced
+ *  while it runs and when it ends. `file()` finds the session file (undefined until it exists). */
+export function followClaude(run: Run, proc: Proc, file: () => string | undefined, sync: (file: string) => string | undefined) {
+  run.proc = proc
+  proc.onLine(run.emit)
+  const step = () => { const f = file(); return f ? sync(f) : undefined }
+  const tick = setInterval(() => { try { step() } catch { /* mid-write */ } }, 1500)
+  proc.onExit(code => {
     if (run.done) return
     clearInterval(tick)
-    if (buf.trim()) emit(buf.trim())
     let turn: string | undefined
-    try { turn = sync(s.file) } catch { /* reported below */ }
-    run.finish({ code, turn, error: e ? e.message : code ? err.trim().split('\n').slice(-6).join('\n') || `exit ${code}` : undefined })
-  }
-  child.on('error', e => finish(null, e))
-  child.on('close', code => finish(code))
-  return run
+    try { turn = step() } catch { /* reported below */ }
+    const err = proc.stderr()
+    run.finish({ code, turn, error: code === null ? (turn ? undefined : 'it stopped before it finished') : code ? err.trim().split('\n').slice(-6).join('\n') || `exit ${code}` : !file() ? 'the session file did not appear' : undefined })
+  })
 }
 
 // ---- seeded: Claude Code continuing a conversation it did not write (§1.3 case 3) -----------------
@@ -151,7 +152,7 @@ export function sessionFile(id: string, cwd: string): string | undefined {
   return undefined
 }
 
-export interface SeedReq { prompt: string; cwd?: string; model: string; render?: boolean; effort?: string }
+export interface SeedReq { prompt: string; cwd?: string; model: string; render?: boolean; effort?: string; rec?: Partial<RunRecord> }
 
 /** A new `claude -p` session (a known id) whose first prompt is `prompt` (the transcript, then the
  *  user's prompt). `found(file)` is called once its session file exists, before each sync. */
@@ -161,34 +162,13 @@ export function startSeededRun(r: SeedReq, sync: (file: string) => string | unde
   const cwd = r.cwd && existsSync(r.cwd) ? r.cwd : homedir()
   const run = newRun(''), emit = run.emit
   emit(JSON.stringify({ type: 'pt_start', branch: true, seeded: true }))
-  const child = spawn(bin(), ['-p', '--session-id', sessionId, '--model', r.model, ...effortArgs(r.effort), '--output-format', 'stream-json', '--verbose', '--include-partial-messages', ...renderFlags(r.render)],
-    { cwd, stdio: ['pipe', 'pipe', 'pipe'], env: process.env })
-  child.stdin.end(r.prompt)
-  let buf = '', err = '', file: string | undefined
-  const step = () => {
-    if (!file) { file = sessionFile(sessionId, cwd); if (!file) return undefined; run.file = file; found(file) }
-    return sync(file)
-  }
-  child.stdout.setEncoding('utf8')
-  child.stdout.on('data', (d: string) => {
-    buf += d
-    let i
-    while ((i = buf.indexOf('\n')) >= 0) { const l = buf.slice(0, i).trim(); buf = buf.slice(i + 1); if (l) emit(l) }
-  })
-  child.stderr.setEncoding('utf8')
-  child.stderr.on('data', (d: string) => { err = (err + d).slice(-4000) })
-  const tick = setInterval(() => { try { step() } catch { /* mid-write */ } }, 1500)
-  const finish = (code: number | null, e?: Error) => {
-    if (run.done) return
-    clearInterval(tick)
-    if (buf.trim()) emit(buf.trim())
-    let turn: string | undefined
-    try { turn = step() } catch { /* reported below */ }
-    const why = e ? e.message : code ? err.trim().split('\n').slice(-6).join('\n') || `exit ${code}` : !file ? 'the session file did not appear' : undefined
-    run.finish({ code, turn, error: why })
-  }
-  child.on('error', e => finish(null, e))
-  child.on('close', code => finish(code))
+  const proc = launch(run.id, bin(), ['-p', '--session-id', sessionId, '--model', r.model, ...effortArgs(r.effort), '--output-format', 'stream-json', '--verbose', '--include-partial-messages', ...renderFlags(r.render)],
+    cwd, r.prompt, { kind: 'claude', sessionId, ...r.rec })
+  let file: string | undefined
+  followClaude(run, proc, () => {
+    if (!file) { file = sessionFile(sessionId, cwd); if (file) { run.file = file; found(file) } }
+    return file
+  }, sync)
   return run
 }
 
