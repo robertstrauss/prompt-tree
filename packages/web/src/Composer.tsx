@@ -10,7 +10,8 @@ import { useEffect, useRef, useState } from 'react'
 import type { EditorView } from '@codemirror/view'
 import { createEditor } from './editor.ts'
 import { drafts } from './drafts.ts'
-import { getAgents, shellComplete, type Agent } from './api.ts'
+import { UsageRings } from './UsageRings.tsx'
+import { effortFor, getAgents, setEffortFor, shellComplete, type Agent } from './api.ts'
 import * as keys from './keys.ts'
 import { readSettings } from './settings.ts'
 import { syntaxHighlighting } from '@codemirror/language'
@@ -184,6 +185,8 @@ export function Composer({ draftKey, defaultModel, atEnd, fresh, forceBranch, di
   useEffect(() => { if (focused) view.current?.focus() }, [shell, isEditor(model)])   // eslint-disable-line react-hooks/exhaustive-deps
 
   const models = list?.flatMap(a => a.models.map(m => ({ ...m, agent: a.name }))) ?? []
+  const [effort, setEffort] = useState(() => effortFor(model))
+  useEffect(() => { setEffort(effortFor(model)) }, [model])
   // a model not offered now (this chat's, or a saved draft's): under its agent, by its id's prefix
   const agentOf = (id: string) => list?.find(a => a.id !== 'claude-code' && id.startsWith(a.id + '/'))?.name ?? 'Claude Code'
   const extra = (id: string) => ({ id, label: id.replace(/^claude-/, '').replace(/^[\w-]+\//, ''), agent: agentOf(id) })
@@ -236,6 +239,18 @@ export function Composer({ draftKey, defaultModel, atEnd, fresh, forceBranch, di
               {!list && <option value={model}>{model.replace(/^claude-/, '')}</option>}
             </>}
         </select>
+        {/* how hard it thinks: the levels this model takes (its default unless one is chosen; kept per model) */}
+        {!isMode(model) && (() => {
+          const m = models.find(x => x.id === model)
+          if (!m?.efforts?.length) return null
+          return <select className="effort" value={effort} title="Effort: how long it thinks before answering"
+            onChange={e => { setEffortFor(model, e.target.value); setEffort(e.target.value) }}>
+            <option value="" title="its default">{m.effort ?? 'default effort'}</option>
+            {m.efforts.filter(x => x !== m.effort).map(x => <option key={x} value={x}>{x}</option>)}
+          </select>
+        })()}
+        {/* this chat's context and the agent's usage (hover for the numbers) */}
+        {!isMode(model) && at && <UsageRings tree={at.tree} contextWindow={models.find(x => x.id === model)?.context} />}
         {!single && !isMode(model) && <span className="several">
           {also.map(m => <span key={m} className="also" title="also sent to this model, as its own branch">+ {label(m)}
             <button title="Don't send to this one" onClick={() => setAlso(a => a.filter(x => x !== m))}>×</button></span>)}

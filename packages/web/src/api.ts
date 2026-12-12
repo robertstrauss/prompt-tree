@@ -112,7 +112,17 @@ export function when(ts: string): string {
 
 // ---- sending prompts, drafts ------------------------------------------------------------------
 
-export interface Agent { id: string; name: string; available: boolean; hint?: string; models: { id: string; label: string }[] }
+export interface ModelInfo { id: string; label: string; efforts?: string[]; effort?: string; context?: number }
+export interface Agent { id: string; name: string; available: boolean; hint?: string; models: ModelInfo[] }
+/** The effort chosen for a model (beside it in the prompt field), kept in this browser; '' is its default. */
+const EFFORT_KEY = 'pt.effort'
+export const effortFor = (model: string): string => { try { return JSON.parse(localStorage.getItem(EFFORT_KEY) ?? '{}')[model] ?? '' } catch { return '' } }
+export const setEffortFor = (model: string, e: string) => {
+  let all: Record<string, string> = {}
+  try { all = JSON.parse(localStorage.getItem(EFFORT_KEY) ?? '{}') } catch { /* fresh */ }
+  if (e) all[model] = e; else delete all[model]
+  localStorage.setItem(EFFORT_KEY, JSON.stringify(all))
+}
 export async function getAgents(): Promise<Agent[]> {
   const r = await get('/api/agents')
   if (!r.ok) throw await failure(r, 'agents')
@@ -132,10 +142,10 @@ async function write(method: string, url: string, body: unknown): Promise<any> {
 /** Send `text` after the node (a turn's last node) of `tree`; returns the run id. */
 /** A new chat in a folder; returns the run (its pt_done carries the new turn). */
 export async function newChat(req: { cwd: string; text: string; model: string; doc?: boolean; content?: Block[]; from?: { tree: string; node: string } }): Promise<string> {
-  return (await write('POST', '/api/new', { ...req, render: readSettings().renderTools })).run
+  return (await write('POST', '/api/new', { ...req, effort: effortFor(req.model) || undefined, render: readSettings().renderTools })).run
 }
 export async function sendPrompt(req: { tree: string; node: string; text: string; model: string; branch: boolean }): Promise<string> {
-  return (await write('POST', '/api/send', { ...req, render: readSettings().renderTools })).run
+  return (await write('POST', '/api/send', { ...req, effort: effortFor(req.model) || undefined, render: readSettings().renderTools })).run
 }
 
 /** A run's events, as they come: claude's stream-json, then { type: 'pt_done', turn?, error? }. */

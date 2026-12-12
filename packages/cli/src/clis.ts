@@ -9,7 +9,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { codex as cx, gemini as gm } from '../../core/src/mod.ts'
-import { newRun, type Run } from './agent.ts'
+import { newRun, type ModelInfo, type Run } from './agent.ts'
 
 export type Cli = 'codex' | 'gemini'
 export const cliOf = (model: string): Cli | null => (model.startsWith('codex/') ? 'codex' : model.startsWith('gemini/') ? 'gemini' : null)
@@ -23,6 +23,7 @@ export const forgetHelp = () => { help = {} }
 
 export interface CliReq {
   cli: Cli; model: string; cwd?: string
+  effort?: string                  // Codex: its reasoning effort (model_reasoning_effort)
   text: string                     // what is sent
   session?: string                 // continue this session of theirs (at its end)
   fork?: boolean                   // Codex: a copy of it, continued (a branch from its end)
@@ -85,7 +86,7 @@ export function startCliRun(r: CliReq, hooks: CliHooks): Run {
   let args: string[]
   const g = r.cli === 'gemini' ? geminiCan() : { resume: false, json: false }
   if (r.cli === 'codex') {
-    const common = ['--json', '--skip-git-repo-check', ...modelArg(r.model)]
+    const common = ['--json', '--skip-git-repo-check', ...modelArg(r.model), ...(r.effort && /^[a-z]+$/.test(r.effort) ? ['-c', `model_reasoning_effort="${r.effort}"`] : [])]
     args = r.session ? ['exec', r.fork ? 'fork' : 'resume', ...common, r.session, '-'] : ['exec', ...common, '-']
   } else {
     args = [...modelArg(r.model), ...(g.json ? ['--output-format', 'stream-json'] : []), ...(r.session && g.resume ? ['--resume', r.session] : [])]
@@ -138,21 +139,28 @@ export function startCliRun(r: CliReq, hooks: CliHooks): Run {
 }
 
 /** The models each CLI offers here: its default (from its own config), and the ones commonly used. */
-export function cliModels(cli: Cli): { id: string; label: string }[] {
+export function cliModels(cli: Cli): ModelInfo[] {
   if (cli === 'codex') {
     const home = process.env.CODEX_HOME ?? join(homedir(), '.codex')
-    let def = ''
-    try { def = /^\s*model\s*=\s*"([^"]+)"/m.exec(readFileSync(join(home, 'config.toml'), 'utf8'))?.[1] ?? '' } catch { /* none */ }
+    let def = '', defEffort = ''
+    try {
+      const cfg = readFileSync(join(home, 'config.toml'), 'utf8')
+      def = /^\s*model\s*=\s*"([^"]+)"/m.exec(cfg)?.[1] ?? ''
+      defEffort = /^\s*model_reasoning_effort\s*=\s*"([^"]+)"/m.exec(cfg)?.[1] ?? ''
+    } catch { /* none */ }
     // the models Codex itself offers (its picker's list, cached by the CLI), best first
-    let ms: { slug: string; display_name?: string; visibility?: string; priority?: number }[] = []
+    let ms: { slug: string; display_name?: string; visibility?: string; priority?: number; default_reasoning_level?: string
+      supported_reasoning_levels?: { effort: string }[]; context_window?: number; effective_context_window_percent?: number }[] = []
     try { ms = JSON.parse(readFileSync(join(home, 'models_cache.json'), 'utf8')).models ?? [] } catch { /* none */ }
     const list = ms.filter(m => m.slug && m.visibility !== 'hide').sort((a, b) => +(b.slug === def) - +(a.slug === def) || (a.priority ?? 99) - (b.priority ?? 99))   // its default first
-    const out = list.map(m => ({ id: `codex/${m.slug}`, label: `${m.display_name ?? m.slug}${m.slug === def ? ' (default)' : ''}` }))
+    const out: ModelInfo[] = list.map(m => ({ id: `codex/${m.slug}`, label: `${m.display_name ?? m.slug}${m.slug === def ? ' (default)' : ''}`,
+      ...(m.supported_reasoning_levels?.length ? { efforts: m.supported_reasoning_levels.map(l => l.effort), effort: defEffort || m.default_reasoning_level } : {}),
+      ...(m.context_window ? { context: Math.round(m.context_window * (m.effective_context_window_percent ?? 100) / 100) } : {}) }))
     if (def && !list.some(m => m.slug === def)) out.unshift({ id: `codex/${def}`, label: `${def} (default)` })
     return out.length ? out : [{ id: 'codex/default', label: 'default' }]
   }
   let def = ''
   try { def = JSON.parse(readFileSync(join(homedir(), '.gemini', 'settings.json'), 'utf8'))?.model?.name ?? '' } catch { /* none */ }
-  return [{ id: 'gemini/default', label: def ? `${def} (default)` : 'default' }]
+  return [{ id: 'gemini/default', label: def ? `${def} (default)` : 'default', context: 1_048_576 }]
 }
 export const sessionsDirExists = (cli: Cli) => existsSync(cli === 'codex' ? cx.defaultDir() : gm.defaultDir()) && readdirSync(cli === 'codex' ? cx.defaultDir() : gm.defaultDir()).length > 0

@@ -1098,3 +1098,15 @@ body.dragging-ui, body.dragging-ui * { user-select: none !important; -webkit-use
 .lt > .lic.ai { display: inline-flex; vertical-align: -2px; margin-right: 6px; width: auto; }
 .ai-codex { color: #1f1f1f; }
 .dark .ai-codex { color: #e8e8e8; }
+
+/* effort, beside the model */
+.composer select.effort { max-width: 120px; }
+/* context and usage circles */
+.urings { display: inline-flex; gap: 8px; align-items: center; margin-left: 2px; }
+.uring { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; cursor: default; }
+.uring svg { display: block; }
+.uring .track { fill: none; stroke: var(--line); stroke-width: 2.2; }
+.uring .fill { fill: none; stroke: var(--accent); stroke-width: 2.2; stroke-linecap: round; transition: stroke-dasharray .4s; }
+.uring.warm .fill { stroke: #d9822b; }
+.uring.hot .fill { stroke: #d64545; }
+.uring.none .track { stroke-dasharray: 2 2; }

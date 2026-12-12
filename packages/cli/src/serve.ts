@@ -25,6 +25,7 @@ import { syncer } from './sync.ts'
 import { runIn, complete } from './shell.ts'
 import * as clis from './clis.ts'
 import { auth } from './auth.ts'
+import { usageOf } from './usage.ts'
 import { onPath } from './connections.ts'
 import { Embeddings, embedModel } from './embed.ts'
 import { Index, Store, ancestry, ulid, claudeCode, codex, gemini, markdown, filePart, sourceForFile, sourceOf, graph, path, seedPrompt, splitSeed, stickyPrompt, transcript, type Event, type Graph, type Node, type Tree } from '../../core/src/mod.ts'
@@ -252,6 +253,7 @@ export function serve(store: Store, port = 4777) {
       ;(async () => {
         try {
           const b = await body(req)
+          const eff = typeof b.effort === 'string' && /^[a-z]{2,12}$/.test(b.effort) ? b.effort : undefined   // the effort chosen beside the model
           if (p === '/api/send' && req.method === 'POST') {
             // the run this starts is labelled with what it answers, once it exists
             const before = new Set(agent.runs.keys()), info = { tree: String(b.tree), node: String(b.node), prompt: String(b.text ?? ''), model: String(b.model ?? ''), started: new Date().toISOString() }
@@ -285,7 +287,7 @@ export function serve(store: Store, port = 4777) {
             }
             if (api || local.isLocal(String(b.model))) {      // a local model or an API: replay the path, write the reply here
               if (!n) throw new Error('that turn is not in the store')
-              const run = (api ? anthropic.startAnthropicRun : local.startLocalRun)({ store, tree: String(b.tree), conv: tree, anchor: n.id, text: String(b.text ?? ''), model: String(b.model),
+              const run = (api ? anthropic.startAnthropicRun : local.startLocalRun)({ effort: eff, store, tree: String(b.tree), conv: tree, anchor: n.id, text: String(b.text ?? ''), model: String(b.model),
                 turnOf: (t, id) => { get(t); return currentGraph().turnAt(t, id) } })
               return json(res, { run: run.id })
             }
@@ -306,7 +308,7 @@ export function serve(store: Store, port = 4777) {
                 if (pids.length && quiet < 120_000) throw new Error('Codex is still working on this chat in another run: its turn shows here as it is written. Send again when it ends.')
                 for (const pid of pids) try { process.kill(Number(pid)) } catch { /* gone */ }
               }
-              const run = clis.startCliRun({ cli, model: String(b.model), cwd, text: cont ? text : docSeed(tree, n, text) ?? seedPrompt(transcript(path(tree, n.id)), text),
+              const run = clis.startCliRun({ cli, model: String(b.model), effort: eff, cwd, text: cont ? text : docSeed(tree, n, text) ?? seedPrompt(transcript(path(tree, n.id)), text),
                 ...(cont ? { session: own, fork: !!b.branch } : {}) }, { sync: syncCli(cont ? undefined : { tree: tid, node: n.id }, cwd) })
               if (!cont) titleWhenDone(run, turn => turn?.split('/')[0])
               return json(res, { run: run.id })
@@ -315,7 +317,7 @@ export function serve(store: Store, port = 4777) {
               const tid = String(b.tree), cwd = cwdAt(tid, tree, n.id)
               const prompt = docSeed(tree, n, String(b.text ?? '')) ?? seedPrompt(transcript(path(tree, n.id)), String(b.text ?? ''))
               if (!String(b.text ?? '').trim()) throw new Error('empty prompt')
-              const run = agent.startSeededRun({ prompt, cwd, model: String(b.model ?? ''), render: !!b.render }, sync, file => {
+              const run = agent.startSeededRun({ prompt, cwd, model: String(b.model ?? ''), render: !!b.render, effort: eff }, sync, file => {
                 claudeCode.importClaudeCode(store, file); ownSession(file)
                 const id = claudeCode.treeIdFor(file)
                 if (!get(id).tree.meta.seeded_from) { store.append(id, [{ e: 'meta', id, ts: new Date().toISOString(), set: { seeded_from: { tree: tid, node: n.id } } }]); get(id) }
@@ -323,7 +325,7 @@ export function serve(store: Store, port = 4777) {
               return json(res, { run: run.id })
             }
             if (!n?.source?.uri || !n.source.anchor || !existsSync(n.source.uri)) throw new Error('that turn has no Claude Code session file to resume')
-            const run = agent.startRun({ file: n.source.uri, anchor: n.source.anchor, cwd: n.meta?.cwd as string | undefined,
+            const run = agent.startRun({ effort: eff, file: n.source.uri, anchor: n.source.anchor, cwd: n.meta?.cwd as string | undefined,
               text: String(b.text ?? ''), model: String(b.model ?? ''), branch: !!b.branch, render: !!b.render }, sync)
             return json(res, { run: run.id })
           }
@@ -336,12 +338,12 @@ export function serve(store: Store, port = 4777) {
             if (!text.trim() && !content) throw new Error('empty prompt')
             const turnOf = (t: string, id: string) => { get(t); return currentGraph().turnAt(t, id) }
             if (clis.cliOf(model)) {                          // Codex or Gemini: a new session of theirs there
-              const run = clis.startCliRun({ cli: clis.cliOf(model)!, model, cwd, text }, { sync: syncCli(undefined, cwd) })
+              const run = clis.startCliRun({ cli: clis.cliOf(model)!, model, cwd, text, effort: eff }, { sync: syncCli(undefined, cwd) })
               titleWhenDone(run, turn => turn?.split('/')[0])
               return json(res, { run: run.id })
             }
             if (!modes.isMode(model) && !anthropic.isAnthropic(model) && !local.isLocal(model)) {   // Claude Code: a new session there
-              const run = agent.startSeededRun({ prompt: text, cwd, model, render: !!b.render }, sync, file => { claudeCode.importClaudeCode(store, file); ownSession(file) })
+              const run = agent.startSeededRun({ prompt: text, cwd, model, render: !!b.render, effort: eff }, sync, file => { claudeCode.importClaudeCode(store, file); ownSession(file) })
               titleWhenDone(run, () => run.file ? claudeCode.treeIdFor(run.file) : undefined)
               return json(res, { run: run.id })
             }
@@ -349,7 +351,7 @@ export function serve(store: Store, port = 4777) {
             store.append(tid, [{ e: 'tree', tree: { id: tid, adapter: 'prompt-tree', created: ts } }, { e: 'meta', id: tid, ts, set: { cwd, ...(b.doc ? { doc: true } : {}) } }])
             const r = { store, tree: tid, text, content, cwd, turnOf, plain: model === modes.EDITOR_PLAIN }
             const run = modes.isMode(model) ? (model === modes.SHELL ? modes.startShell(r) : modes.startNote(r))
-              : (anthropic.isAnthropic(model) ? anthropic.startAnthropicRun : local.startLocalRun)({ ...r, conv: get(tid).tree, model })
+              : (anthropic.isAnthropic(model) ? anthropic.startAnthropicRun : local.startLocalRun)({ ...r, conv: get(tid).tree, model, effort: eff })
             if (!modes.isMode(model)) { store.append(tid, [{ e: 'meta', id: tid, ts, set: { started_here: true } }]); titleWhenDone(run, () => tid) }
             return json(res, { run: run.id })
           }
@@ -605,6 +607,11 @@ export function serve(store: Store, port = 4777) {
         const changed = files.folder(resolve(q))                 // and its markdown and scripts, read here
         watchRoot(resolve(q))
         return json(res, { docs: docs.listDocs(store, resolve(q)), changed })
+      }
+      if (p === '/api/usage') {                      // a chat's context and tokens, and its agent's plan limits (where reported)
+        const id = String(url.searchParams.get('tree') ?? '')
+        if (!store.hasTree(id)) return json(res, {})
+        return json(res, usageOf(get(id).tree, { codex: codex.defaultDir() }))
       }
       if (p === '/api/live') {                       // runs going now, and what each answers: a page (re)opened follows them
         return json(res, { runs: [...agent.runs.values()].filter(r => !r.done && r.info).map(r => ({ id: r.id, ...r.info })) })

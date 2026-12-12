@@ -10,12 +10,17 @@ import { homedir } from 'node:os'
 import { basename, delimiter, dirname, join } from 'node:path'
 import * as render from './render-mcp.ts'
 
-export const CLAUDE_MODELS = [
-  { id: 'claude-fable-5-2', label: 'Fable 5.2' },
-  { id: 'claude-opus-5-5', label: 'Opus 5.5' },
-  { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5' },
-  { id: 'claude-haiku-5-5', label: 'Haiku 5.5' },
+/** Claude Code's efforts (`--effort`); its context window (tokens). */
+export const CLAUDE_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']
+export const CLAUDE_CONTEXT = 200_000
+export const CLAUDE_MODELS: ModelInfo[] = [
+  { id: 'claude-fable-5-2', label: 'Fable 5.2', efforts: CLAUDE_EFFORTS, context: CLAUDE_CONTEXT },
+  { id: 'claude-opus-5-5', label: 'Opus 5.5', efforts: CLAUDE_EFFORTS, context: CLAUDE_CONTEXT },
+  { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5', efforts: CLAUDE_EFFORTS, context: CLAUDE_CONTEXT },
+  { id: 'claude-haiku-5-5', label: 'Haiku 5.5', context: CLAUDE_CONTEXT },
 ]
+/** A model an agent offers: the efforts it takes (none: no choice), its default, its context window. */
+export interface ModelInfo { id: string; label: string; efforts?: string[]; effort?: string; context?: number }
 
 const bin = () => process.env.PT_CLAUDE ?? 'claude'
 export const claudeAvailable = () =>
@@ -84,7 +89,9 @@ export function isLeaf(file: string, anchor: string): boolean {
   return lines.some(l => parse(l)?.uuid === anchor)
 }
 
-export interface SendReq { file: string; anchor: string; cwd?: string; text: string; model: string; branch: boolean; render?: boolean }
+export interface SendReq { file: string; anchor: string; cwd?: string; text: string; model: string; branch: boolean; render?: boolean; effort?: string }
+/** `--effort` (Claude Code: low, medium, high, xhigh, max), when one was chosen. */
+const effortArgs = (e?: string) => (e && /^(low|medium|high|xhigh|max)$/.test(e) ? ['--effort', e] : [])
 
 /** The flags that offer the pt-render tools (SPEC §2.5) to a run. */
 function renderFlags(on?: boolean): string[] {
@@ -104,7 +111,7 @@ export function startRun(r: SendReq, sync: (file: string) => string | undefined)
   emit(JSON.stringify({ type: 'pt_start', branch, file: s.file }))
 
   const cwd = r.cwd && existsSync(r.cwd) ? r.cwd : homedir()
-  const child = spawn(bin(), ['-p', '--resume', s.sessionId, '--model', r.model, '--output-format', 'stream-json', '--verbose', '--include-partial-messages', ...renderFlags(r.render)],
+  const child = spawn(bin(), ['-p', '--resume', s.sessionId, '--model', r.model, ...effortArgs(r.effort), '--output-format', 'stream-json', '--verbose', '--include-partial-messages', ...renderFlags(r.render)],
     { cwd, stdio: ['pipe', 'pipe', 'pipe'], env: process.env })
   child.stdin.end(r.text)
   let buf = '', err = ''
@@ -144,7 +151,7 @@ export function sessionFile(id: string, cwd: string): string | undefined {
   return undefined
 }
 
-export interface SeedReq { prompt: string; cwd?: string; model: string; render?: boolean }
+export interface SeedReq { prompt: string; cwd?: string; model: string; render?: boolean; effort?: string }
 
 /** A new `claude -p` session (a known id) whose first prompt is `prompt` (the transcript, then the
  *  user's prompt). `found(file)` is called once its session file exists, before each sync. */
@@ -154,7 +161,7 @@ export function startSeededRun(r: SeedReq, sync: (file: string) => string | unde
   const cwd = r.cwd && existsSync(r.cwd) ? r.cwd : homedir()
   const run = newRun(''), emit = run.emit
   emit(JSON.stringify({ type: 'pt_start', branch: true, seeded: true }))
-  const child = spawn(bin(), ['-p', '--session-id', sessionId, '--model', r.model, '--output-format', 'stream-json', '--verbose', '--include-partial-messages', ...renderFlags(r.render)],
+  const child = spawn(bin(), ['-p', '--session-id', sessionId, '--model', r.model, ...effortArgs(r.effort), '--output-format', 'stream-json', '--verbose', '--include-partial-messages', ...renderFlags(r.render)],
     { cwd, stdio: ['pipe', 'pipe', 'pipe'], env: process.env })
   child.stdin.end(r.prompt)
   let buf = '', err = '', file: string | undefined

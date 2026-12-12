@@ -27,7 +27,7 @@ function client(): Anthropic | null {
 export function agentInfo(): LocalAgent {
   const ok = !!apiKey('anthropic', 'ANTHROPIC_API_KEY') || !!process.env.ANTHROPIC_AUTH_TOKEN || profile()
   return { id: 'anthropic', name: 'Anthropic API', available: ok, hint: 'no API key',
-           models: CLAUDE_MODELS.map(m => ({ id: PREFIX + m.id, label: m.label })) }
+           models: CLAUDE_MODELS.map(m => ({ ...m, id: PREFIX + m.id })) }
 }
 
 /** A round trip that costs nothing: list one model. */
@@ -58,6 +58,7 @@ export function startAnthropicRun(r: LocalReq): Run {
   const params = {
     model, max_tokens: 64000, messages,
     thinking: { type: 'adaptive' as const, display: 'summarized' as const },
+    ...(r.effort && /^(low|medium|high|xhigh|max)$/.test(r.effort) ? { output_config: { effort: r.effort as 'low' | 'medium' | 'high' | 'xhigh' | 'max' } } : {}),
     ...(replay.system ? { system: replay.system } : {}),
     ...(tools.length ? { tools, tool_choice: { type: 'none' as const } } : {}),
     ...(FALLBACK.test(model) ? { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' as const } : {}),

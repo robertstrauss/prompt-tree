@@ -824,6 +824,12 @@ inserting and the document kind all go through it; a new file kind (notebooks, �
   Otherwise 401 and a sign-in page; failed tries are slowed; secrets compared in constant time. Every
   request must name this machine as its host (DNS rebinding); pages can't be framed; no referrer.
   (`auth.ts`, `test/auth.test.ts`.)
+- **Effort and usage beside the model**: an effort menu for models that take one (Claude Code
+  `--effort` low…max; Codex `model_reasoning_effort`, each model's own levels and default from its cache;
+  the Anthropic API `output_config.effort`), kept per model in the browser and sent with each prompt. Two
+  circles: this chat's context (tokens in its newest turn, of the window) and usage (Codex: the plan's
+  limit, % used and when it resets; others: this chat's tokens, in the tooltip). From the agents' own
+  files (`usage.ts`, `/api/usage`); Claude Code doesn't report its plan limits to other programs.
 - **Chat icons**: each chat's agent (Claude, Codex, Gemini; for a chat run here, the agent of its newest
   reply), or a shell or an editor when it has no agent in it (`agentIcons.tsx`; `GraphTree.mode`, `by`).
 - **Imports from the app**: Settings → Connections → Import reads an agent's sessions in (no terminal

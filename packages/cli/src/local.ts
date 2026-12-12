@@ -54,6 +54,7 @@ export interface LocalReq {
   anchor?: string                      // the node to reply under (none: the first prompt of a new tree)
   text: string
   model: string
+  effort?: string                      // the Anthropic API: output_config.effort
   turnOf: (tree: string, node: string) => string | undefined   // after writing: the new turn's id
 }
 
