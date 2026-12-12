@@ -22,8 +22,9 @@ export function LiveView({ l, done, compact }: { l: Live; done?: boolean; compac
         {l.steps.filter(s => s.name !== 'TodoWrite').length > 6 && <div className="step more">{l.steps.length - 6} earlier steps</div>}
       </div>}
       {text && <div className="msg assistant"><Md text={text} /></div>}
-      {!done && !text && !status && <div className="typing"><span /><span /><span /></div>}
-      {!done && status && !l.thinkingNow && compact && <div className="live-status">{status}</div>}
+      {/* not done: always a line saying so, and what it is doing (until it ends) */}
+      {!done && <div className="live-status working"><span className="typing"><span /><span /><span /></span>
+        {l.thinkingNow ? 'Thinking' : status ?? (text ? 'Writing' : 'Working')}</div>}
     </div>
   )
 }

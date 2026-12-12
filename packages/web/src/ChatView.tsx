@@ -7,7 +7,7 @@
 import { createPortal } from 'react-dom'
 import { Fragment, createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { group, renderTool, runCalls, type Item } from './grouping.ts'
-import { blobUrl, deleteNode, getGraph, getPath, insertNode, modelBadge, newChat, makeDir, runEvents, sendPrompt, setSticky, when, type PathNode, type Turn, reveal as revealFile, setTitle, rewriteNode } from './api.ts'
+import { blobUrl, deleteNode, forgetPaths, getGraph, getPath, insertNode, modelBadge, newChat, makeDir, runEvents, sendPrompt, setSticky, when, type PathNode, type Turn, reveal as revealFile, setTitle, rewriteNode } from './api.ts'
 import { Composer, EDITOR } from './Composer.tsx'
 import { drafts, useDrafts } from './drafts.ts'
 import type { Block } from '../../core/src/types.ts'
@@ -32,6 +32,10 @@ const NOTE_W = 300, NOTE_GAP = 30      // a sticky note's width (styles.css .sti
 /** Pinching out past the smallest column: this much more (in wheel delta) leaves for the tree. */
 const ESCAPE = 16
 const ZOOM_KEY = 'pt.chatZoom'
+/** Prompts written while a turn ran: handed to the chat as it reopens at the turn that ran, which sends
+ *  them one after another. By the turn they follow. */
+interface Queued { text: string; models: string[]; branch: boolean }
+const handoff = new Map<string, Queued[]>()
 /** A column `V` wide in a view `W` wide stays on screen: inside it when it fits, else covering it. */
 function clampLeft(l: number, V: number, W: number) {
   return V <= W - 32 ? Math.max(16, Math.min(W - V - 16, l)) : Math.max(W - V - 16, Math.min(16, l))
@@ -102,7 +106,7 @@ const Ops = createContext<NodeOps | null>(null)
 /** A prompt on its way: what was sent, and the reply as it streams in. */
 interface Reply { model: string; live: Live; error?: string; done?: boolean; turn?: string }
 /** A prompt being sent, and its replies as they come: one, or one per model when sent to several. */
-interface Pending { after: number; prompt: string; runs: Reply[] }
+interface Pending { after: number; prompt: string; runs: Reply[]; settle?: string }   // settle: the turn it wrote, shown once the chat is read again
 /** What a field after this turn sends to by default: the turn's model, or its editor or shell. */
 const modelOf = (b: { nodes: PathNode[] }) => {
   const n = b.nodes.findLast(n => (n.actor?.model && n.actor.model !== '<synthetic>') || n.actor?.agent === 'editor' || n.actor?.agent === 'shell')
@@ -145,14 +149,17 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
     let live = true
     setError(null)
     if (fresh) { setNodes([]); return }
-    getPath(turn.tree, turn.last).then(async n => {
+    // what was fetched before (a hover, an earlier visit) is shown at once; then a fresh copy, always,
+    // so nothing written since (an agent still working) is missing
+    const show = (fresh: boolean) => getPath(turn.tree, turn.last, fresh).then(async n => {
       // started from a note, a document or another chat: what it was started from is drawn above it
       // (it is the context it was given; seeing it there says so)
       const r = n[0] && turnsRef.current.get(`${turn.group}/${n[0].id}`)
       const from = r?.spawn === 'seed' && r.parent ? turnsRef.current.get(r.parent) : undefined
-      const pre = from ? await getPath(from.tree, from.last).catch(() => [] as PathNode[]) : []
+      const pre = from ? await getPath(from.tree, from.last, fresh).catch(() => [] as PathNode[]) : []
       if (live) setNodes([...pre, ...n])
-    }, e => live && setError((e as Error).message ?? String(e)))
+    })
+    show(false).then(() => show(true), () => show(true)).catch(e => live && setError((e as Error).message ?? String(e)))
     return () => { live = false }
   }, [turn.tree, turn.last, attempt, rev])
 
@@ -253,56 +260,114 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
   }, [nodes])
   const shellHist = useMemo(() => (nodes ?? []).filter(n => n.actor?.agent === 'shell').map(n => (n.content.find(x => x.t === 'code') as { src: string } | undefined)?.src ?? '').filter(Boolean), [nodes])
   const atOf = (i: number) => { const n = bubbles[i]?.nodes.at(-1); return n ? { tree: n.tree, node: n.id } : undefined }
+  // reopened at a turn that just ran, with prompts queued behind it: the first is sent now, the rest wait
+  const handedOff = useRef(false)
+  useEffect(() => {
+    if (handedOff.current || !nodes || !bubbles.length) return
+    const q = handoff.get(turn.id)
+    if (!q?.length) return
+    handedOff.current = true
+    handoff.delete(turn.id)
+    setQueued(q.slice(1))
+    send(bubbles.length - 1, q[0].text, q[0].models, q[0].branch)
+  }, [nodes, bubbles.length])   // eslint-disable-line react-hooks/exhaustive-deps
   // a Codex chat whose last turn never ended (its process was stopped: the laptop slept, the server
   // restarted): said so at the end, with a button to carry on
   const lastTree = bubbles.at(-1)?.nodes.at(-1)?.tree
   const [stopped, setStopped] = useState<{ at: string; stuck?: boolean } | null>(null)
+  // working on a turn this page is not following (begun before a reload or a restart, or in a
+  // terminal): said so, with what it is doing, as its session file is written
+  const [working, setWorking] = useState<{ what: string; since?: string } | null>(null)
   useEffect(() => {
-    if (!lastTree?.startsWith('cx_') || pending) { setStopped(null); return }
-    let live = true
+    if (!lastTree?.startsWith('cx_') || pending) { setStopped(null); setWorking(null); return }
+    let live = true, t = 0
     const check = () => fetch(`/api/codexstate?tree=${encodeURIComponent(lastTree)}`).then(r => r.json())
-      .then((r: { open?: string; running?: boolean; stuck?: boolean }) => { if (live) setStopped(r.open && !r.running ? { at: r.open, stuck: r.stuck } : null) }).catch(() => {})
+      .then((r: { open?: string; running?: boolean; stuck?: boolean; doing?: { what: string; since?: string } }) => {
+        if (!live) return
+        setStopped(r.open && !r.running ? { at: r.open, stuck: r.stuck } : null)
+        setWorking(r.open && r.running ? r.doing ?? { what: 'working' } : null)
+        t = window.setTimeout(check, r.open && r.running ? 2500 : 15_000)
+      }).catch(() => { if (live) t = window.setTimeout(check, 15_000) })
     check()
-    const iv = setInterval(check, 15_000)
-    return () => { live = false; clearInterval(iv) }
+    return () => { live = false; clearTimeout(t) }
   }, [lastTree, nodes, pending])
+  const [, tick] = useState(0)
+  useEffect(() => { if (!working) return; const iv = setInterval(() => tick(n => n + 1), 1000); return () => clearInterval(iv) }, [working])
+  // written while a turn runs: queued, sent when it ends
+  const [queued, setQueued] = useState<Queued[]>([])
+  const queuedRef = useRef(queued); queuedRef.current = queued
+  const [composerGen, setComposerGen] = useState(0)        // a new field once its text was queued
   // a send that came to nothing (every run failed): its error stays shown, and the field is back below it
   const failed = !!pending && pending.runs.length > 0 && pending.runs.every(r => r.done && !r.turn && !!r.error)
+  /** Follows run `id` (its events from the start: the server keeps them), as reply `k` of what is pending. */
+  const watch = (id: string, k: number, onEnd: (turn: string | undefined, error: string | undefined) => void) => {
+    const upd = (f: (r: Reply) => Reply) => setPending(p => p && { ...p, runs: p.runs.map((r, j) => (j === k ? f(r) : r)) })
+    stopRuns.current.push(runEvents(id, e => {
+      if (e.type === 'result' && e.is_error) upd(r => ({ ...r, error: String(e.result ?? 'the agent reported an error') }))
+      else if (e.type === 'pt_done') { upd(r => ({ ...r, done: true, error: e.error ?? r.error, turn: e.turn })); onEnd(e.turn, e.error) }
+      else upd(r => ({ ...r, live: liveStep(r.live, e) }))
+    }))
+  }
+  /** A turn written at the end of this chat: the chat is read again (its path runs on down to the
+   *  newest turn), and what was pending gives way to it once it is there. Nothing is rebuilt. */
+  const settle = async (turnId = '') => {
+    setPending(p => p && { ...p, settle: turnId || 'done' })
+    forgetPaths()
+    try { await reload() } finally { setTimeout(() => setPending(p => (p?.settle ? null : p)), 4000) }   // (in case it never shows)
+  }
   const send = async (i: number, text: string, models: string[], branch: boolean) => {
     const b = bubbles[i], node = b.nodes.at(-1)!, key = b.turn?.id ?? b.key
+    const atEnd = i === lastIdx && !branch && models.length === 1
     setPending({ after: i, prompt: text, runs: models.map(model => ({ model, live: liveInit() })) })
-    const upd = (k: number, f: (r: Reply) => Reply) => setPending(p => p && { ...p, runs: p.runs.map((r, j) => (j === k ? f(r) : r)) })
     let left = models.length
     const turns: (string | undefined)[] = []          // each run's new turn, in the order of `models`
     const finished = () => {
       if (--left) return
       const t = turns.find(Boolean)
-      if (t) onSent(t)
-      else {                                           // nothing came of it: the prompt goes back into its field
-        drafts.save(key, key, text, models[0])
-        if (i < lastIdx) { setCut(null); setOpened(o => new Set(o).add(key)) }
-      }
+      const q = queuedRef.current
+      if (t && atEnd) settle(t)                        // queued prompts follow from the chat's new end
+      else if (t) { if (q.length) { handoff.set(t, q); setQueued([]) } onSent(t) }   // a branch: shown from where it leaves
+      else if (i < lastIdx) {                          // nothing came of a branch: its prompt goes back into its field
+        drafts.save(key, key, [text, ...q.map(x => x.text)].join('\n\n'), models[0])
+        setQueued([]); setCut(null); setOpened(o => new Set(o).add(key))
+      } else if (!q.length) drafts.save(key, key, text, models[0])   // at the end: the error stays shown, the prompt back in the field
     }
     const ids = await Promise.all(models.map((model, k) => sendPrompt({ tree: node.tree, node: node.id, text, model, branch: branch || k > 0 })
-      .catch(e => { upd(k, r => ({ ...r, error: (e as Error).message, done: true })); finished(); return null })))
+      .catch(e => { setPending(p => p && { ...p, runs: p.runs.map((r, j) => (j === k ? { ...r, error: (e as Error).message, done: true } : r)) }); finished(); return null })))
     if (ids.every(x => x === null)) return
     drafts.remove(key)
     setOpened(o => { const n = new Set(o); n.delete(key); return n })
     if (i < lastIdx) setTimeout(() => setCut(i), 380)            // after the leaving animation
     following.current = true
     requestAnimationFrame(follow)
-    ids.forEach((run, k) => {
-      if (!run) return
-      stopRuns.current.push(runEvents(run, e => {
-        if (e.type === 'result' && e.is_error) upd(k, r => ({ ...r, error: String(e.result ?? 'the agent reported an error') }))
-        else if (e.type === 'pt_done') {
-          upd(k, r => ({ ...r, done: true, error: e.error ?? r.error, turn: e.turn }))
-          if (!e.error) turns[k] = e.turn
-          finished()
-        } else upd(k, r => ({ ...r, live: liveStep(r.live, e) }))
-      }))
-    })
+    ids.forEach((run, k) => { if (run) watch(run, k, (t, err) => { if (!err) turns[k] = t; finished() }) })
   }
+  // what was pending, once the turn it wrote is in the chat: gone (the turn is drawn in its place)
+  useEffect(() => {
+    // (the chat read again after the run ended: what it wrote is in it now)
+    if (pending?.settle) setPending(null)
+  }, [nodes])   // eslint-disable-line react-hooks/exhaustive-deps
+  // prompts queued behind a turn that has ended: the next is sent from the chat's new end
+  useEffect(() => {
+    if (pending || working || !queued.length || !nodes || !bubbles.length) return
+    const [q, ...rest] = queued
+    setQueued(rest)
+    send(bubbles.length - 1, q.text, q.models, q.branch)
+  }, [pending, working, queued, nodes, bubbles.length])   // eslint-disable-line react-hooks/exhaustive-deps
+  // opened (or the page reloaded) while this chat is answering: the run is shown and followed, from
+  // the server's record of it (nothing about it is kept only in the page)
+  const attached = useRef(false)
+  useEffect(() => {
+    if (attached.current || !nodes?.length || pending || fresh) return
+    attached.current = true
+    const trees = new Set(nodes.map(n => n.tree).filter(Boolean))
+    fetch('/api/live').then(r => r.json()).then((r: { runs: { id: string; tree: string; prompt: string; model: string }[] }) => {
+      const mine = r.runs.filter(x => trees.has(x.tree))
+      if (!mine.length) return
+      setPending({ after: bubbles.length - 1, prompt: mine[0].prompt, runs: mine.map(x => ({ model: x.model, live: liveInit() })) })
+      mine.forEach((x, k) => watch(x.id, k, (t, err) => { if (!err) settle(t) }))
+    }).catch(() => {})
+  }, [nodes])   // eslint-disable-line react-hooks/exhaustive-deps
 
   // a new chat's first prompt: a chat of its own in the folder (one per model, if sent to several; the
   // first to answer opens here), then the view is that chat's
@@ -1141,6 +1206,11 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
             {fresh && !pending && <div className="composer-slot end fresh">
               <Composer draftKey={fresh.key} defaultModel={fresh.doc ? EDITOR : undefined} atEnd fresh autoFocus onSend={(t, m) => startNew(t, m)} />
             </div>}
+            {working && !pending && bubbles.length > 0 && <div className="live-status working agent-working">
+              <span className="typing"><span /><span /><span /></span>
+              Codex is {working.what}{working.since ? ` · ${Math.max(0, Math.round((Date.now() - Date.parse(working.since)) / 1000))} s` : ''}
+              <span className="hint">(your next message waits for it)</span>
+            </div>}
             {stopped && !pending && bubbles.length > 0 && <div className="stopped-turn">
               <span>⚠ {stopped.stuck ? 'Codex has been silent since' : 'Codex stopped before finishing this turn, at'} {new Date(stopped.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}: {stopped.stuck ? 'its run looks stuck (its connection drops when the computer sleeps).' : 'its process ended, as when the computer sleeps or the server restarts.'}</span>
               <button title={stopped.stuck ? 'Stop the stuck run, then carry on' : 'Carry on from where it stopped'} onClick={async () => {
@@ -1148,10 +1218,26 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
                 send(lastIdx, 'Your last turn was cut off before it finished. Carry on from where you stopped.', [modelOf(bubbles[lastIdx]) ?? 'codex/default'], false)
               }}>Resume</button>
             </div>}
-            {nodes && (!pending || failed) && bubbles.length > 0 && <div className="composer-slot end">
-              <Composer draftKey={bubbles[lastIdx].turn?.id ?? bubbles[lastIdx].key} defaultModel={doc ? EDITOR : modelOf(bubbles[lastIdx])} atEnd autoFocus={compose} forceBranch={forking}
+            {((pending && !failed) || working) && queued.map((q, k) => <div key={k} className="bubble sent queued">
+              <div className="bubble-head"><span className="ts">queued · sent when this turn ends</span>
+                <button className="unqueue" title="Take it out of the queue (back into the field)" onClick={() => {
+                  setQueued(qs => qs.filter((_, j) => j !== k))
+                  const dk = bubbles[lastIdx].turn?.id ?? bubbles[lastIdx].key, had = drafts.get(dk)?.text
+                  drafts.save(dk, dk, had ? `${had}\n\n${q.text}` : q.text, q.models[0]); setComposerGen(n => n + 1)
+                }}>×</button></div>
+              <div className={`msg user${q.models[0] === 'shell' ? ' shell' : ''}`}>{q.models[0] === 'shell' ? <pre>$ {q.text}</pre> : <Md text={q.text} />}</div></div>)}
+            {nodes && bubbles.length > 0 && <div className="composer-slot end">
+              <Composer key={composerGen} draftKey={bubbles[lastIdx].turn?.id ?? bubbles[lastIdx].key} defaultModel={doc ? EDITOR : modelOf(bubbles[lastIdx])} atEnd autoFocus={compose} forceBranch={forking}
                 lang={docLang} at={atOf(lastIdx)} history={shellHist}
-                onSend={(t, m, br) => send(lastIdx, t, m, br || !!forking)} />
+                onSend={(t, m, br) => {
+                  if ((pending && !failed && !pending.settle) || working) {   // a turn is running: this goes after it
+                    setQueued(q => [...q, { text: t, models: m, branch: br || !!forking }])
+                    drafts.remove(bubbles[lastIdx].turn?.id ?? bubbles[lastIdx].key); setComposerGen(n => n + 1)
+                    return
+                  }
+                  setPending(null)                           // (a failed one's error gives way to the new prompt)
+                  send(lastIdx, t, m, br || !!forking)
+                }} />
             </div>}
           </div>
           </PromptEditor.Provider></Editing.Provider></EditOpener.Provider></Ops.Provider></PdfNav.Provider>

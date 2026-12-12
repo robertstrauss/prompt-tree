@@ -817,6 +817,15 @@ inserting and the document kind all go through it; a new file kind (notebooks, Â
   when clicked.
 - **A chat started from a note carries on the note's column** (on the canvas, not a side branch); the
   "Continueâ€¦" bubble goes below it.
+- **Runs are the server's, not the page's**: each run is labelled with the chat and prompt it answers
+  (`/api/live`); a chat opened (or the page reloaded) mid-run shows it and follows it from its first
+  event. A turn that ends at the chat's end is shown by reading the chat again (its path runs down to
+  the newest turn), not by rebuilding the view. The prompt field is always there: written while a turn
+  runs, a prompt is queued under it and sent when it ends. A second send into a running chat is refused
+  by the server, not started beside it; a Codex process left on the session is stopped if it has gone
+  quiet. A Codex turn running unfollowed (a terminal, a restart) shows what it is doing, from the end
+  of its session file (`/api/codexstate` `doing`). Entering a chat shows the copy fetched before, then
+  always a fresh one. `\( \)` and `\[ \]` are math, as `$` and `$$`.
 - **Half pane**: the column is as wide as full screen's (800) or all the pane has; the minimap peeks
   from under its edge. Zooming out can narrow it until the minimap fits beside it, then leaves.
 

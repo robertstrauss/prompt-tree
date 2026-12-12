@@ -127,6 +127,7 @@ export function startCliRun(r: CliReq, hooks: CliHooks): Run {
     if (thread) active.delete(thread)
     let turn: string | undefined
     try { turn = sync() } catch { /* reported below */ }
+    if (/already has an active writer/.test(err)) err = 'Codex is already running this session elsewhere (another run, or `codex resume` in a terminal). Send again when it ends.'
     if (/not running in a trusted directory/.test(err)) err = `Gemini doesn't trust ${cwd} yet: run \`gemini\` there once and trust the folder, then send again.`
     const why = e ? e.message : code ? err.trim().split('\n').filter(l => !/^\s*at /.test(l) && !/^Loaded cached credentials/.test(l)).slice(-6).join('\n') || `exit ${code}` : undefined
     run.finish({ code, turn, error: why ?? (turn ? undefined : `${r.cli} answered, but its session file was not found`) })

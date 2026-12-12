@@ -27,11 +27,13 @@ export interface Run {
   lines: string[]          // stream-json events, then a final { type: 'pt_done' }
   done: boolean
   listeners: Set<(line: string) => void>
+  /** What it answers (for a page opened, or reloaded, while it runs: it shows it and follows it). */
+  info?: { tree: string; node: string; prompt: string; model: string; started: string }
   emit: (line: string) => void
   /** The last event, { type: 'pt_done', ...end }; the run is kept a while for late listeners. */
   finish: (end: { code: number | null; turn?: string; error?: string }) => void
 }
-const runs = new Map<string, Run>()
+export const runs = new Map<string, Run>()
 export const getRun = (id: string) => runs.get(id)
 
 export function newRun(file: string): Run {

@@ -6,6 +6,9 @@ export function guardDollars(md: string): string {
 }
 
 function guardText(s: string): string {
+  // \( … \) and \[ … \] (as Codex and GPT models write math): the same as $ … $ and $$ … $$
+  s = s.replace(/\\\[([\s\S]+?)\\\]/g, (_, m: string) => `\n$$\n${m.trim()}\n$$\n`)
+    .replace(/\\\(([^\n]+?)\\\)/g, (_, m: string) => `$${m.trim()}$`)
   // a line that is just `$$…$$` is display math (as in Obsidian), not inline: give it lines of its own
   s = s.replace(/^[ \t]*\$\$([^\n]+?)\$\$[ \t]*$/gm, '\n$$$$\n$1\n$$$$\n')
   let out = ''

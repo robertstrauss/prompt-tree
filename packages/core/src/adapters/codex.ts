@@ -6,7 +6,7 @@
 // becomes a node chained after the one before (a rollout has no branches of its own; a resumed or
 // forked session is a file of its own). The file's new lines are kept verbatim as a chunk, as for
 // Claude Code, so re-importing a session still being written adds only what is new.
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync, openSync, fstatSync, readSync, closeSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { Block, Event, Node } from '../types.ts'
@@ -56,6 +56,33 @@ function openTurn(objs: any[]): { open?: string } {
     else if (t === 'task_complete' || t === 'turn_aborted') open = false
   }
   return open && last ? { open: last } : {}
+}
+
+/** What a Codex session is doing now, from the end of its file: thinking, running a command, writing. */
+export function codexDoing(file: string): { what: string; since?: string } {
+  let tail = ''
+  try {
+    const fd = openSync(file, 'r'), size = fstatSync(fd).size, n = Math.min(size, 256 << 10), b = Buffer.alloc(n)
+    readSync(fd, b, 0, n, size - n); closeSync(fd); tail = b.toString('utf8')
+  } catch { return { what: 'working' } }
+  const objs = tail.split('\n').slice(1).map(l => { try { return JSON.parse(l) } catch { return null } }).filter(Boolean)
+  for (let i = objs.length - 1; i >= 0; i--) {
+    const o = objs[i], p = o.payload ?? {}, since = o.timestamp
+    if (o.type !== 'response_item') continue
+    if (p.type === 'function_call_output' || p.type === 'custom_tool_call_output') return { what: 'thinking', since }
+    if (p.type === 'reasoning') return { what: 'thinking', since }
+    if (p.type === 'web_search_call') return { what: 'searching the web', since }
+    if (p.type === 'custom_tool_call') return { what: p.name === 'apply_patch' ? 'editing files' : `using ${p.name}`, since }
+    if (p.type === 'function_call') {
+      const a = parseArgs(p.arguments) as any
+      const cmd = a?.cmd ?? a?.command
+      const c = Array.isArray(cmd) ? cmd.slice(cmd[0] === 'bash' && cmd[1] === '-lc' ? 2 : 0).join(' ') : typeof cmd === 'string' ? cmd : ''
+      return { what: c ? `running \`${c.split('\n')[0].slice(0, 80)}\`` : p.name === 'write_stdin' ? 'waiting on a command' : `using ${p.name}`, since }
+    }
+    if (p.type === 'message' && p.role === 'assistant') return { what: 'writing', since }
+    if (p.type === 'message' && p.role === 'user') return { what: 'thinking', since }
+  }
+  return { what: 'working' }
 }
 
 export function importCodex(store: Store, file: string): ImportResult {

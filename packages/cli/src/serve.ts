@@ -250,6 +250,12 @@ export function serve(store: Store, port = 4777) {
         try {
           const b = await body(req)
           if (p === '/api/send' && req.method === 'POST') {
+            // the run this starts is labelled with what it answers, once it exists
+            const before = new Set(agent.runs.keys()), info = { tree: String(b.tree), node: String(b.node), prompt: String(b.text ?? ''), model: String(b.model ?? ''), started: new Date().toISOString() }
+            res.once('finish', () => { for (const [id, r] of agent.runs) if (!before.has(id) && !r.info) r.info = info })
+            // a turn still running in this chat (a page reloaded mid-run sends again): not a second one beside it
+            for (const r of agent.runs.values()) if (!r.done && r.info?.tree === info.tree && r.info.model !== modes.EDITOR && r.info.model !== modes.EDITOR_PLAIN)
+              throw new Error('This chat is still answering: wait for its turn to end (it is shown at the end of the chat).')
             const tree = conv(String(b.tree))
             const n = tree.nodes.get(String(b.node))
             // a bare model name from another agent's turn ("gpt-6-astra" on a Codex reply) is that agent's
@@ -288,6 +294,15 @@ export function serve(store: Store, port = 4777) {
               const atEnd = !(t.children.get(n.id)?.length)
               const own = cli === 'codex' ? (t.meta.codex as { session?: string } | undefined)?.session : (t.meta.gemini as { session?: string } | undefined)?.session
               const cont = !!own && atEnd && t.info.adapter === cli && (cli === 'codex' || clis.geminiCan().resume)
+              // a Codex process left on this session (from before a restart, or the machine slept): one gone
+              // quiet for minutes is stopped; one still working is waited for
+              if (cont && cli === 'codex' && own && !clis.active.has(own)) {
+                let pids: string[] = []
+                try { pids = execFileSync('pgrep', ['-f', `codex exec.*${own}`], { encoding: 'utf8' }).trim().split('\n').filter(Boolean) } catch { /* none */ }
+                const open = (t.meta.codex as { open?: string } | undefined)?.open, quiet = open ? Date.now() - Date.parse(open) : Infinity
+                if (pids.length && quiet < 120_000) throw new Error('Codex is still working on this chat in another run: its turn shows here as it is written. Send again when it ends.')
+                for (const pid of pids) try { process.kill(Number(pid)) } catch { /* gone */ }
+              }
               const run = clis.startCliRun({ cli, model: String(b.model), cwd, text: cont ? text : docSeed(tree, n, text) ?? seedPrompt(transcript(path(tree, n.id)), text),
                 ...(cont ? { session: own, fork: !!b.branch } : {}) }, { sync: syncCli(cont ? undefined : { tree: tid, node: n.id }, cwd) })
               if (!cont) titleWhenDone(run, turn => turn?.split('/')[0])
@@ -588,6 +603,9 @@ export function serve(store: Store, port = 4777) {
         watchRoot(resolve(q))
         return json(res, { docs: docs.listDocs(store, resolve(q)), changed })
       }
+      if (p === '/api/live') {                       // runs going now, and what each answers: a page (re)opened follows them
+        return json(res, { runs: [...agent.runs.values()].filter(r => !r.done && r.info).map(r => ({ id: r.id, ...r.info })) })
+      }
       if (p === '/api/codexstate') {                 // a Codex chat's last turn: finished, still running, or stopped mid-way
         const id = String(url.searchParams.get('tree') ?? '')
         if (!/^cx_[0-9a-f-]+$/.test(id) || !store.hasTree(id)) return json(res, {})
@@ -600,7 +618,9 @@ export function serve(store: Store, port = 4777) {
         // computer slept): it is stopped first, so two never write the session at once
         if (url.searchParams.get('stop') && quiet > 120_000) for (const pid of pids()) try { process.kill(Number(pid)) } catch { /* gone */ }
         const alive = clis.active.has(cm.session) || pids().length > 0
-        return json(res, { open: cm.open, running: quiet < 45_000 || (alive && quiet < 300_000), stuck: alive && quiet >= 300_000 })
+        const running = quiet < 45_000 || (alive && quiet < 300_000)
+        const file = store.load(id).info.uri
+        return json(res, { open: cm.open, running, stuck: alive && quiet >= 300_000, ...(running && file ? { doing: codex.codexDoing(file) } : {}) })
       }
       if (p === '/api/openfile') {                   // a file a message links to: read in as a document; the part at its line
         let raw = decodeURIComponent(url.searchParams.get('path') ?? '').replace(/^file:\/\//, '')

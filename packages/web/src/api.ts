@@ -19,18 +19,25 @@ async function failure(r: Response, what: string): Promise<Error> {
   return new Error(`${what}: ${body?.error ?? r.status}`)
 }
 
+// several reads can be in flight (a run ending, the store changing): one that was asked for earlier
+// but answers later must not put back an older graph, which nothing would replace until the next
+// change (a turn just written would be missing until the page is reloaded)
+let graphSeq = 0, newest: { n: number; g: Graph } | null = null
 export async function getGraph(): Promise<Graph> {
+  const n = ++graphSeq
   const r = await get('/api/graph')
   if (!r.ok) throw await failure(r, 'graph')
-  return r.json()
+  const g: Graph = await r.json()
+  if (!newest || n > newest.n) newest = { n, g }
+  return newest.g
 }
 
 /** The chat through a node: its ancestry, then on down the main line to a leaf. Cached, so hovering a
  *  card can start the fetch and opening it is instant. */
 const paths = new Map<string, Promise<PathNode[]>>()
-export function getPath(tree: string, node: string): Promise<PathNode[]> {
+export function getPath(tree: string, node: string, fresh = false): Promise<PathNode[]> {
   const k = `${tree}/${node}`
-  let p = paths.get(k)
+  let p = fresh ? undefined : paths.get(k)
   if (!p) {
     p = (async () => {
       const r = await get(`/api/path/${encodeURIComponent(tree)}/${node}?down=1`)
