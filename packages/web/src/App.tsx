@@ -15,6 +15,7 @@ import { RootPicker, tilde } from './RootPicker.tsx'
 import { ListSidebar } from './ListSidebar.tsx'
 import { Connections } from './Connections.tsx'
 import { newKey, parseNewKey } from './newkey.ts'
+import { PageViewer } from './PageFrame.tsx'
 import { KeysDialog } from './KeysDialog.tsx'
 import { Palette, type Command } from './Palette.tsx'
 import { graphLayout, type Pos } from './graphlayout.ts'
@@ -178,9 +179,9 @@ export function App() {
     addEventListener('keydown', k, true)
     return () => removeEventListener('keydown', k, true)
   }, [])
-  useEffect(() => {                                  // on the canvas: the file list (f), a new prompt (n)
-    const k = (e: KeyboardEvent) => {
-      if (document.querySelector('.chatview.full, .keys-back') || !document.querySelector('.app:not(.starting)')) return
+  useEffect(() => {                                  // anywhere (the canvas, a chat, a document): the file list (f), a new prompt (n)
+    const k = (e: KeyboardEvent) => {                // (not while typing: keys.is; not when something else took the key)
+      if (e.defaultPrevented || document.querySelector('.keys-back, .pal-back, .pageview-back') || !document.querySelector('.app:not(.starting)')) return
       if (keys.is(e, 'list')) { e.preventDefault(); toggleListRef.current() }
       else if (keys.is(e, 'new')) { e.preventDefault(); newRef.current() }
     }
@@ -794,6 +795,7 @@ export function App() {
         </div>}
         {open?.mode === 'full' && chat}
         {keysOpen && <KeysDialog onClose={() => setKeysOpen(false)} />}
+        <PageViewer />
         {pal && <Palette trees={palTrees} last={lastByGroup} home={home} only={pal === 'items' ? 'items' : undefined} commands={commands}
           onTree={id => { if (work && !open) addToCanvas(id); openGroupFull(id) }} onDir={d => { setOpen(null); setSide(null); pickRoot(d) }} onClose={() => setPal(null)} />}
         {diff && <DiffView sha={diff.sha} text={diff.text} onClose={() => setDiff(null)} />}

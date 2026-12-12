@@ -32,6 +32,32 @@ export interface GraphTree {
   docKind?: 'pdf' | 'md' | 'code'   // which: a PDF, a markdown note(book), a script or other text file
   mode?: 'shell' | 'editor'          // a chat of commands run here, or of notes written in the editor (no agent in it)
   by?: 'claude' | 'codex' | 'gemini' // the agent its newest reply is from (for a chat this app runs, any agent)
+  family?: ModelFamily               // who made the model of its newest reply (its icon), whatever ran it
+  pages?: number                     // widgets and artifacts it made (listed under it in the file list)
+}
+
+export type ModelFamily = 'anthropic' | 'openai' | 'google' | 'meta' | 'mistral' | 'qwen' | 'deepseek' | 'xai'
+/** The maker of a model, from its name (and the provider, when the name says nothing). */
+export function familyOf(model?: string, provider?: string): ModelFamily | undefined {
+  const m = (model ?? '').toLowerCase().replace(/^[a-z]+\//, '')
+  if (/claude|opus|sonnet|haiku|fable/.test(m)) return 'anthropic'
+  if (/^(gpt|o\d|chatgpt|codex|davinci)|gpt-oss/.test(m)) return 'openai'
+  if (/gemini|gemma/.test(m)) return 'google'
+  if (/llama/.test(m)) return 'meta'
+  if (/mistral|mixtral|codestral|ministral|magistral|devstral/.test(m)) return 'mistral'
+  if (/qwen|qwq/.test(m)) return 'qwen'
+  if (/deepseek/.test(m)) return 'deepseek'
+  if (/grok/.test(m)) return 'xai'
+  const p = (provider ?? '').toLowerCase()
+  return p === 'anthropic' ? 'anthropic' : p === 'openai' ? 'openai' : p === 'google' ? 'google' : undefined
+}
+
+function familyOfTree(t: Tree): ModelFamily | undefined {
+  let last: { ts: string; actor?: { provider?: string; agent?: string; model?: string } } | undefined
+  for (const n of t.nodes.values()) if (n.role === 'assistant' && (!last || n.ts >= last.ts)) last = n
+  const a = last?.actor
+  if (!a) return undefined
+  return familyOf(a.model, a.provider) ?? (a.agent === 'codex' ? 'openai' : a.agent === 'gemini' ? 'google' : a.agent === 'claude-code' ? 'anthropic' : undefined)
 }
 
 /** The agent of a tree's newest reply. */
@@ -123,6 +149,8 @@ export function graph(trees: Tree[]): Graph {
                   ...(isCheck(primary) ? { check: true } : {}),
                   ...(modeOf(primary) ? { mode: modeOf(primary) } : {}),
                   ...(byOf(primary) ? { by: byOf(primary) } : {}),
+                  ...(familyOfTree(primary) ? { family: familyOfTree(primary) } : {}),
+                  ...((n => (n ? { pages: n } : {}))(turns.reduce((k, t) => k + t.visuals.filter(v => v.k === 'widget').length, 0))),
                   ...(members.some(m => m.meta.archived) ? { archived: true } : {}) })
   }
 

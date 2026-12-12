@@ -1,5 +1,6 @@
 import { AgentIcon } from './agentIcons.tsx'
 import { OnScreen } from './OnScreen.tsx'
+import { ChatPages } from './PageFrame.tsx'
 // The list sidebar (left): in the chats view, every chat in the workspace, most recent first; in the
 // documents view, a file browser (folders, "..", files) like JupyterLab's. A click opens the chat or the
 // document; files that are not documents yet are listed dimmed. In Work, the file browser also lists
@@ -61,6 +62,8 @@ function Chats({ items, trees, root, home, filter, openGroup, onOpen, onOpenFull
     return [...last].filter(([g]) => byId.has(g)).map(([g, l]) => ({ g, ts: l.ts, n: l.n, title: byId.get(g)?.title || l.first.title || '(untitled)', cwd: byId.get(g)?.cwd, t: byId.get(g)! }))
       .sort((a, b) => (a.ts < b.ts ? 1 : -1))
   }, [items, trees])
+  const [open, setOpen] = useState<Set<string>>(new Set())
+  const expanded = open, flip = (id: string) => setOpen(s => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n })
   const f = filter.trim().toLowerCase()
   const shown = f ? list.filter(c => c.title.toLowerCase().includes(f) || (c.cwd ?? '').toLowerCase().includes(f)) : list
   const rel = (cwd?: string) => (!cwd ? '' : root && cwd.startsWith(root) ? cwd.slice(root.length).replace(/^\//, '') || '.' : tilde(cwd, home))
@@ -68,10 +71,13 @@ function Chats({ items, trees, root, home, filter, openGroup, onOpen, onOpenFull
     <div className="lscroll">
       {shown.map(c => (
         <ItemRow key={c.g} it={{ key: `c:${c.g}`, label: c.title, target: { tree: c.g }, chat: { adapter: c.t.adapter, archived: c.t.archived } }}>
+        <div className="lchat">
+        {c.t.pages ? <button className={`lexp${expanded.has(c.g) ? ' open' : ''}`} title={`${c.t.pages} ${c.t.pages === 1 ? 'widget or artifact' : 'widgets and artifacts'} it made`} onClick={() => flip(c.g)}>▸</button> : <span className="lexp none" />}
         <button className={`lrow${c.g === openGroup ? ' on' : ''}${c.t.archived ? ' archived' : ''}`} onClick={() => onOpen(c.g)} title={`${c.cwd} · click: show on the canvas, again: open`}>
           <span className="lt"><AgentIcon t={c.t} />{c.title}</span>
-          <span className="lm">{when(c.ts)} · {c.n} {c.n === 1 ? 'turn' : 'turns'}{rel(c.cwd) && rel(c.cwd) !== '.' ? ` · ${rel(c.cwd)}` : ''}</span>
-        </button></ItemRow>
+          <span className="lm">{when(c.ts)} · {c.n} {c.n === 1 ? 'turn' : 'turns'}{rel(c.cwd) && rel(c.cwd) !== '.' ? ` · ${rel(c.cwd)}` : ''}{c.t.pages ? ` · ${c.t.pages} ${c.t.pages === 1 ? 'page' : 'pages'}` : ''}</span>
+        </button></div>
+        {expanded.has(c.g) && <ChatPages tree={c.g} />}</ItemRow>
       ))}
       {!shown.length && <div className="lnone">{f ? 'no chat matches' : 'no chats in this workspace'}</div>}
     </div>
@@ -84,6 +90,8 @@ function Files({ tick, root, home, filter, openGroup, onOpen, chats, onCanvas, o
   chats?: GraphTree[]; onCanvas?: Set<string>; onOpenPdf?: (path: string) => Promise<void>
 }) {
   const [busy, setBusy] = useState<string | null>(null)
+  const [shown, setShown] = useState<Set<string>>(new Set())      // chats whose widgets and artifacts are listed under them
+  const flip = (id: string) => setShown(s => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n })
   const [dir, setDir] = useState(root || home)
   useEffect(() => { setDir(root || home) }, [root, home])
   const [d, setD] = useState<Dirs | null>(null)
@@ -110,10 +118,13 @@ function Files({ tick, root, home, filter, openGroup, onOpen, chats, onCanvas, o
         })}
         {d && chats?.filter(c => c.cwd === d.path && keep(c.title ?? '')).map(c => (
           <ItemRow key={c.id} it={{ key: `c:${c.id}`, label: c.title || '(untitled)', target: { tree: c.id }, chat: { adapter: c.adapter, archived: c.archived } }}>
+          <div className="lchat">
+          {c.pages ? <button className={`lexp${shown.has(c.id) ? ' open' : ''}`} title={`${c.pages} ${c.pages === 1 ? 'widget or artifact' : 'widgets and artifacts'} it made`} onClick={() => flip(c.id)}>▸</button> : <span className="lexp none" />}
           <button className={`lrow file chat${onCanvas?.has(c.id) ? ' oncanvas' : ''}${c.id === openGroup ? ' on' : ''}`} title={onCanvas?.has(c.id) ? 'On the canvas: show it' : 'Put it on the canvas'}
             onClick={() => onOpen(c.id)}>
-            <AgentIcon t={c} /><span className="lt">{c.title || '(untitled)'}</span>
-          </button></ItemRow>
+            <AgentIcon t={c} /><span className="lt">{c.title || '(untitled)'}</span>{c.pages ? <span className="lpn">{c.pages}</span> : null}
+          </button></div>
+          {shown.has(c.id) && <ChatPages tree={c.id} />}</ItemRow>
         ))}
         {d?.files?.filter(x => keep(x.name)).map(x => {
           const pdf = /\.pdf$/i.test(x.name), path = `${d.path.replace(/\/$/, '')}/${x.name}`

@@ -63,7 +63,7 @@ export function splitSeed(md: string): { seed?: string; prompt: string } {
 export type Visual =
   | { k: 'image'; node: NodeId; blob: BlobRef; mime?: string }
   | { k: 'md'; node: NodeId; name: string; text: string }
-  | { k: 'widget'; node: NodeId; i: number; title: string }
+  | { k: 'widget'; node: NodeId; i: number; title: string; artifact?: boolean }
   | { k: 'file'; node: NodeId; name: string; blob: BlobRef }
   | { k: 'eq'; node: NodeId; tex: string }
   | { k: 'page'; node: NodeId; path: string; page: number; ar?: number }
@@ -107,8 +107,20 @@ function blocksIn(md: string): { fences: { lang: string; src: string }[]; tables
 
 /** Tools whose images are the agent looking (screenshots), not output worth previewing. */
 const LOOKING = /screenshot|computer|browser|preview_|zoom|simulator|read_page|navigate/i
-const isWidget = (name: string, input: unknown): input is { widget_code: string; title?: string } =>
-  /show_widget$/.test(name) && !!input && typeof (input as { widget_code?: unknown }).widget_code === 'string'
+/** A page an agent made: a widget (show_widget's code), or an artifact it published (Claude's artifacts:
+ *  publish_version carries the whole page; publish_files names files on disk, index.html among them). */
+export interface WebPage { kind: 'widget' | 'artifact'; title: string; html?: string; file?: string; slug?: string }
+export function pageOf(name: string, input: unknown): WebPage | undefined {
+  const o = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>
+  if (/show_widget$/.test(name) && typeof o.widget_code === 'string') return { kind: 'widget', title: String(o.title ?? 'widget'), html: o.widget_code }
+  if (!/__claude-artifacts__publish_(version|files)$/.test(name)) return undefined
+  const title = String(o.title ?? 'artifact'), slug = typeof o.slug === 'string' ? o.slug : undefined
+  if (typeof o.content === 'string') return { kind: 'artifact', title, html: o.content, slug }
+  const files = Array.isArray(o.files) ? o.files as { as?: string; path?: string }[] : []
+  const index = files.find(f => f?.as === 'index.html' && typeof f.path === 'string')
+  return { kind: 'artifact', title, file: index?.path, slug }
+}
+const isWidget = (name: string, input: unknown): input is { widget_code: string; title?: string } => pageOf(name, input)?.kind === 'widget'
 
 /** Harness-written prompts: the text is only tagged elements (`<task-notification>…`, `<command-name>…`,
  *  `<local-command-stdout>…`; a slash command without a request after it), or one of the fixed markers. A person's prompt quoting a tag still has
@@ -187,7 +199,8 @@ function build(tree: Tree, ns: Node[]): Turn {
       toolName.set(b.id, b.name)
       const input = b.input as Record<string, unknown> | null
       const rt = renderTool(b.name)
-      if (isWidget(b.name, input)) visuals.push({ k: 'widget', node: n.id, i, title: String(input.title ?? 'widget') })
+      const pg = pageOf(b.name, input)
+      if (pg && (pg.html || pg.file)) visuals.push({ k: 'widget', node: n.id, i, title: pg.title, ...(pg.kind === 'artifact' ? { artifact: true } : {}) })
       else if (rt && input) {
         if (rt === 'show_chart' && input.vega_lite_spec && typeof input.vega_lite_spec === 'object') visuals.push({ k: 'fence', node: n.id, lang: 'vega-lite', src: JSON.stringify(input.vega_lite_spec) })
         else if (rt === 'show_diagram' && typeof input.mermaid === 'string') visuals.push({ k: 'fence', node: n.id, lang: 'mermaid', src: input.mermaid })

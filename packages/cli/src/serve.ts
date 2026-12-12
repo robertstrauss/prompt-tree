@@ -29,7 +29,7 @@ import { usageOf } from './usage.ts'
 import * as detach from './detach.ts'
 import { onPath } from './connections.ts'
 import { Embeddings, embedModel } from './embed.ts'
-import { Index, Store, ancestry, ulid, claudeCode, codex, gemini, markdown, filePart, sourceForFile, sourceOf, graph, path, seedPrompt, splitSeed, stickyPrompt, transcript, type Event, type Graph, type Node, type Tree } from '../../core/src/mod.ts'
+import { Index, Store, ancestry, ulid, pageOf, claudeCode, codex, gemini, markdown, filePart, sourceForFile, sourceOf, graph, path, seedPrompt, splitSeed, stickyPrompt, transcript, type Event, type Graph, type Node, type Tree } from '../../core/src/mod.ts'
 
 const WEB = fileURLToPath(new URL('../../web/dist/', import.meta.url))
 const MIME: Record<string, string> = {
@@ -910,14 +910,39 @@ export function serve(store: Store, port = 4777) {
         const i = nodes.findIndex(n => n.id === w![2])
         return json(res, nodes.slice(Math.max(0, i)).map(n => ({ ...n, raw: undefined, tree: tree.info.id, children: tree.children.get(n.id) ?? [] })))
       }
-      w = p.match(/^\/api\/widget\/([^/]+)\/([^/]+)\/(\d+)$/)         // a show_widget call's page, for a sandboxed frame
+      w = p.match(/^\/api\/widget\/([^/]+)\/([^/]+)\/(\d+)$/)         // a widget's or an artifact's page, for a sandboxed frame
       if (w) {
         const tree = conv(decodeURIComponent(w[1]))
         const b = tree.nodes.get(w[2])?.content[Number(w[3])]
-        const code = b?.t === 'tool_use' ? (b.input as { widget_code?: string })?.widget_code : undefined
-        if (typeof code !== 'string') return json(res, { error: 'no such widget' }, 404)
-        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': "default-src 'none'; script-src 'unsafe-inline' https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://unpkg.com\; style-src 'unsafe-inline'; img-src data: blob:; font-src data:" })
-        return res.end(widgetPage(code))
+        const pg = b?.t === 'tool_use' ? pageOf(b.name, b.input) : undefined
+        let html: string | undefined
+        if (pg?.html) html = pg.kind === 'widget' ? widgetPage(pg.html) : pg.html
+        else if (pg?.file && /\.html?$/i.test(pg.file)) try { html = readFileSync(pg.file, 'utf8') } catch { /* moved or removed */ }
+        if (html === undefined) return json(res, { error: 'no such page' }, 404)
+        const csp = "default-src 'none'; script-src 'unsafe-inline' https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://unpkg.com\; style-src 'unsafe-inline' https://fonts.googleapis.com\; img-src data: blob:; font-src data: https://fonts.gstatic.com"
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': csp })
+        // the policy in the page too: pages show it in a srcdoc frame (no header there)
+        const meta = `<meta http-equiv="Content-Security-Policy" content="${csp}">`
+        html = /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, h => h + meta) : /^\s*<!doctype[^>]*>/i.test(html) ? html.replace(/^\s*<!doctype[^>]*>/i, d => d + meta) : meta + html
+        // its height, told to the page holding the frame (which sizes it, or shows a long one as a link)
+        return res.end(html + `<script>(() => { const tell = () => parent.postMessage({ ptWidgetH: Math.max(document.documentElement.scrollHeight, document.body ? document.body.getBoundingClientRect().bottom + 12 : 0) }, '*')
+addEventListener('load', tell); new ResizeObserver(tell).observe(document.documentElement) })()</script>`)
+      }
+      if (p === '/api/visuals') {                    // the widgets and artifacts a conversation made, newest first
+        const id = String(url.searchParams.get('tree') ?? '')
+        if (!store.hasTree(id)) return json(res, { pages: [] })
+        const tree = conv(id), out: { tree: string; node: string; i: number; kind: string; title: string; ts: string; url?: string; file?: string }[] = []
+        const results = new Map<string, string>()
+        for (const n of tree.nodes.values()) for (const b of n.content) if (b.t === 'tool_result') results.set(b.for, JSON.stringify(b.content))
+        for (const n of tree.nodes.values()) n.content.forEach((b, i) => {
+          if (b.t !== 'tool_use') return
+          const pg = pageOf(b.name, b.input)
+          if (!pg || (!pg.html && !pg.file)) return
+          const link = results.get(b.id)?.match(/https:\/\/claude\.ai\/[^\s"\\)]+/)?.[0]
+          out.push({ tree: id, node: n.id, i, kind: pg.kind, title: pg.title, ts: n.ts, ...(link ? { url: link } : {}), ...(pg.file ? { file: pg.file } : {}) })
+        })
+        out.sort((x, y) => (x.ts < y.ts ? 1 : -1))
+        return json(res, { pages: out })
       }
       let m = p.match(/^\/api\/path\/([^/]+)\/([^/]+)$/)
       if (m) {

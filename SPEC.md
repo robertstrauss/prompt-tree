@@ -824,6 +824,16 @@ inserting and the document kind all go through it; a new file kind (notebooks, �
   Otherwise 401 and a sign-in page; failed tries are slowed; secrets compared in constant time. Every
   request must name this machine as its host (DNS rebinding); pages can't be framed; no referrer.
   (`auth.ts`, `test/auth.test.ts`.)
+- **Widgets and artifacts** (`pageOf`): a `show_widget` call, or a Claude artifact published
+  (`publish_version`'s page; `publish_files`'s index.html on disk), is a page served at `/api/widget/…`
+  with no network but script CDNs, shown in a srcdoc frame sized to its reported height (to 640 px); one
+  longer than ~1100 px shows its top and opens full size in a viewer (with its claude.ai link, from the
+  tool's result). The file list puts a ▸ on a chat that made any (`GraphTree.pages`), listing them under
+  it (`/api/visuals`); Explore's cards show them as visuals. Artifacts made in claude.ai itself aren't on
+  this computer and aren't listed.
+- **Icons by the model's maker** (`familyOf`): Codex/GPT → OpenAI, Claude, Gemini, Llama, Mistral, Qwen,
+  DeepSeek, Grok; a chat with none of them gets a speech bubble. F and N work in chats and documents too
+  (not while typing, nor under a dialog).
 - **Math without delimiters** (`dollars.ts`): everyone's `$…$`, `$$…$$`, `\(…\)`, `\[…\]` and a line that
   is `[ … ]` (or `[`, `…`, `]` on lines of their own) render when KaTeX reads them. An agent's text also:
   `[ … ]` inside a sentence (display), and LaTeX written bare (inline), found only from a known command

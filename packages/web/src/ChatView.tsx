@@ -11,13 +11,14 @@ import { blobUrl, deleteNode, forgetPaths, getGraph, getPath, insertNode, modelB
 import { Composer, EDITOR } from './Composer.tsx'
 import { drafts, useDrafts } from './drafts.ts'
 import type { Block } from '../../core/src/types.ts'
-import { oneLine, seedInfo, splitSeed, stickyQuote } from '../../core/src/turns.ts'
+import { oneLine, pageOf, seedInfo, splitSeed, stickyQuote } from '../../core/src/turns.ts'
 import { Md, Tagged } from './md.tsx'
 import { LiveView, liveInit, liveStep, type Live } from './live.tsx'
 import { EditCtx, Src, imageFormat, type EditOpen } from './Source.tsx'
 import { InlineEdit } from './InlineEdit.tsx'
 import * as keys from './keys.ts'
 import { StickyNote, anchorY, highlight, stickyQuotes, type NoteKind } from './Sticky.tsx'
+import { PageFrame } from './PageFrame.tsx'
 import { CARD_W, REVEAL, Preview, SPAWN_TITLE, VisualView, type CanvasApi, type OpenOpts } from './Canvas.tsx'
 import { visualKind, type Settings } from './settings.ts'
 import { PdfNav, PdfPage } from './pdf.tsx'
@@ -1604,8 +1605,11 @@ function BlockBody({ b, i, node, live }: { b: Block; i: number; node: PathNode; 
     case 'thinking': return b.text ? <details className="think"><summary>thinking</summary><div className="pre">{b.text}</div></details> : <div className="think">thinking (redacted)</div>
     case 'tool_use': {
       const input = b.input as Record<string, unknown> | null
-      if (/show_widget$/.test(b.name) && input && typeof input.widget_code === 'string') {
-        return <Src kind="widget" lang="html" source={input.widget_code as string}><div className="vbox"><VisualView v={{ k: 'widget', node: node.id, i, title: String(input.title ?? 'widget') }} tree={node.tree} live={live} /></div></Src>
+      const pg = pageOf(b.name, input)
+      if (pg && (pg.html || pg.file)) {                // a widget, or an artifact it published: its page, sized to fit or as a link
+        return <Src kind="widget" lang="html" source={pg.html ?? pg.file ?? ''}>{live
+          ? <PageFrame tree={node.tree!} node={node.id} i={i} title={pg.title} artifact={pg.kind === 'artifact'} />
+          : <div className="vbox"><VisualView v={{ k: 'widget', node: node.id, i, title: pg.title }} tree={node.tree} live={false} /></div>}</Src>
       }
       const tool = renderTool(b.name), md = tool ? renderMd(tool, input) : null
       if (md) return <Md text={md} agent />

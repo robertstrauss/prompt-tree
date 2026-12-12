@@ -2,6 +2,7 @@
 // One CSS-transformed layer holds DOM cards (only those in view) and one SVG of wires. The view
 // transform is written straight to the DOM on every input event; React re-renders only when the set
 // of visible cards or the zoom band changes. Zooming in past the closest zoom on a card enters it (§5).
+import { PageDoc, pageUrl } from './PageFrame.tsx'
 import { Highlighted } from './codelang.tsx'
 import { eqChunks, eqRelPieces } from './eqbreak.ts'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
@@ -1075,7 +1076,7 @@ export function VisualView({ v, tree, live = true }: { v: PVisual; tree: string;
     case 'image': return <img className="vimg" src={blobUrl(v.blob, v.mime)} alt="" loading="lazy" draggable={false} />
     case 'md': return <div className="vmd"><div className="vname">📄 {v.name}</div><Md text={v.text} plain /></div>
     case 'widget': return live
-      ? <iframe className="vwidget" sandbox="allow-scripts" loading="lazy" title={v.title} src={`/api/widget/${encodeURIComponent(tree)}/${v.node}/${v.i}`} />
+      ? <PageDoc className="vwidget" title={v.title} src={pageUrl(tree, v.node, v.i)} />
       : <div className="vwidget stub">◳ {v.title.replace(/_/g, ' ')}</div>
     case 'file': return <div className="vfile">📎 {v.name}</div>
     case 'eq': return <EqView tex={v.tex} />
