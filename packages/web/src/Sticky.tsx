@@ -190,7 +190,7 @@ export function StickyNote({ id, index, quote, style, kind = 'ask', defaultModel
         : q !== undefined
         ? <div className="sticky-body">
             <div className="sticky-q"><Md text={q} /></div>
-            {a && <div className="sticky-a"><Md text={a} /></div>}
+            {a && <div className="sticky-a"><Md text={a} agent /></div>}
             {kind !== 'note' && !run?.error && (run ? !run.done : !a) && <div className="thinking-now">
               <div className="typing" title="thinking"><span /><span /><span /></div>
               {run?.status && <span className="status">{run.status}</span>}

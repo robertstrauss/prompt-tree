@@ -1223,7 +1223,7 @@ function Popover({ turn, rect, z, onOpen, onLeave }: { turn: Item; rect: DOMRect
           {turn.tools > 0 && <span>⚒ {turn.tools} tool calls</span>}
           {turn.spawn && <span className="spawned">{SPAWN_TITLE[turn.spawn]}</span>}
         </div>
-        {nodes ? answers.map((a, i) => <Md key={i} text={a} />) : <div className="preview">{turn.preview}</div>}
+        {nodes ? answers.map((a, i) => <Md key={i} text={a} agent />) : <div className="preview">{turn.preview}</div>}
       </div>
       {turn.visuals.length > 0 && (
         <div className="gallery" onWheel={e => e.stopPropagation()}>

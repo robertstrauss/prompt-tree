@@ -45,14 +45,15 @@ export function Tagged({ text, render }: { text: string; render: (s: string, k: 
   return <>{segs.map((x, k) => (x.t === 'tag' ? <XTag key={k} name={x.name} attrs={x.attrs} body={x.body} /> : render(x.s, k)))}</>
 }
 
-export function Md({ text, plain }: { text: string; plain?: boolean }) {
+/** `agent`: an agent's text, whose LaTeX written without delimiters is found too (dollars.ts). */
+export function Md({ text, plain, agent }: { text: string; plain?: boolean; agent?: boolean }) {
   const md = text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '').trim()
   if (plain) return <MdOne text={md} plain />
-  return <Tagged text={md} render={(s, k) => <MdOne key={k} text={s.trim()} />} />
+  return <Tagged text={md} render={(s, k) => <MdOne key={k} text={s.trim()} agent={agent} />} />
 }
 
-function MdOne({ text: md, plain }: { text: string; plain?: boolean }) {
-  const src = useMemo(() => guardDollars(md), [md])
+function MdOne({ text: md, plain, agent }: { text: string; plain?: boolean; agent?: boolean }) {
+  const src = useMemo(() => guardDollars(md, { agent }), [md, agent])
   const components = useMemo<Components | undefined>(() => (plain ? undefined : {
     span: MathSpan,
     table: ({ node, ...props }) => {

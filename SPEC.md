@@ -824,6 +824,11 @@ inserting and the document kind all go through it; a new file kind (notebooks, �
   Otherwise 401 and a sign-in page; failed tries are slowed; secrets compared in constant time. Every
   request must name this machine as its host (DNS rebinding); pages can't be framed; no referrer.
   (`auth.ts`, `test/auth.test.ts`.)
+- **Math without delimiters** (`dollars.ts`): everyone's `$…$`, `$$…$$`, `\(…\)`, `\[…\]` and a line that
+  is `[ … ]` (or `[`, `…`, `]` on lines of their own) render when KaTeX reads them. An agent's text also:
+  `[ … ]` inside a sentence (display), and LaTeX written bare (inline), found only from a known command
+  (`\frac`, `\alpha`, `\sum`…), grown over single letters, numbers, operators, groups and scripts; a word,
+  a lone underscore (`file_name`, `_italic_`) or an unknown `\word` ends it.
 - **Turns outlive the server** (`detach.ts`): an agent's turn runs detached through `/bin/sh`, its
   output, errors and exit code going to `<store>/runs/<id>.*`; the server follows the output file, and at
   start takes up every turn without an exit code. Stopping the server lists the turns still running.

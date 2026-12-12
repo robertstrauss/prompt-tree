@@ -1573,7 +1573,7 @@ function BlockBody({ b, i, node, live }: { b: Block; i: number; node: PathNode; 
   switch (b.t) {
     case 'text': {
       const { seed, prompt } = splitSeed(b.md)
-      if (!seed) return live && node.meta?.format !== 'plain' ? <Md text={prompt} /> : <div className="plain"><Tagged text={stripReminders(prompt)} render={(t, k) => <span key={k}>{t}</span>} /></div>
+      if (!seed) return live && node.meta?.format !== 'plain' ? <Md text={prompt} agent={node.role === 'assistant'} /> : <div className="plain"><Tagged text={stripReminders(prompt)} render={(t, k) => <span key={k}>{t}</span>} /></div>
       // the context it was given is not shown (the wire above leads back to it): only what it was
       const d = seedInfo(seed).doc, quote = d ? stickyQuote(b.md) : ''
       const own = quote ? prompt.replace(/^(?:>[^\n]*\n)+\n?/, '').trim() : prompt
@@ -1608,7 +1608,7 @@ function BlockBody({ b, i, node, live }: { b: Block; i: number; node: PathNode; 
         return <Src kind="widget" lang="html" source={input.widget_code as string}><div className="vbox"><VisualView v={{ k: 'widget', node: node.id, i, title: String(input.title ?? 'widget') }} tree={node.tree} live={live} /></div></Src>
       }
       const tool = renderTool(b.name), md = tool ? renderMd(tool, input) : null
-      if (md) return <Md text={md} />
+      if (md) return <Md text={md} agent />
       const s = typeof b.input === 'string' ? b.input : JSON.stringify(b.input, null, 2)
       return <details className="tool"><summary>→ <b>{b.name}</b> {oneLine(s, 110)}</summary><pre>{s}</pre></details>
     }

@@ -11,7 +11,7 @@ export function LiveView({ l, done, compact }: { l: Live; done?: boolean; compac
     <div className={`live${compact ? ' compact' : ''}`}>
       {l.thinking && <div className={`live-think${open ? ' open' : ''}${l.thinkingNow ? ' now' : ''}`} onClick={() => setOpen(o => !o)} title={open ? 'Fold' : 'Show its thinking'}>
         <span className="lbl">{l.thinkingNow ? 'Thinking' : 'Thought'}</span>
-        {open ? <div className="body"><Md text={l.thinking} /></div> : <span className="line">{lastLine(l.thinking)}</span>}
+        {open ? <div className="body"><Md text={l.thinking} agent /></div> : <span className="line">{lastLine(l.thinking)}</span>}
       </div>}
       {l.todos && !compact && <ul className="live-todos">{l.todos.map((t, i) => <li key={i} className={t.status}>
         <span className="box">{t.status === 'completed' ? '✓' : t.status === 'in_progress' ? '◐' : ''}</span>
@@ -21,7 +21,7 @@ export function LiveView({ l, done, compact }: { l: Live; done?: boolean; compac
           <span className="v">{toolVerb(s.name)}</span> <span className="a">{s.arg}</span></div>)}
         {l.steps.filter(s => s.name !== 'TodoWrite').length > 6 && <div className="step more">{l.steps.length - 6} earlier steps</div>}
       </div>}
-      {text && <div className="msg assistant"><Md text={text} /></div>}
+      {text && <div className="msg assistant"><Md text={text} agent /></div>}
       {/* not done: always a line saying so, and what it is doing (until it ends) */}
       {!done && <div className="live-status working"><span className="typing"><span /><span /><span /></span>
         {l.thinkingNow ? 'Thinking' : status ?? (text ? 'Writing' : 'Working')}</div>}
