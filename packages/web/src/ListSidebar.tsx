@@ -1,4 +1,5 @@
 import { AgentIcon } from './agentIcons.tsx'
+import { OnScreen } from './OnScreen.tsx'
 // The list sidebar (left): in the chats view, every chat in the workspace, most recent first; in the
 // documents view, a file browser (folders, "..", files) like JupyterLab's. A click opens the chat or the
 // document; files that are not documents yet are listed dimmed. In Work, the file browser also lists
@@ -6,13 +7,15 @@ import { AgentIcon } from './agentIcons.tsx'
 // read first), and what is on the canvas is marked.
 import { useEffect, useMemo, useState } from 'react'
 import { getDirs, when, type Dirs } from './api.ts'
-import type { GraphTree } from '../../core/src/forest.ts'
+import type { GraphTree, GraphTurn } from '../../core/src/forest.ts'
 import type { Item } from './prepare.ts'
 import { tilde } from './RootPicker.tsx'
 import { ItemActions, ItemRow } from './ItemMenu.tsx'
 
-export function ListSidebar({ docs, work, root, home, items, trees, openGroup, onCanvas, onOpen, onOpenFull, onOpenPdf, onOpenFile, onClose, onChanged, onFork, showArchived }: {
+export function ListSidebar({ docs, work, root, home, items, trees, turns, columns, onFocus, openGroup, onCanvas, onOpen, onOpenFull, onOpenPdf, onOpenFile, onClose, onChanged, onFork, showArchived }: {
   docs: boolean; work?: boolean; root: string; home: string; items: Item[]; trees: GraphTree[]; openGroup?: string
+  /** Work: the columns on the canvas, in order (listed on top, with how each stands), the turns, and focusing one */
+  columns?: string[]; turns?: GraphTurn[]; onFocus?: (group: string) => void
   /** Work: what is on the canvas */
   onCanvas?: Set<string>
   onOpen: (group: string) => void; onOpenFull?: (group: string) => void; onOpenPdf?: (path: string) => Promise<void>; onOpenFile?: (path: string) => Promise<void>; onClose: () => void
@@ -34,6 +37,7 @@ export function ListSidebar({ docs, work, root, home, items, trees, openGroup, o
         <button onClick={onClose} title="Hide the list">×</button>
       </div>
       <ItemActions onChanged={() => { setTick(t => t + 1); onChanged() }} onFork={onFork}>
+      {work && columns && turns && <OnScreen groups={columns} trees={trees} turns={turns} openGroup={openGroup} onOpen={onFocus ?? onOpen} />}
       {docs ? <Files tick={tick} root={root} home={home} filter={filter} openGroup={openGroup} onOpen={onOpen}
         chats={work ? trees.filter(t => !t.doc && !t.agent && t.cwd).map(t => (t.title ? t : { ...t, title: items.filter(i => i.group === t.id).sort((a, b) => (a.ts < b.ts ? -1 : 1))[0]?.title ?? null })) : undefined} onCanvas={onCanvas} onOpenPdf={work ? onOpenPdf : undefined} onOpenFile={onOpenFile} />
         : <Chats items={items} trees={trees} root={root} home={home} filter={filter} openGroup={openGroup} onOpen={onOpen} onOpenFull={onOpenFull} />}

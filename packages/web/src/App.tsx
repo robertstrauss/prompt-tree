@@ -512,7 +512,7 @@ export function App() {
         const changed = pending; pending = new Set()
         getGraph().then(ng => {
           setG(ng)
-          const groups = new Set(ng.trees.filter(x => changed.has(x.id) || x.merged.some(m => changed.has(m))).map(x => x.id))
+          const groups = new Set(ng.trees.filter(x => changed.has('*') || changed.has(x.id) || x.merged.some(m => changed.has(m))).map(x => x.id))
           // a chat started from the open one (drawn below it), or the one it started from (drawn above), counts too
           const groupOfTurn = new Map(ng.turns.map(x => [x.id, x.group]))
           for (const x of ng.trees) if (x.spawned_by && groups.has(x.id)) groups.add(groupOfTurn.get(x.spawned_by) ?? '')
@@ -682,6 +682,7 @@ export function App() {
   return (
     <div className={`app${started ? '' : ' starting'}${open?.mode === 'half' ? ' split' : ''}${split ? ' split2' : ''}${gitOn ? ' git' : ''}${zenOn ? ` zen${peek ? ' peek' : ''}` : ''}`}>
       {listOn && started && <ListSidebar docs={docs || work} work={work} root={root} home={home} items={items} trees={g.trees} openGroup={open?.turn.group} onCanvas={work ? openSet : undefined}
+        columns={work ? openList : undefined} turns={g.turns}
         onOpen={openGroup} onOpenFull={openGroupFull} onOpenFile={(p: string) => openFileRef.current(p, 'full')} onOpenPdf={openPdf} onClose={toggleList} onChanged={onRefresh} onFork={forkGroup} showArchived={settings.archived} />}
       <div className="panes" ref={panes} style={{ '--split': `${splitAt * 100}%` } as React.CSSProperties}>
       <div className="topbar" ref={sideRoom}>

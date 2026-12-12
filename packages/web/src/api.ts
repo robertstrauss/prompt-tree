@@ -150,9 +150,18 @@ export async function sendPrompt(req: { tree: string; node: string; text: string
 
 /** A run's events, as they come: claude's stream-json, then { type: 'pt_done', turn?, error? }. */
 export function runEvents(id: string, on: (e: any) => void): () => void {
+  // the stream reconnects by itself (the server restarting, the computer waking): the server sends the
+  // run's events from its start again, so the ones already had are skipped
   const es = new EventSource(`/api/run/${id}`)
-  es.onmessage = m => { try { const e = JSON.parse(m.data); on(e); if (e.type === 'pt_done') es.close() } catch { /* skip */ } }
-  es.onerror = () => { if (es.readyState === EventSource.CLOSED) on({ type: 'pt_done', error: 'lost the connection to the run' }) }
+  let seen = 0, at = 0
+  es.onopen = () => { at = 0 }
+  es.onmessage = m => {
+    if (++at <= seen) return
+    seen = at
+    try { const e = JSON.parse(m.data); on(e); if (e.type === 'pt_done') es.close() } catch { /* skip */ }
+  }
+  // given up on (the server no longer has the run): what it wrote is in the store; the chat reads that
+  es.onerror = () => { if (es.readyState === EventSource.CLOSED) on({ type: 'pt_done', lost: true }) }
   return () => es.close()
 }
 
@@ -240,16 +249,37 @@ let liveSrc: EventSource | null = null
 export function onStoreChange(f: (trees: string[]) => void): () => void {
   liveFns.add(f)
   if (!liveSrc) {
-    liveSrc = new EventSource('/api/events')
-    liveSrc.onmessage = e => {
-      const { trees } = JSON.parse(e.data) as { v: number; trees: string[] }
-      if (!trees.length) return
-      paths.clear()
-      for (const g of liveFns) g(trees)
+    // two ways of hearing of changes, so a lost one doesn't leave the page behind: the server's stream,
+    // and asking it what changed since the version last heard of (every 10 s, and on waking, focusing or
+    // coming back online). A new server start (`boot`) or a gap in versions: everything is read again
+    let known: { v: number; boot: string } | null = null
+    const tell = (trees: string[]) => { if (!trees.length) return; paths.clear(); for (const g of liveFns) g(trees) }
+    const heard = (m: { v: number; boot?: string; trees: string[] }) => {
+      const boot = m.boot ?? ''
+      if (!known) { known = { v: m.v, boot }; return tell(m.trees) }
+      if (boot !== known.boot) { known = { v: m.v, boot }; return tell(['*']) }
+      if (m.v <= known.v) return                       // already had (the check and the stream both told)
+      if (m.trees.length && m.v > known.v + 1) { const from = known.v; known = { v: m.v, boot }; return void ask(from, boot, m.trees) }
+      known = { v: m.v, boot }
+      tell(m.trees)
     }
+    const ask = (from = known?.v, boot = known?.boot, also: string[] = []) => {
+      if (from === undefined) return Promise.resolve()
+      return get(`/api/changes?v=${from}&boot=${boot ?? ''}`).then(r => r.json()).then((m: { v: number; boot: string; trees: string[] }) => {
+        if (m.boot !== known?.boot || m.v > (known?.v ?? -1)) known = { v: m.v, boot: m.boot }
+        tell([...new Set([...m.trees, ...also])])
+      }, () => { /* the server is away: asked again later */ })
+    }
+    liveSrc = new EventSource('/api/events')
+    liveSrc.onmessage = e => { try { heard(JSON.parse(e.data)) } catch { /* skip */ } }
+    const check = () => { if (document.visibilityState === 'visible') void ask() }
+    const iv = window.setInterval(check, 10_000)
+    window.addEventListener('focus', check); window.addEventListener('online', check); document.addEventListener('visibilitychange', check)
+    stopLive = () => { clearInterval(iv); window.removeEventListener('focus', check); window.removeEventListener('online', check); document.removeEventListener('visibilitychange', check) }
   }
-  return () => { liveFns.delete(f); if (!liveFns.size) { liveSrc?.close(); liveSrc = null } }
+  return () => { liveFns.delete(f); if (!liveFns.size) { liveSrc?.close(); liveSrc = null; stopLive() } }
 }
+let stopLive = () => {}
 
 /** The shell field's Tab: completions for the line's last word, where a command after `node` would run. */
 export const shellComplete = (at: { tree: string; node: string } | undefined, line: string) =>

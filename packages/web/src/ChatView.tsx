@@ -300,11 +300,11 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
   // a send that came to nothing (every run failed): its error stays shown, and the field is back below it
   const failed = !!pending && pending.runs.length > 0 && pending.runs.every(r => r.done && !r.turn && !!r.error)
   /** Follows run `id` (its events from the start: the server keeps them), as reply `k` of what is pending. */
-  const watch = (id: string, k: number, onEnd: (turn: string | undefined, error: string | undefined) => void) => {
+  const watch = (id: string, k: number, onEnd: (turn: string | undefined, error: string | undefined, lost: boolean) => void) => {
     const upd = (f: (r: Reply) => Reply) => setPending(p => p && { ...p, runs: p.runs.map((r, j) => (j === k ? f(r) : r)) })
     stopRuns.current.push(runEvents(id, e => {
       if (e.type === 'result' && e.is_error) upd(r => ({ ...r, error: String(e.result ?? 'the agent reported an error') }))
-      else if (e.type === 'pt_done') { upd(r => ({ ...r, done: true, error: e.error ?? r.error, turn: e.turn })); onEnd(e.turn, e.error) }
+      else if (e.type === 'pt_done') { upd(r => ({ ...r, done: true, error: e.error ?? r.error, turn: e.turn })); onEnd(e.turn, e.error, !!e.lost) }
       else upd(r => ({ ...r, live: liveStep(r.live, e) }))
     }))
   }
@@ -321,11 +321,12 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
     setPending({ after: i, prompt: text, runs: models.map(model => ({ model, live: liveInit() })) })
     let left = models.length
     const turns: (string | undefined)[] = []          // each run's new turn, in the order of `models`
+    let lost = false                                  // (its stream given up on: the store has what it wrote)
     const finished = () => {
       if (--left) return
       const t = turns.find(Boolean)
       const q = queuedRef.current
-      if (t && atEnd) settle(t)                        // queued prompts follow from the chat's new end
+      if ((t || lost) && atEnd) settle(t)                        // queued prompts follow from the chat's new end
       else if (t) { if (q.length) { handoff.set(t, q); setQueued([]) } onSent(t) }   // a branch: shown from where it leaves
       else if (i < lastIdx) {                          // nothing came of a branch: its prompt goes back into its field
         drafts.save(key, key, [text, ...q.map(x => x.text)].join('\n\n'), models[0])
@@ -340,7 +341,7 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
     if (i < lastIdx) setTimeout(() => setCut(i), 380)            // after the leaving animation
     following.current = true
     requestAnimationFrame(follow)
-    ids.forEach((run, k) => { if (run) watch(run, k, (t, err) => { if (!err) turns[k] = t; finished() }) })
+    ids.forEach((run, k) => { if (run) watch(run, k, (t, err, gone) => { if (!err) turns[k] = t; if (gone) lost = true; finished() }) })
   }
   // what was pending, once the turn it wrote is in the chat: gone (the turn is drawn in its place)
   useEffect(() => {

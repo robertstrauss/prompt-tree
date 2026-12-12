@@ -6,7 +6,7 @@ import { homedir } from 'node:os'
 import { dirname, extname, isAbsolute, join, normalize, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { gzipSync } from 'node:zlib'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import * as gitx from './git.ts'
 import * as agent from './agent.ts'
 import * as local from './local.ts'
@@ -97,12 +97,16 @@ export function serve(store: Store, port = 4777) {
   const listeners = new Set<ServerResponse>()
   let version = 0, flushT: NodeJS.Timeout | undefined
   const dirty = new Set<string>()
+  // the same, kept a while, for pages that check by asking (/api/changes) besides listening: a message
+  // the stream lost (a sleeping laptop, a proxy) is found by the next check. `boot` names this start
+  const boot = randomUUID().slice(0, 8), log: { v: number; trees: string[] }[] = []
   store.onChange(id => {
     dirty.add(id)
     if (!flushT) flushT = setTimeout(() => {
       flushT = undefined
       version++
-      const msg = `data: ${JSON.stringify({ v: version, trees: [...dirty] })}\n\n`
+      const msg = `data: ${JSON.stringify({ v: version, boot, trees: [...dirty] })}\n\n`
+      log.push({ v: version, trees: [...dirty] }); if (log.length > 400) log.shift()
       dirty.clear()
       for (const r of listeners) r.write(msg)
     }, 80)
@@ -238,6 +242,7 @@ export function serve(store: Store, port = 4777) {
       if (agent.runs.has(rec.id)) continue
       const run = agent.newRun(rec.file ?? '', rec.id)
       if (rec.info) run.info = rec.info
+      run.emit(JSON.stringify({ type: 'pt_start', reattached: true }))    // (as its first start did: pages count events)
       const proc = detach.follow(rec)
       if (rec.kind === 'claude') {
         let file = rec.file
@@ -648,6 +653,33 @@ export function serve(store: Store, port = 4777) {
       if (p === '/api/live') {                       // runs going now, and what each answers: a page (re)opened follows them
         return json(res, { runs: [...agent.runs.values()].filter(r => !r.done && r.info).map(r => ({ id: r.id, ...r.info })) })
       }
+      if (p === '/api/activity') {                   // which chats have a turn going: one run here, or one written elsewhere now
+        const running = new Set<string>()
+        for (const r of agent.runs.values()) {
+          if (r.done) continue
+          if (r.info?.tree) running.add(r.info.tree)
+          if (r.file) running.add(claudeCode.treeIdFor(r.file))
+        }
+        // an agent working in a terminal (or a turn from before a restart), by what its session says
+        // (only the chats asked about: those a page shows)
+        const now = Date.now(), ask = String(url.searchParams.get('trees') ?? '').split(',').filter(Boolean).slice(0, 400)
+        for (const id of ask) {
+          if (running.has(id) || !/^(cc|cx|gm)_/.test(id) || !store.hasTree(id)) continue
+          const t = get(id).tree, f = t.info.uri
+          let m = 0
+          try { if (f) m = statSync(f).mtimeMs } catch { continue }
+          if (now - m > 600_000) continue
+          // Codex marks a turn begun and not ended; the others: the newest entry isn't a finished reply
+          // (a prompt, a tool call or its result: the agent is still on it), written in the last 2 minutes
+          if (id.startsWith('cx_')) { if ((t.meta.codex as { open?: string } | undefined)?.open) running.add(id); continue }
+          if (now - m > 120_000) continue
+          let last: Node | undefined
+          for (const n of t.nodes.values()) if (!n.meta?.sidechain && (!last || n.ts >= last.ts)) last = n
+          const done = last?.role === 'assistant' && !last.content.some(b => b.t === 'tool_use' || b.t === 'tool_result')
+          if (last && !done) running.add(id)
+        }
+        return json(res, { running: [...running] }, 200, { 'cache-control': 'no-store' })
+      }
       if (p === '/api/codexstate') {                 // a Codex chat's last turn: finished, still running, or stopped mid-way
         const id = String(url.searchParams.get('tree') ?? '')
         if (!/^cx_[0-9a-f-]+$/.test(id) || !store.hasTree(id)) return json(res, {})
@@ -766,10 +798,16 @@ export function serve(store: Store, port = 4777) {
       }
       if (p === '/api/events') {                     // what changed (see above), as it changes
         res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' })
-        res.write(`data: ${JSON.stringify({ v: version, trees: [] })}\n\n`)
+        res.write(`data: ${JSON.stringify({ v: version, boot, trees: [] })}\n\n`)
         listeners.add(res)
         req.on('close', () => listeners.delete(res))
         return
+      }
+      if (p === '/api/changes') {                    // the trees changed since version `v` of start `boot` ('*': can't say)
+        const v = Number(url.searchParams.get('v')), same = url.searchParams.get('boot') === boot
+        const all = !same || !Number.isFinite(v) || (v < version && (!log.length || log[0].v > v + 1))
+        const trees = all ? ['*'] : [...new Set(log.filter(x => x.v > v).flatMap(x => x.trees))]
+        return json(res, { v: version, boot, trees }, 200, { 'cache-control': 'no-store' })
       }
       if (p === '/api/graph') {                      // unchanged since the page last had it: 304
         const g = currentGraph(), tag = `"${createHash('sha1').update(graphKey).digest('hex').slice(0, 16)}"`

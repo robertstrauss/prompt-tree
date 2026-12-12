@@ -9,6 +9,7 @@
 import { spawn } from 'node:child_process'
 import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { tmpdir } from 'node:os'
 
 let dir = ''
 /** Where turns are kept (the store's runs/ folder): set once by the server. */
@@ -51,7 +52,7 @@ export interface Proc {
 
 /** Start `bin args` detached in `cwd`, `input` as its stdin. */
 export function launch(id: string, bin: string, args: string[], cwd: string, input: string, rec: Omit<RunRecord, 'id' | 'pid' | 'cwd' | 'started'>): Proc {
-  if (!dir) throw new Error('no runs folder')
+  if (!dir) setRunsDir(join(tmpdir(), `prompt-tree-runs-${process.getuid?.() ?? 0}`))   // (no server: tests, one-off runs)
   const p = (x: string) => join(dir, `${id}.${x}`)
   writeFileSync(p('in'), input, { mode: 0o600 })
   writeFileSync(p('out'), '', { mode: 0o600 })

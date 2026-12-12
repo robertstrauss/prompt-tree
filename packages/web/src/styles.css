@@ -1110,3 +1110,16 @@ body.dragging-ui, body.dragging-ui * { user-select: none !important; -webkit-use
 .uring.warm .fill { stroke: #d9822b; }
 .uring.hot .fill { stroke: #d64545; }
 .uring.none .track { stroke-dasharray: 2 2; }
+
+/* Work: the columns on screen, atop the file list, each with how it stands */
+.onscreen { padding: 2px 6px 6px; border-bottom: 1px solid #e6e3dc; margin-bottom: 4px; max-height: 40%; overflow-y: auto; flex-shrink: 0; }
+.oshead { font-size: 11px; color: #8a867e; text-transform: uppercase; letter-spacing: .04em; padding: 4px 8px 2px; }
+.osrow { padding: 4px 8px; }
+.osrow .lt { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.ostitle { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cstate { flex: 0 0 auto; width: 9px; height: 9px; border-radius: 50%; box-sizing: border-box; border: 1.5px solid #a9a59c; }
+.cstate.new { background: #2f7de1; border-color: #2f7de1; }
+.cstate.running { border-color: #d9d5cc; border-top-color: #c27a17; border-right-color: #c27a17; animation: cspin .9s linear infinite; }
+.osrow.on .cstate.idle { border-color: #ffffffaa; }
+@keyframes cspin { to { transform: rotate(360deg); } }
+.dark .onscreen { border-bottom-color: #3a3833; }

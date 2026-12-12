@@ -824,6 +824,16 @@ inserting and the document kind all go through it; a new file kind (notebooks, �
   Otherwise 401 and a sign-in page; failed tries are slowed; secrets compared in constant time. Every
   request must name this machine as its host (DNS rebinding); pages can't be framed; no referrer.
   (`auth.ts`, `test/auth.test.ts`.)
+- **Turns outlive the server** (`detach.ts`): an agent's turn runs detached through `/bin/sh`, its
+  output, errors and exit code going to `<store>/runs/<id>.*`; the server follows the output file, and at
+  start takes up every turn without an exit code. Stopping the server lists the turns still running.
+- **Syncing two ways**: pages hear changes on `/api/events` and also ask `/api/changes?v&boot` every 10 s
+  (and on focus, waking, coming online); a new server start or a version gap reads everything again. A
+  run's stream that reconnects skips the events it already had. Sessions are read on change (watcher),
+  every 5 s (sweep), and every 1–1.5 s while a turn of this server runs.
+- **On screen** (Work, atop the file list): the canvas's columns; chats and shells get a circle: idle,
+  running (`/api/activity`: a run here, a Codex turn open, or another agent's session ending in a prompt
+  or tool call), new message (newer than when last opened or picked). Click: focus.
 - **Effort and usage beside the model**: an effort menu for models that take one (Claude Code
   `--effort` low…max; Codex `model_reasoning_effort`, each model's own levels and default from its cache;
   the Anthropic API `output_config.effort`), kept per model in the browser and sent with each prompt. Two
