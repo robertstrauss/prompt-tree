@@ -37,6 +37,8 @@ export interface Run {
   proc?: Proc
   /** What it answers (for a page opened, or reloaded, while it runs: it shows it and follows it). */
   info?: { tree: string; node: string; prompt: string; model: string; started: string }
+  /** Codex/Gemini: its chat, once its session has been read in. */
+  tree?: string
   emit: (line: string) => void
   /** The last event, { type: 'pt_done', ...end }; the run is kept a while for late listeners. */
   finish: (end: { code: number | null; turn?: string; error?: string }) => void

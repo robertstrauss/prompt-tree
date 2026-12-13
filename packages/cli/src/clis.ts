@@ -8,12 +8,14 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { codex as cx, gemini as gm } from '../../core/src/mod.ts'
 import { newRun, type ModelInfo, type Run } from './agent.ts'
 import { launch, type Proc, type RunRecord } from './detach.ts'
 
 export type Cli = 'codex' | 'gemini'
 export const cliOf = (model: string): Cli | null => (model.startsWith('codex/') ? 'codex' : model.startsWith('gemini/') ? 'gemini' : null)
+const BRIDGE = fileURLToPath(new URL('./codexbridge.ts', import.meta.url))
 const modelArg = (model: string) => { const m = model.replace(/^\w+\//, ''); return m && m !== 'default' ? ['-m', m] : [] }
 
 let help: Record<string, string> = {}
@@ -39,8 +41,17 @@ const asst = (content: unknown[]) => JSON.stringify({ type: 'assistant', message
 const done = (id: string, error = false) => JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, is_error: error }] } })
 
 /** Codex `exec --json` events, as Claude Code's. */
+const seen = new Set<string>()                        // (items whose text has begun: a block opened for each)
+const block = (id: string, type: 'text' | 'thinking') => {
+  if (seen.has(id)) return []
+  seen.add(id); if (seen.size > 2000) seen.clear()
+  return [JSON.stringify({ type: 'stream_event', event: { type: 'content_block_start', content_block: { type } } })]
+}
 function codexEvent(e: any): string[] {
   const it = e.item ?? {}
+  // the text as it is written (the bridge's; exec gives none): as Claude Code's partial messages
+  if (e.type === 'item.delta' && e.delta) return [...block(e.item_id, 'text'), JSON.stringify({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: e.delta } } })]
+  if (e.type === 'item.reasoning_delta' && e.delta) return [...block(e.item_id, 'thinking'), JSON.stringify({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'thinking_delta', thinking: e.delta } } })]
   if (e.type === 'item.started') {
     if (it.type === 'command_execution') return [asst([{ type: 'tool_use', id: it.id, name: 'Bash', input: { command: it.command } }])]
     if (it.type === 'mcp_tool_call') return [asst([{ type: 'tool_use', id: it.id, name: `${it.server}.${it.tool}`, input: it.arguments ?? {} }])]
@@ -87,15 +98,18 @@ export function startCliRun(r: CliReq, hooks: CliHooks): Run {
   const t0 = Date.now()
   let args: string[]
   const g = r.cli === 'gemini' ? geminiCan() : { resume: false, json: false }
-  if (r.cli === 'codex') {
-    const common = ['--json', '--skip-git-repo-check', ...modelArg(r.model), ...(r.effort && /^[a-z]+$/.test(r.effort) ? ['-c', `model_reasoning_effort="${r.effort}"`] : [])]
-    args = r.session ? ['exec', r.fork ? 'fork' : 'resume', ...common, r.session, '-'] : ['exec', ...common, '-']
+  let bin: string = r.cli
+  if (r.cli === 'codex') {                            // through its app server, for the text as it comes (codexbridge.ts)
+    const model = modelArg(r.model)[1]
+    bin = process.execPath
+    args = ['--disable-warning=ExperimentalWarning', BRIDGE, JSON.stringify({ bin: 'codex', cwd, ...(r.session ? { session: r.session } : {}), ...(r.fork ? { fork: true } : {}),
+      ...(model ? { model } : {}), ...(r.effort ? { effort: r.effort } : {}) })]
   } else {
     args = [...modelArg(r.model), ...(g.json ? ['--output-format', 'stream-json'] : []), ...(r.session && g.resume ? ['--resume', r.session] : [])]
   }
   run.emit(JSON.stringify({ type: 'pt_start', model: r.model, cwd }))
   // detached: it keeps going (and writing its session) if the server stops; see detach.ts
-  const proc = launch(run.id, r.cli, args, cwd, r.text, { kind: r.cli, ...(r.session ? { session: r.session } : {}), ...(r.fork ? { fork: true } : {}), ...r.rec })
+  const proc = launch(run.id, bin, args, cwd, r.text, { kind: r.cli, ...(r.session ? { session: r.session } : {}), ...(r.fork ? { fork: true } : {}), ...r.rec })
   followCli(run, proc, hooks, t0, !g.json && r.cli === 'gemini')
   return run
 }
@@ -123,7 +137,7 @@ export function followCli(run: Run, proc: Proc, hooks: CliHooks, t0 = Date.parse
     if (e.type === 'init' && e.session_id) thread = e.session_id                 // Gemini
     for (const x of cli === 'codex' ? codexEvent(e) : geminiEvent(e, gtext)) run.emit(x)
   })
-  const sync = () => { const f = find(); return f ? hooks.sync(cli, f) : undefined }
+  const sync = () => { const f = find(), t = f ? hooks.sync(cli, f) : undefined; if (t) run.tree = t.split('/')[0]; return t }
   const tick = setInterval(() => { try { sync() } catch { /* mid-write */ } }, 1000)
   proc.onExit(code => {
     if (run.done) return

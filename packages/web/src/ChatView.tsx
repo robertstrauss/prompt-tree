@@ -38,6 +38,24 @@ const ZOOM_KEY = 'pt.chatZoom'
 interface Queued { text: string; models: string[]; branch: boolean }
 const handoff = new Map<string, Queued[]>()
 /** A column `V` wide in a view `W` wide stays on screen: inside it when it fits, else covering it. */
+/** Where a column `V` wide (with `extra` of notes beside it) sits when nothing calls for panning:
+ *  centred (with its notes when both fit beside the minimap); in a narrow window, using the space on the
+ *  left down to a narrow gutter. */
+function centred(V: number, extra: number, W: number, railW: number) {
+  const E = V + extra
+  return E + GUTTER + railW + 16 <= W ? Math.max(GUTTER, Math.min((W - E) / 2, W - railW - 16 - E))
+    : V + GUTTER + railW + 16 <= W ? Math.max(GUTTER, Math.min((W - V) / 2, W - railW - 16 - V))
+    : V + GUTTER + 16 <= W ? GUTTER + (W - GUTTER - 16 - V) / 2 : clampLeft((W - V) / 2, V, W)
+}
+/** The column's left edge: centred while all that is shown (the text, and notes in view) fits between the
+ *  screen's left edge and the minimap; else wherever it was put, but only as far as brings one edge in
+ *  (the left inside the screen, or the right clear of the minimap). */
+function placeLeft(left: number | null, V: number, extra: number, notes: boolean, W: number, railW: number) {
+  const span = V + (notes ? extra : 0), lo = 16, hi = W - (railW ? railW + 8 : 0) - 16
+  const c = centred(V, extra, W, railW)
+  if (left === null || span <= hi - lo) return c
+  return Math.max(Math.min(hi - span, c), Math.min(Math.max(lo, c), left))   // (its resting place within reach)
+}
 function clampLeft(l: number, V: number, W: number) {
   return V <= W - 32 ? Math.max(16, Math.min(W - V - 16, l)) : Math.max(W - V - 16, Math.min(16, l))
 }
@@ -332,7 +350,7 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
       else if (i < lastIdx) {                          // nothing came of a branch: its prompt goes back into its field
         drafts.save(key, key, [text, ...q.map(x => x.text)].join('\n\n'), models[0])
         setQueued([]); setCut(null); setOpened(o => new Set(o).add(key))
-      } else if (!q.length) drafts.save(key, key, text, models[0])   // at the end: the error stays shown, the prompt back in the field
+      } else if (!q.length) { drafts.save(key, key, text, models[0]); setComposerGen(n => n + 1) }   // at the end: the error stays shown, the prompt back in the field
     }
     const ids = await Promise.all(models.map((model, k) => sendPrompt({ tree: node.tree, node: node.id, text, model, branch: branch || k > 0 })
       .catch(e => { setPending(p => p && { ...p, runs: p.runs.map((r, j) => (j === k ? { ...r, error: (e as Error).message, done: true } : r)) }); finished(); return null })))
@@ -365,10 +383,12 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
     const trees = new Set(nodes.map(n => n.tree).filter(Boolean))
     fetch('/api/live').then(r => r.json()).then((r: { runs: { id: string; tree: string; prompt: string; model: string }[] }) => {
       const mine = r.runs.filter(x => trees.has(x.tree))
-      if (!mine.length) return
+      // none (yet: a new chat's run is labelled with it once its session is read in): asked again when the
+      // chat next changes, as it does while an agent writes to it
+      if (!mine.length) { attached.current = false; return }
       setPending({ after: bubbles.length - 1, prompt: mine[0].prompt, runs: mine.map(x => ({ model: x.model, live: liveInit() })) })
       mine.forEach((x, k) => watch(x.id, k, (t, err) => { if (!err) settle(t) }))
-    }).catch(() => {})
+    }).catch(() => { attached.current = false })
   }, [nodes])   // eslint-disable-line react-hooks/exhaustive-deps
 
   // a new chat's first prompt: a chat of its own in the folder (one per model, if sent to several; the
@@ -398,7 +418,12 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
         if (e.type === 'result' && e.is_error) upd(k, r => ({ ...r, error: String(e.result ?? 'the agent reported an error') }))
         else if (e.type === 'pt_done') {
           upd(k, r => ({ ...r, done: true, error: e.error ?? (e.turn ? r.error : r.error ?? 'nothing was written'), turn: e.turn }))
-          if (e.turn && !e.error && !opened) { opened = true; onSent(e.turn) }
+          if (e.turn && !e.error && !opened) {
+            opened = true
+            const q = queuedRef.current                  // (prompts sent while it ran: the opened chat sends them)
+            if (q.length) { handoff.set(e.turn, q); setQueued([]) }
+            onSent(e.turn)
+          }
         } else upd(k, r => ({ ...r, live: liveStep(r.live, e) }))
       })))
     } catch (e) { upd(0, r => ({ ...r, error: (e as Error).message, done: true })) }
@@ -593,15 +618,13 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
   // centred with its notes when both fit beside the minimap; else the column alone as before (zooming
   // out or panning brings the notes in)
   const E = V + extra
-  const defLeft = E + GUTTER + railW + 16 <= W ? Math.max(GUTTER, Math.min((W - E) / 2, W - railW - 16 - E))
-    : V + GUTTER + railW + 16 <= W ? Math.max(GUTTER, Math.min((W - V) / 2, W - railW - 16 - V))
-    : V + GUTTER + 16 <= W ? GUTTER + (W - GUTTER - 16 - V) / 2 : clampLeft((W - V) / 2, V, W)
-  const colLeft = zoom.left ?? defLeft
+  const defLeft = centred(V, extra, W, railW)
   // reaching the minimap: it goes on top. The column always counts; a note only while it is on screen
   // under where the minimap is (one many pages away is no reason to hide it)
   const [noteAt, setNoteAt] = useState<{ id: string; top: number; anchor: number }[]>([])    // sticky notes, placed
   const [noteUnder, setNoteUnder] = useState(false)
   const [notesInView, setNotesInView] = useState(false)     // any note beside the text on screen (top to bottom)
+  const colLeft = W > 0 ? placeLeft(zoom.left, V, extra, notesInView, W, railW) : defLeft
   const overRail = W > 0 && (colLeft + V > W - railW - 8 || (noteUnder && colLeft + E > W - railW - 8))
   useEffect(() => {
     const sc = scroller.current
@@ -620,7 +643,7 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
     return () => { sc.removeEventListener('scroll', on); cancelAnimationFrame(raf) }
   }, [extra, railW, noteAt, zoom, W])
   // (full screen and a half of a split are the same view: everything here is for both)
-  const geom = useRef({ full: false, base, zMin, defLeft, W, extra, rail: railW, notes: false }); geom.current = { full: W > 0, base, zMin, defLeft, W, extra, rail: railW, notes: notesInView }
+  const geom = useRef({ full: false, base, zMin, defLeft, left: colLeft, W, extra, rail: railW, notes: false }); geom.current = { full: W > 0, base, zMin, defLeft, left: colLeft, W, extra, rail: railW, notes: notesInView }
   const zoomRef = useRef(zoom); zoomRef.current = zoom
   // During a gesture the content is only transformed (visual position = t + s·layout position), which
   // the compositor does without layout or a render; a pause commits it as a real zoom, once.
@@ -701,23 +724,16 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
       const k = e.deltaMode ? 16 : 1, dx = e.deltaX * k, dy = e.deltaY * k
       const G = geom.current, s = scroller.current, c = content.current
       const C = zoomRef.current, L = gesture.current
-      const Z = L ? { z: L.z0 * L.s, left: L.tx + L.s * L.l0 } : { z: C.z, left: C.left ?? G.defLeft }
+      const Z = L ? { z: L.z0 * L.s, left: L.tx + L.s * L.l0 } : { z: Math.max(G.zMin, C.z), left: G.left }
       // move the content by an affine step; a pause commits it
       const step = (r: number, vx: number, vy: number, dx = 0) => {
         const px = e.clientX, py = e.clientY
         if (!s || !c) return
-        const l = gesture.current ?? (gesture.current = { s: 1, tx: 0, ty: 0, z0: C.z, l0: C.left ?? G.defLeft, timer: 0, px: 0, py: 0 })
-        const was = l.tx
+        const l = gesture.current ?? (gesture.current = { s: 1, tx: 0, ty: 0, z0: Math.max(G.zMin, C.z), l0: G.left, timer: 0, px: 0, py: 0 })
         l.s *= r; l.tx = vx * (1 - r) + r * l.tx - dx; l.ty = vy * (1 - r) + r * l.ty
-        if (dx && r === 1) {
-          // sideways: only as far as brings the edge of what is on screen (the text, and the notes beside
-          // it when any are in view) inside the screen, short of the minimap; all of it in: no sideways move
-          const span = G.base * l.z0 * l.s + (G.notes ? G.extra : 0), lo = 16, hi = G.W - (G.rail ? G.rail + 8 : 0) - 16
-          const left = l.tx + l.s * l.l0, wasLeft = was + l.s * l.l0
-          const inside = (x: number) => x >= lo - 0.5 && x + span <= hi + 0.5
-          l.tx = (span <= hi - lo ? (inside(wasLeft) ? wasLeft : Math.max(lo, Math.min(hi - span, left)))
-            : Math.max(hi - span, Math.min(lo, left))) - l.s * l.l0
-        } else l.tx = clampLeft(l.tx + l.s * l.l0, G.base * l.z0 * l.s + G.extra, G.W) - l.s * l.l0
+        // sideways, or zooming around the pointer: centred while all of it fits beside the minimap; else
+        // panned only as far as brings an edge in (placeLeft)
+        l.tx = placeLeft(l.tx + l.s * l.l0, G.base * l.z0 * l.s, G.extra, G.notes, G.W, G.rail) - l.s * l.l0
         c.style.transformOrigin = '0 0'; c.style.willChange = 'transform'
         c.style.transform = `translate(${l.tx}px,${l.ty}px) scale(${l.s})`
         const bar = barRef.current
@@ -1205,9 +1221,6 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
                 {r.error && <div className="err">{r.error}</div>}
               </div>)}</div>
             </div>}
-            {fresh && !pending && <div className="composer-slot end fresh">
-              <Composer draftKey={fresh.key} defaultModel={fresh.doc ? EDITOR : undefined} atEnd fresh autoFocus onSend={(t, m) => startNew(t, m)} />
-            </div>}
             {working && !pending && bubbles.length > 0 && <div className="live-status working agent-working">
               <span className="typing"><span /><span /><span /></span>
               Codex is {working.what}{working.since ? ` · ${Math.max(0, Math.round((Date.now() - Date.parse(working.since)) / 1000))} s` : ''}
@@ -1228,6 +1241,13 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
                   drafts.save(dk, dk, had ? `${had}\n\n${q.text}` : q.text, q.models[0]); setComposerGen(n => n + 1)
                 }}>×</button></div>
               <div className={`msg user${q.models[0] === 'shell' ? ' shell' : ''}`}>{q.models[0] === 'shell' ? <pre>$ {q.text}</pre> : <Md text={q.text} />}</div></div>)}
+            {fresh && <div className="composer-slot end fresh">
+              {/* always here: while the first turn runs, what is sent waits for it (then goes to the new chat) */}
+              <Composer key={composerGen} draftKey={fresh.key} defaultModel={fresh.doc ? EDITOR : undefined} atEnd fresh autoFocus onSend={(t, m) => {
+                if (pending && !failed) { setQueued(q => [...q, { text: t, models: m.slice(0, 1), branch: false }]); drafts.remove(fresh.key); setComposerGen(n => n + 1); return }
+                setPending(null); startNew(t, m)
+              }} />
+            </div>}
             {nodes && bubbles.length > 0 && <div className="composer-slot end">
               <Composer key={composerGen} draftKey={bubbles[lastIdx].turn?.id ?? bubbles[lastIdx].key} defaultModel={doc ? EDITOR : modelOf(bubbles[lastIdx])} atEnd autoFocus={compose} forceBranch={forking}
                 lang={docLang} at={atOf(lastIdx)} history={shellHist}
@@ -1239,6 +1259,8 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
                   }
                   setPending(null)                           // (a failed one's error gives way to the new prompt)
                   send(lastIdx, t, m, br || !!forking)
+                  // the field stays, emptied (the prompt is shown above it; back in it if the send fails)
+                  drafts.remove(bubbles[lastIdx].turn?.id ?? bubbles[lastIdx].key); setComposerGen(n => n + 1)
                 }} />
             </div>}
           </div>

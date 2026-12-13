@@ -833,8 +833,19 @@ inserting and the document kind all go through it; a new file kind (notebooks, Â
   this computer and aren't listed.
 - **Streaming**: a run's events reach the page a frame at a time (or every 50 ms when frames are held
   back), and a reply being written is drawn in blocks cut at blank lines outside code and display math
-  (`mdblocks.ts`), so only the last block is parsed again as text arrives. Codex's `exec --json` gives a
-  message only when it is finished, so Codex replies still arrive whole.
+  (`mdblocks.ts`), so only the last block is parsed again as text arrives.
+- **Codex turns** run through `codex app-server` (`codexbridge.ts`, detached like any turn; the installed CLI
+  and its own sign-in), whose deltas give the text as it is written; its lines are `exec --json`'s, plus
+  `item.delta`. A Codex without the app server falls back to `codex exec --json` (whole messages).
+- **Following a run after a reload**: a new chat's run is labelled with its chat once its session is first
+  read in (also after a restart), so `/api/live` names it and a page opened mid-turn follows its stream.
+- **Prompt fields never go**: the field at a chat's end stays while a turn runs, emptied on send (the
+  prompt goes back into it if the send fails); a new chat's field stays while its first turn runs, and what
+  is sent then is queued for the chat once it opens.
+- **Column placement**: the chat/document column stays centred (as it rests) while all that is shown, the
+  text and notes in view, fits between the screen's left edge and the minimap, whatever the pointer does
+  while zooming; once it doesn't, sideways scrolling and zooming move it only as far as brings an edge in
+  (the left inside the screen, or the right clear of the minimap).
 - **Zen**: the backdrop is white (black in dark mode); an agent's reply cards take that colour with no
   edge, as do documents, and PDF pages in dark Zen are fully inverted (white paper â†’ black).
 - **Bug reports**: a bug icon at the canvas's bottom right (not in Zen) opens GitHub's new-issue page

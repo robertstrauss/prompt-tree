@@ -238,6 +238,21 @@ export function serve(store: Store, port = 4777) {
   }
   // turns begun before this server started (it was stopped while they ran: they kept going, detached):
   // followed again from their output files, so pages see them, their sessions sync, and they end here
+  /** A new chat's run, labelled with its chat once that exists (its session first read in), so a page
+   *  opened or reloaded mid-turn finds it and follows it (the run's text as it comes), as for a send. */
+  const labelWhenKnown = (run: agent.Run, base: { prompt: string; model: string; started: string }, treeOf: () => string | undefined) => {
+    if (run.info?.tree) return
+    run.info = { tree: '', node: '', prompt: base.prompt, model: base.model, started: base.started }
+    const iv = setInterval(() => {
+      if (run.done) return clearInterval(iv)
+      const t = treeOf()
+      if (!t || !store.hasTree(t)) return
+      clearInterval(iv)
+      run.info = { ...run.info!, tree: t }
+      detach.annotate(run.id, { info: run.info })
+    }, 1000)
+    iv.unref()
+  }
   const reattach = () => {
     for (const rec of detach.unfinished()) {
       if (agent.runs.has(rec.id)) continue
@@ -260,9 +275,11 @@ export function serve(store: Store, port = 4777) {
           return file
         }, sync)
         if (rec.title) titleWhenDone(run, () => run.file ? claudeCode.treeIdFor(run.file) : undefined)
+        if (rec.info && !rec.info.tree) labelWhenKnown(run, rec.info, () => run.file ? claudeCode.treeIdFor(run.file) : undefined)
       } else {
         clis.followCli(run, proc, { sync: syncCli(rec.seeded, rec.cwd) })
         if (rec.title) titleWhenDone(run, turn => turn?.split('/')[0])
+        if (rec.info && !rec.info.tree) labelWhenKnown(run, rec.info, () => run.tree)
       }
       console.log(`prompt-tree: following a turn begun before this start (${rec.kind}${rec.info ? `: ${rec.info.prompt.slice(0, 50)}` : ''})`)
     }
@@ -376,13 +393,17 @@ export function serve(store: Store, port = 4777) {
             if (!text.trim() && !content) throw new Error('empty prompt')
             const turnOf = (t: string, id: string) => { get(t); return currentGraph().turnAt(t, id) }
             if (clis.cliOf(model)) {                          // Codex or Gemini: a new session of theirs there
-              const run = clis.startCliRun({ cli: clis.cliOf(model)!, model, cwd, text, effort: eff, rec: { title: true } }, { sync: syncCli(undefined, cwd) })
+              const base = { tree: '', node: '', prompt: text, model, started: new Date().toISOString() }
+              const run = clis.startCliRun({ cli: clis.cliOf(model)!, model, cwd, text, effort: eff, rec: { title: true, info: base } }, { sync: syncCli(undefined, cwd) })
               titleWhenDone(run, turn => turn?.split('/')[0])
+              labelWhenKnown(run, base, () => run.tree)
               return json(res, { run: run.id })
             }
             if (!modes.isMode(model) && !anthropic.isAnthropic(model) && !local.isLocal(model)) {   // Claude Code: a new session there
-              const run = agent.startSeededRun({ prompt: text, cwd, model, render: !!b.render, effort: eff, rec: { title: true } }, sync, file => { claudeCode.importClaudeCode(store, file); ownSession(file) })
+              const base = { tree: '', node: '', prompt: text, model, started: new Date().toISOString() }
+              const run = agent.startSeededRun({ prompt: text, cwd, model, render: !!b.render, effort: eff, rec: { title: true, info: base } }, sync, file => { claudeCode.importClaudeCode(store, file); ownSession(file) })
               titleWhenDone(run, () => run.file ? claudeCode.treeIdFor(run.file) : undefined)
+              labelWhenKnown(run, base, () => run.file ? claudeCode.treeIdFor(run.file) : undefined)
               return json(res, { run: run.id })
             }
             const ts = new Date().toISOString(), tid = `pt_${ulid(ts)}`
