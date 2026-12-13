@@ -21,7 +21,7 @@ export function LiveView({ l, done, compact }: { l: Live; done?: boolean; compac
           <span className="v">{toolVerb(s.name)}</span> <span className="a">{s.arg}</span></div>)}
         {l.steps.filter(s => s.name !== 'TodoWrite').length > 6 && <div className="step more">{l.steps.length - 6} earlier steps</div>}
       </div>}
-      {text && <div className="msg assistant"><Md text={text} agent /></div>}
+      {text && <div className="msg assistant"><Md text={text} agent streaming={!done} /></div>}
       {/* not done: always a line saying so, and what it is doing (until it ends) */}
       {!done && <div className="live-status working"><span className="typing"><span /><span /><span /></span>
         {l.thinkingNow ? 'Thinking' : status ?? (text ? 'Writing' : 'Working')}</div>}

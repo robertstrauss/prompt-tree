@@ -98,7 +98,10 @@ const HAND = `
 html.dark { --bg: #121214; color-scheme: dark; }
 html.dark .pdfpage canvas, html.dark img.pdfthumb { filter: invert(.92) hue-rotate(180deg); }
 html.dark img.pdfthumb { background: transparent; }
-html.dark .app.zen .chatview.full { background: #000; }
+html.dark .app.zen .chatview.full, html.dark .app.zen .chatview.half { background: #000; }
+/* zen: replies and documents black, as the backdrop; pages fully inverted (white paper → black) */
+html.dark .app.zen .chatview .bpart:not(.prompt):not(.bare), html.dark .app.zen .chatview .bpart.page .pdfpage { background: #000; border-color: transparent; }
+html.dark .app.zen .chatview .pdfpage canvas { filter: invert(1) hue-rotate(180deg); }
 /* previews sit back: darker than the card, a faint edge */
 html.dark .card .cvis, html.dark .vimg, html.dark .rvis, html.dark .gitem .cvis { background: #111113; border-color: rgba(255,255,255,.05); }
 `

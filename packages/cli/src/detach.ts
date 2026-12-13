@@ -102,7 +102,7 @@ export function follow(rec: RunRecord): Proc {
     // (marked so, -1, so it isn't taken up again at the next start)
     if (!alive(rec.pid) && ++gone > 4) { try { writeFileSync(p('code'), '-1\n') } catch { /* read-only */ } end(null) }
   }
-  const iv = setInterval(check, 120)
+  const iv = setInterval(check, 50)            // (a stat a tick: text shows as it's written)
   // (lines are delivered from the start once someone listens: the first listener is added right away)
   return {
     rec,

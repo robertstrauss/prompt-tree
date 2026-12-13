@@ -645,7 +645,13 @@ span.src-el > .src-bar { top: -24px; right: auto; left: 0; }
 .app.zen:not(.peek) .topbar { transform: translateY(-70px); opacity: 0; pointer-events: none; }
 .app.zen:not(.peek) .topbar > * { pointer-events: none; }
 .chatview { transition: background-color .4s; }
-.app.zen .chatview.full, .app.zen .chatview.half { background-color: #e6e4de; }
+.app.zen .chatview.full, .app.zen .chatview.half { background-color: #fff; }
+/* zen: an agent's replies are the page itself (white on white; black on black in dark), no card edge;
+   prompts keep their tint, and documents lose their frame */
+.app.zen .chatview .bpart:not(.prompt):not(.bare) { background: #fff; border-color: transparent; box-shadow: none; }
+.app.zen .chatview .bpart.page, .app.zen .chatview .bpart.page .pdfpage { border-color: transparent; box-shadow: none; border-radius: 0; }
+.app.zen .chatview .bubble.current > .bpart:not(.prompt):last-of-type { animation-name: cur-fade-zen; }
+@keyframes cur-fade-zen { to { border-color: transparent; box-shadow: 0 0 0 2px rgba(47,111,222,0); } }
 .chatview.zen .chat-wires path, .chatview.zen .chat-wires circle, .chatview.zen .blabel { opacity: 0; transition: opacity .3s; pointer-events: none; }
 .chatview.zen .chat-wires .wire.tether.on { opacity: 1; }
 .chatview .chat-wires path, .chatview .chat-wires circle { transition: opacity .3s; }
@@ -1149,3 +1155,8 @@ body.dragging-ui, body.dragging-ui * { user-select: none !important; -webkit-use
 .lpn { margin-left: auto; font-size: 10px; color: var(--muted); padding-left: 6px; }
 .lpages { padding-left: 22px; }
 .lpage .lic { color: #6a5acd; }
+
+/* the bug report button: just the icon, over the canvas at the bottom right */
+.bugbtn { position: absolute; right: 14px; bottom: 12px; z-index: 6; border: 0; background: none; padding: 4px; color: var(--muted); opacity: .55; cursor: pointer; line-height: 0; }
+.bugbtn:hover { opacity: 1; color: var(--ink); }
+.bugbtn:disabled { cursor: progress; }

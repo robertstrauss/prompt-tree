@@ -2,7 +2,7 @@
 import { execFileSync, spawn } from 'node:child_process'
 import { createServer, type ServerResponse } from 'node:http'
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync } from 'node:fs'
-import { homedir } from 'node:os'
+import { homedir, release as osRelease } from 'node:os'
 import { dirname, extname, isAbsolute, join, normalize, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { gzipSync } from 'node:zlib'
@@ -96,6 +96,7 @@ export function serve(store: Store, port = 4777) {
   // { v, trees }, and re-read what they show of those trees
   const listeners = new Set<ServerResponse>()
   let version = 0, flushT: NodeJS.Timeout | undefined
+  let about: Record<string, unknown> | undefined          // (versions: read once)
   const dirty = new Set<string>()
   // the same, kept a while, for pages that check by asking (/api/changes) besides listening: a message
   // the stream lost (a sleeping laptop, a proxy) is found by the next check. `boot` names this start
@@ -927,6 +928,21 @@ export function serve(store: Store, port = 4777) {
         // its height, told to the page holding the frame (which sizes it, or shows a long one as a link)
         return res.end(html + `<script>(() => { const tell = () => parent.postMessage({ ptWidgetH: Math.max(document.documentElement.scrollHeight, document.body ? document.body.getBoundingClientRect().bottom + 12 : 0) }, '*')
 addEventListener('load', tell); new ResizeObserver(tell).observe(document.documentElement) })()</script>`)
+      }
+      if (p === '/api/about') {                      // for a bug report: versions and counts, nothing of the user's
+        about ??= (() => {
+          const ver = (bin: string, args = ['--version']) => { try { return execFileSync(bin, args, { encoding: 'utf8', timeout: 4000, stdio: ['ignore', 'pipe', 'ignore'] }).trim().split('\n')[0].slice(0, 80) } catch { return 'not found' } }
+          const repo = fileURLToPath(new URL('../../../', import.meta.url))
+          const git = (a: string[]) => { try { return execFileSync('git', ['-C', repo, ...a], { encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'] }).trim() } catch { return '' } }
+          return {
+            commit: git(['rev-parse', '--short', 'HEAD']) || 'unknown', dirty: !!git(['status', '--porcelain', '--untracked-files=no']),
+            node: process.version, os: `${process.platform} ${osRelease()} ${process.arch}`,
+            claude: ver(process.env.PT_CLAUDE ?? 'claude'), codex: ver('codex'), gemini: ver('gemini'),
+          }
+        })()
+        const kinds: Record<string, number> = {}
+        for (const id of store.treeIds()) { const k = get(id).tree.info?.adapter ?? 'other'; kinds[String(k)] = (kinds[String(k)] ?? 0) + 1 }
+        return json(res, { ...about, uptime_min: Math.round(process.uptime() / 60), trees: kinds, runs_here: agent.runs.size, detached_running: detach.running().length })
       }
       if (p === '/api/visuals') {                    // the widgets and artifacts a conversation made, newest first
         const id = String(url.searchParams.get('tree') ?? '')

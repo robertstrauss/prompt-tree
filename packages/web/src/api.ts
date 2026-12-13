@@ -123,6 +123,12 @@ export const setEffortFor = (model: string, e: string) => {
   if (e) all[model] = e; else delete all[model]
   localStorage.setItem(EFFORT_KEY, JSON.stringify(all))
 }
+/** Versions and counts, for a bug report. */
+export async function getAbout(): Promise<Record<string, unknown>> {
+  const r = await get('/api/about')
+  if (!r.ok) throw await failure(r, 'about')
+  return r.json()
+}
 export async function getAgents(): Promise<Agent[]> {
   const r = await get('/api/agents')
   if (!r.ok) throw await failure(r, 'agents')
@@ -154,11 +160,17 @@ export function runEvents(id: string, on: (e: any) => void): () => void {
   // run's events from its start again, so the ones already had are skipped
   const es = new EventSource(`/api/run/${id}`)
   let seen = 0, at = 0
+  // handed on a frame at a time: each event set alone would draw the chat again (dozens a second),
+  // and once a drawing takes longer than the gap between events they pile up and come out in bursts
+  // (the next frame, or 50 ms if frames are held back: a hidden or throttled page gets none)
+  let queue: any[] = [], frame = 0, timer = 0
+  const flush = () => { cancelAnimationFrame(frame); clearTimeout(timer); frame = timer = 0; const q = queue; queue = []; for (const e of q) on(e) }
+  const later = () => { if (!timer) { frame = requestAnimationFrame(flush); timer = window.setTimeout(flush, 50) } }
   es.onopen = () => { at = 0 }
   es.onmessage = m => {
     if (++at <= seen) return
     seen = at
-    try { const e = JSON.parse(m.data); on(e); if (e.type === 'pt_done') es.close() } catch { /* skip */ }
+    try { const e = JSON.parse(m.data); queue.push(e); if (e.type === 'pt_done') { es.close(); flush() } else later() } catch { /* skip */ }
   }
   // given up on (the server no longer has the run): what it wrote is in the store; the chat reads that
   es.onerror = () => { if (es.readyState === EventSource.CLOSED) on({ type: 'pt_done', lost: true }) }

@@ -8,6 +8,7 @@ import { pageTexts } from './pdf.tsx'
 import { CARD, prepare, type Item, type Search } from './prepare.ts'
 import { KINDS, LABELS, useSettings } from './settings.ts'
 import { setDark } from './dark.ts'
+import { BugButton } from './BugButton.tsx'
 import { useDrafts } from './drafts.ts'
 import { oneLine } from '../../core/src/turns.ts'
 import { commonDir, dirTree, within } from './dirtree.ts'
@@ -796,6 +797,7 @@ export function App() {
         {open?.mode === 'full' && chat}
         {keysOpen && <KeysDialog onClose={() => setKeysOpen(false)} />}
         <PageViewer />
+        <BugButton hidden={zenOn} ctx={{ mode: wmode, view, dark: !!settings.dark, zen: zenOn, open: open?.mode ?? 'none', columns: openList.length, graph: !!graphView }} />
         {pal && <Palette trees={palTrees} last={lastByGroup} home={home} only={pal === 'items' ? 'items' : undefined} commands={commands}
           onTree={id => { if (work && !open) addToCanvas(id); openGroupFull(id) }} onDir={d => { setOpen(null); setSide(null); pickRoot(d) }} onClose={() => setPal(null)} />}
         {diff && <DiffView sha={diff.sha} text={diff.text} onClose={() => setDiff(null)} />}

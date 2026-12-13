@@ -831,6 +831,16 @@ inserting and the document kind all go through it; a new file kind (notebooks, �
   tool's result). The file list puts a ▸ on a chat that made any (`GraphTree.pages`), listing them under
   it (`/api/visuals`); Explore's cards show them as visuals. Artifacts made in claude.ai itself aren't on
   this computer and aren't listed.
+- **Streaming**: a run's events reach the page a frame at a time (or every 50 ms when frames are held
+  back), and a reply being written is drawn in blocks cut at blank lines outside code and display math
+  (`mdblocks.ts`), so only the last block is parsed again as text arrives. Codex's `exec --json` gives a
+  message only when it is finished, so Codex replies still arrive whole.
+- **Zen**: the backdrop is white (black in dark mode); an agent's reply cards take that colour with no
+  edge, as do documents, and PDF pages in dark Zen are fully inverted (white paper → black).
+- **Bug reports**: a bug icon at the canvas's bottom right (not in Zen) opens GitHub's new-issue page
+  filled in with a note on what to add, plus diagnostics: `/api/about` (versions, counts by source),
+  the browser and view, and recent page errors with home folders and secrets cut. Nothing is sent
+  until the user submits it on GitHub.
 - **Icons by the model's maker** (`familyOf`): Codex/GPT → OpenAI, Claude, Gemini, Llama, Mistral, Qwen,
   DeepSeek, Grok; a chat with none of them gets a speech bubble. F and N work in chats and documents too
   (not while typing, nor under a dialog).
