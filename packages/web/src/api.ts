@@ -301,7 +301,9 @@ export const shellComplete = (at: { tree: string; node: string } | undefined, li
 // ---- permissions (perms.ts): an agent's questions, and its settings for a chat's project ----
 export type PermAgent = 'claude' | 'codex' | 'gemini'
 export interface PermConfig { agent: PermAgent; root: string; file: string; exists: boolean; text: string; suggested: string }
-export const answerPerm = (id: string, behavior: 'allow' | 'deny', always = false) => write('POST', '/api/perm/answer', { id, behavior, always })
+/** The page's Stop: the run ends where it is (what it wrote so far is kept, as its session has it). */
+export const stopRun = (run: string) => write('POST', '/api/stop', { run })
+export const answerPerm =(id: string, behavior: 'allow' | 'deny', always = false) => write('POST', '/api/perm/answer', { id, behavior, always })
 export async function getPermConfig(agent: PermAgent, at: { tree: string; node: string }): Promise<PermConfig> {
   const r = await get(`/api/perm/config?agent=${agent}&tree=${encodeURIComponent(at.tree)}&node=${encodeURIComponent(at.node)}`)
   const j = await r.json()

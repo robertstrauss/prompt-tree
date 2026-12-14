@@ -80,8 +80,10 @@ export function startLocalRun(r: LocalReq): Run {
   ;(async () => {
     let text = '', thinking = '', usage: unknown
     try {
+      const ac = new AbortController()
+      run.stop = () => ac.abort()                     // (the page's Stop)
       const res = await fetch(`${ep.base}/chat/completions`, {
-        method: 'POST', headers: { 'content-type': 'application/json', ...auth(ep) },
+        signal: ac.signal, method: 'POST', headers: { 'content-type': 'application/json', ...auth(ep) },
         body: JSON.stringify({ model: name, messages, stream: true, stream_options: { include_usage: true } }),
       })
       if (!res.ok || !res.body) throw new Error(`${ep.name}: ${res.status} ${(await res.text().catch(() => '')).slice(0, 300)}`)

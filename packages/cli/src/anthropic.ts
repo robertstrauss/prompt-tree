@@ -76,6 +76,7 @@ export function startAnthropicRun(r: LocalReq): Run {
     let text = '', thinking = ''
     try {
       const stream = api.beta.messages.stream(params)
+      run.stop = () => stream.abort()                 // (the page's Stop)
       for await (const e of stream) {
         if (e.type !== 'content_block_delta') continue
         if (e.delta.type === 'text_delta') { text += e.delta.text; run.emit(JSON.stringify({ type: 'pt_text', text })) }

@@ -5,8 +5,10 @@ import { lastLine, liveStatus, liveText, toolVerb, type Live } from './livestate
 export * from './livestate.ts'
 
 /** The reply as it comes, in full: thinking (folded to its last line), steps, to-dos, text. */
-export function LiveView({ l, done, compact }: { l: Live; done?: boolean; compact?: boolean }) {
-  const [open, setOpen] = useState(false)
+export function LiveView({ l, done, compact, onStop }: { l: Live; done?: boolean; compact?: boolean
+  /** Stop: the turn ends where it is (what it wrote is kept) */
+  onStop?: () => void }) {
+  const [open, setOpen] = useState(false), [stopping, setStopping] = useState(false)
   const text = liveText(l), status = liveStatus(l)
   return (
     <div className={`live${compact ? ' compact' : ''}`}>
@@ -26,7 +28,9 @@ export function LiveView({ l, done, compact }: { l: Live; done?: boolean; compac
       {!done && l.asks.map(a => <AskCard key={a.id} a={a} />)}
       {/* not done: always a line saying so, and what it is doing (until it ends) */}
       {!done && <div className="live-status working"><span className="typing"><span /><span /><span /></span>
-        {l.queued ? 'Queued: starts when the turn running here ends' : l.asks.length ? 'Waiting for your answer' : l.thinkingNow ? 'Thinking' : status ?? (text ? 'Writing' : 'Working')}</div>}
+        {stopping ? 'Stopping' : l.queued ? 'Queued: starts when the turn running here ends' : l.asks.length ? 'Waiting for your answer' : l.thinkingNow ? 'Thinking' : status ?? (text ? 'Writing' : 'Working')}
+        {onStop && <button className="stop-run" disabled={stopping} title={l.queued ? 'Take it out of the queue' : 'Stop: it ends where it is (what it wrote so far is kept)'}
+          onClick={() => { setStopping(true); onStop() }}>■ Stop</button>}</div>}
     </div>
   )
 }

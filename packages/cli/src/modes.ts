@@ -3,7 +3,7 @@
 // one node, a code block with its output). Both write under the turn they were sent from, like a
 // local model's reply, so they are branches of the tree they came from; with no turn (a new chat),
 // they start a tree of their own.
-import { runIn } from './shell.ts'
+import { interrupt, runIn } from './shell.ts'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { ulid, type Node, type Store } from '../../core/src/mod.ts'
@@ -47,6 +47,7 @@ export function startShell(r: ModeReq): Run {
   const run = newRun('')
   run.emit(JSON.stringify({ type: 'pt_start', model: SHELL, cwd }))
   const t0 = new Date().toISOString()
+  run.stop = () => interrupt(r.tree)                  // (the page's Stop: Ctrl-C)
   // the conversation's own shell: `cd` and `export` carry over to its next command
   runIn(r.tree, cmd, cwd, out => run.emit(JSON.stringify({ type: 'pt_text', text: out.slice(-200_000) }))).then(res => {
     const out = res.out.slice(-200_000)

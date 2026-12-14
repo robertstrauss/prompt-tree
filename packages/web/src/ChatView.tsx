@@ -7,7 +7,7 @@
 import { createPortal } from 'react-dom'
 import { Fragment, createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { group, renderTool, runCalls, type Item } from './grouping.ts'
-import { blobUrl, deleteNode, forgetPaths, getGraph, getPath, insertNode, modelBadge, newChat, makeDir, runEvents, sendPrompt, setSticky, when, type PathNode, type Turn, reveal as revealFile, setTitle, rewriteNode } from './api.ts'
+import { blobUrl, deleteNode, stopRun, forgetPaths, getGraph, getPath, insertNode, modelBadge, newChat, makeDir, runEvents, sendPrompt, setSticky, when, type PathNode, type Turn, reveal as revealFile, setTitle, rewriteNode } from './api.ts'
 import { Composer, EDITOR } from './Composer.tsx'
 import { drafts, useDrafts } from './drafts.ts'
 import type { Block } from '../../core/src/types.ts'
@@ -126,7 +126,7 @@ interface NodeOps {
 const Ops = createContext<NodeOps | null>(null)
 
 /** A prompt on its way: what was sent, and the reply as it streams in. */
-interface Reply { model: string; live: Live; error?: string; done?: boolean; turn?: string }
+interface Reply { model: string; live: Live; error?: string; done?: boolean; turn?: string; run?: string }
 /** A prompt being sent, and its replies as they come: one, or one per model when sent to several. */
 interface Pending { after: number; prompt: string; runs: Reply[]; settle?: string
   /** the turns there were when it was sent: any after them is the run's own, read in as it writes (drawn when it ends, not as an empty space above it) */
@@ -335,6 +335,7 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
   /** Follows run `id` (its events from the start: the server keeps them), as reply `k` of what is pending. */
   const watch = (id: string, k: number, onEnd: (turn: string | undefined, error: string | undefined, lost: boolean) => void) => {
     const upd = (f: (r: Reply) => Reply) => setPending(p => p && { ...p, runs: p.runs.map((r, j) => (j === k ? f(r) : r)) })
+    upd(r => ({ ...r, run: id }))                     // (for its Stop button)
     stopRuns.current.push(runEvents(id, e => {
       if (e.type === 'result' && e.is_error) upd(r => ({ ...r, error: String(e.result ?? 'the agent reported an error') }))
       else if (e.type === 'pt_done') { upd(r => ({ ...r, done: true, error: e.error ?? r.error, turn: e.turn })); onEnd(e.turn, e.error, !!e.lost) }
@@ -1269,7 +1270,9 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
                 <div className={`msg user${pending.runs[0]?.model === 'shell' ? ' shell' : ''}`}>{pending.runs[0]?.model === 'shell' ? <pre>$ {pending.prompt}</pre> : <Md text={pending.prompt} />}</div><CardCopy title="Copy the prompt" get={() => pending.prompt} /></div></div>
               <div className="replies">{pending.runs.map(r => <div key={r.model} className="bubble reply"><div className={`bpart${r.model === 'shell' ? ' bare' : ''}`}>
                 {pending.runs.length > 1 && <div className="bubble-head"><span className={`badge ${modelBadge(r.model)?.hue ?? 'other'}`}>{modelBadge(r.model)?.label ?? r.model}</span></div>}
-                {r.model === 'shell' ? r.live.out.map((o, k) => <div key={k} className="msg shell"><pre>{o}</pre></div>) : !(r.error && r.done && !r.live.out.length && !r.live.partial && !r.live.steps.length) && <LiveView l={r.live} done={r.done || !!r.error} />}
+                {r.model === 'shell' ? r.live.out.map((o, k) => <div key={k} className="msg shell"><pre>{o}</pre></div>) : !(r.error && r.done && !r.live.out.length && !r.live.partial && !r.live.steps.length) && <LiveView l={r.live} done={r.done || !!r.error}
+                  onStop={r.run && !r.done ? () => { stopRun(r.run!).catch(e => setError((e as Error).message)) } : undefined} />}
+                {r.model === 'shell' && r.run && !r.done && <button className="stop-run" title="Stop the command" onClick={() => { stopRun(r.run!).catch(e => setError((e as Error).message)) }}>■ Stop</button>}
                 {r.error && <div className="err">{r.error}</div>}
                 <CardCopy title="Copy the reply so far" get={() => (r.model === 'shell' ? r.live.out.join('\n') : liveText(r.live))} />
               </div></div>)}</div>

@@ -64,6 +64,17 @@ export function runIn(key: string, cmd: string, cwd: string | undefined, onOut?:
   return p
 }
 
+/** Ctrl-C for the command running in a conversation's shell: its processes are interrupted (then, if
+ *  they ignore that, ended); the shell itself stays, with its folder and variables. */
+export function interrupt(key: string) {
+  const s = sessions.get(key), pid = s?.child.pid
+  if (!s || !pid) return
+  execFile('pkill', ['-INT', '-P', String(pid)], () => {})
+  // still running (a loop in the shell itself, or a program that ignores Ctrl-C): the shell goes, and
+  // the next command opens a new one in the folder this one was in (its variables are lost)
+  setTimeout(() => { if (s.on && s.child.exitCode === null) { s.buf += '\n[stopped]'; s.child.kill('SIGTERM') } }, 400)
+}
+
 /** Completions for the last word of `line`, run in `cwd`: commands for the first word, else paths. */
 export function complete(line: string, cwd?: string): Promise<{ word: string; items: string[] }> {
   const word = /(?:^|\s)(\S*)$/.exec(line)?.[1] ?? ''

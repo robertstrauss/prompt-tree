@@ -40,6 +40,8 @@ export interface Run {
   info?: { tree: string; node: string; prompt: string; model: string; started: string }
   /** Codex/Gemini: its chat, once its session has been read in. */
   tree?: string
+  /** Stops it (the page's Stop): its own way, when not just its process ended (a queued send). */
+  stop?: () => void
   emit: (line: string) => void
   /** The last event, { type: 'pt_done', ...end }; the run is kept a while for late listeners. */
   finish: (end: { code: number | null; turn?: string; error?: string }) => void

@@ -304,6 +304,14 @@ export function serve(store: Store, port = 4777) {
     req.on('end', () => { try { ok(JSON.parse(s || '{}')) } catch (e) { bad(e) } })
   })
 
+  /** Stops a run: its own way (a queued send), else its agent's process (what it wrote so far stays in
+   *  its session, read in as the run ends); questions it was waiting on are answered "no". */
+  const stopRun = (r: agent.Run) => {
+    for (const q of perms.questions(r.id)) perms.answer(q.id, { behavior: 'deny', message: 'Stopped in prompt-tree.' })
+    if (r.stop) return r.stop()
+    if (r.proc) return r.proc.kill()
+    throw new Error('this kind of turn cannot be stopped')
+  }
   /** The permission mode chosen in the prompt bar (perms.ts MODES), if any. */
   const permMode = (b: any): string | undefined => (typeof b.perm === 'string' && /^[a-zA-Z_-]{2,24}$/.test(b.perm) ? b.perm : undefined)
   /** Starts the turn a send asks for (an agent's, a model's, a note, a command): its run's id. */
@@ -407,6 +415,7 @@ export function serve(store: Store, port = 4777) {
             if (busy) {
               const q = agent.newRun(''); q.info = info
               q.emit(JSON.stringify({ type: 'pt_queued' }))
+              q.stop = () => { busy.listeners.delete(go); q.finish({ code: null, error: 'stopped before it started' }) }
               const go = (line: string) => {
                 let e: any; try { e = JSON.parse(line) } catch { return }
                 if (e?.type !== 'pt_done') return
@@ -417,6 +426,7 @@ export function serve(store: Store, port = 4777) {
                   const id = startSend(nb), r = agent.runs.get(id)
                   label(id, { ...info, tree: String(nb.tree), node: String(nb.node) }); q.info = undefined
                   if (!r) return q.finish({ code: 1, error: 'the queued turn did not start' })
+                  q.stop = () => stopRun(r)
                   const pipe = (l: string) => { let x: any; try { x = JSON.parse(l) } catch { x = null }
                     if (x?.type === 'pt_done') { r.listeners.delete(pipe); q.finish({ code: x.code ?? 0, turn: x.turn, error: x.error }) } else q.emit(l) }
                   for (const l of r.lines) pipe(l)
@@ -459,6 +469,12 @@ export function serve(store: Store, port = 4777) {
               : (anthropic.isAnthropic(model) ? anthropic.startAnthropicRun : local.startLocalRun)({ ...r, conv: get(tid).tree, model, effort: eff })
             if (!modes.isMode(model)) { store.append(tid, [{ e: 'meta', id: tid, ts, set: { started_here: true } }]); titleWhenDone(run, () => tid) }
             return json(res, { run: run.id })
+          }
+          if (p === '/api/stop' && req.method === 'POST') {         // the page's Stop: a running turn ends where it is
+            const r = agent.runs.get(String(b.run ?? ''))
+            if (!r) throw new Error('that turn is no longer running here')
+            if (!r.done) stopRun(r)
+            return json(res, { ok: true })
           }
           // ---- permissions: an agent's question, its answer, and each agent's settings for a project ----
           if (p === '/api/perm/ask' && req.method === 'POST') {    // from permmcp.ts / codexbridge.ts: shown in the chat

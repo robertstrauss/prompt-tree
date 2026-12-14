@@ -1206,3 +1206,8 @@ body.dragging-ui, body.dragging-ui * { user-select: none !important; -webkit-use
 .card:hover .line { padding-right: 20px; }
 .app.zen .card .cardcopy { padding: 10px; margin: -10px; box-sizing: content-box; }
 .app.zen .card:hover .cardcopy:not(:hover):not(.busy):not(.done):not(.err) { opacity: 0; }
+
+/* the page's Stop on a running turn */
+.stop-run { margin-left: 10px; padding: 2px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--card); color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
+.stop-run:hover { color: #c0392b; border-color: #e3b5ae; }
+.stop-run:disabled { opacity: .5; cursor: default; }
