@@ -300,9 +300,11 @@ export function App() {
   useEffect(() => {
     const s = q.trim()
     if (!s) { setHits(null); return }
-    const t = setTimeout(() => searchApi(s).then(r => { setHits({ q: s, list: r.turns, semantic: r.semantic }); setHitAt(-1) }, () => setHits({ q: s, list: [] })), 220)
+    // in an open chat or document: the words as typed, together (not each anywhere on a page; not by meaning)
+    const within = open?.mode === 'full'
+    const t = setTimeout(() => searchApi(s, within).then(r => { setHits({ q: s, list: r.turns, semantic: r.semantic }); setHitAt(-1) }, () => setHits({ q: s, list: [] })), 220)
     return () => clearTimeout(t)
-  }, [q])
+  }, [q, open?.mode === 'full'])                      // eslint-disable-line react-hooks/exhaustive-deps
   const search: Search | null = useMemo(() => (hits ? { hits: new Map(hits.list.map(h => [h.id, h.snip])) } : null), [hits])
 
   const allDrafts = useDrafts()

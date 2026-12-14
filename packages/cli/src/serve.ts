@@ -963,7 +963,8 @@ export function serve(store: Store, port = 4777) {
         // then by how closely the best message matches (BM25) and how many of the turn's messages match
         const exact = new Map<string, string>()         // turn → snippet
         const hit = new Map<string, { best: number; n: number }>()
-        for (const r of index.search(q, 3000, true)) {
+        const within = url.searchParams.get('within') === '1'   // finding in an open chat or document: exact phrase, no "by meaning"
+        for (const r of index.search(q, 3000, true, within)) {
           const t = g.turnAt(r.tree, r.id)
           if (!t) continue
           if (!exact.has(t)) exact.set(t, r.snip)
@@ -982,7 +983,7 @@ export function serve(store: Store, port = 4777) {
         ;(async () => {
         const m = await embedModel()
         let near: string[] = []
-        if (m) {
+        if (m && !within) {
           emb!.update(m, g.turns.filter(t => !t.auto).map(t => ({ id: t.id, text: `${t.title}\n\n${t.preview}` })))
           // the last word may be half typed: wait for a pause in the typing's words before asking
           if (q.trim().split(/\s+/).length > 1 || q.endsWith(' ')) near = (await emb!.query(m, q).catch(e => { emb!.error = (e as Error).message; return [] })).map(h => h.id)
