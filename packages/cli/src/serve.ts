@@ -27,6 +27,7 @@ import * as clis from './clis.ts'
 import { auth } from './auth.ts'
 import { usageOf } from './usage.ts'
 import * as detach from './detach.ts'
+import * as perms from './perms.ts'
 import { onPath } from './connections.ts'
 import { Embeddings, embedModel } from './embed.ts'
 import { Index, Store, ancestry, ulid, pageOf, claudeCode, codex, gemini, markdown, filePart, sourceForFile, sourceOf, graph, path, seedPrompt, splitSeed, stickyPrompt, transcript, type Event, type Graph, type Node, type Tree } from '../../core/src/mod.ts'
@@ -238,6 +239,13 @@ export function serve(store: Store, port = 4777) {
   }
   // turns begun before this server started (it was stopped while they ran: they kept going, detached):
   // followed again from their output files, so pages see them, their sessions sync, and they end here
+  /** The folder a chat's agent works in (for its permission settings): at its node, or as given. */
+  const permCwd = (tree: unknown, node: unknown, cwd: unknown): string => {
+    const t = String(tree ?? ''), n = String(node ?? '')
+    const c = t && store.hasTree(t) && n ? cwdAt(t, get(t).tree, n) : String(cwd ?? '')
+    if (!c || !existsSync(c)) throw new Error('no folder for this chat')
+    return c
+  }
   /** A new chat's run, labelled with its chat once that exists (its session first read in), so a page
    *  opened or reloaded mid-turn finds it and follows it (the run's text as it comes), as for a send. */
   const labelWhenKnown = (run: agent.Run, base: { prompt: string; model: string; started: string }, treeOf: () => string | undefined) => {
@@ -293,6 +301,7 @@ export function serve(store: Store, port = 4777) {
 
   const access = auth(store.home, port)
   detach.setRunsDir(join(store.home, 'runs'))
+  agent.setPermServer(join(store.home, 'auth', 'server.json'))
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://x')
     const p = url.pathname
@@ -413,6 +422,29 @@ export function serve(store: Store, port = 4777) {
               : (anthropic.isAnthropic(model) ? anthropic.startAnthropicRun : local.startLocalRun)({ ...r, conv: get(tid).tree, model, effort: eff })
             if (!modes.isMode(model)) { store.append(tid, [{ e: 'meta', id: tid, ts, set: { started_here: true } }]); titleWhenDone(run, () => tid) }
             return json(res, { run: run.id })
+          }
+          // ---- permissions: an agent's question, its answer, and each agent's settings for a project ----
+          if (p === '/api/perm/ask' && req.method === 'POST') {    // from permmcp.ts / codexbridge.ts: shown in the chat
+            const id = String(b.id ?? ''), run = agent.runs.get(String(b.run ?? ''))
+            if (!id) throw new Error('no id')
+            const ag = (['claude', 'codex', 'gemini'].includes(String(b.agent)) ? b.agent : 'claude') as perms.PermAgent
+            perms.ask({ id, run: String(b.run ?? ''), agent: ag, tool: String(b.tool ?? ''), input: b.input ?? {}, kind: b.kind ? String(b.kind) : undefined,
+              cwd: run?.proc?.rec.cwd ?? String(b.cwd ?? ''), asked: new Date().toISOString() },
+              q => run?.emit(JSON.stringify({ type: 'pt_permission', id: q.id, agent: q.agent, tool: q.tool, input: q.input, kind: q.kind, rule: q.agent === 'claude' ? perms.ruleFor(q.tool, q.input) : null })))
+            return json(res, { id })
+          }
+          if (p === '/api/perm/answer' && req.method === 'POST') {
+            const behavior = b.behavior === 'allow' ? 'allow' : 'deny'
+            const q = perms.answer(String(b.id ?? ''), { behavior, always: !!b.always, message: b.message ? String(b.message) : undefined })
+            if (!q) throw new Error('that question was already answered, or its turn ended')
+            agent.runs.get(q.run)?.emit(JSON.stringify({ type: 'pt_permission_done', id: q.id, behavior, always: !!b.always }))
+            return json(res, { ok: true })
+          }
+          if ((p === '/api/perm/config' || p === '/api/perm/suggest') && req.method === 'POST') {
+            const ag = String(b.agent) as perms.PermAgent
+            if (!['claude', 'codex', 'gemini'].includes(ag)) throw new Error('which agent?')
+            const cwd = permCwd(b.tree, b.node, b.cwd)
+            return json(res, p === '/api/perm/suggest' ? perms.applySuggestion(ag, cwd) : perms.write(ag, cwd, String(b.text ?? '')))
           }
           if (p === '/api/doc' && req.method === 'POST') {      // a PDF's pages (their text, read by the browser) become a document tree
             const file = resolve(String(b.path ?? ''))
@@ -949,6 +981,16 @@ export function serve(store: Store, port = 4777) {
         // its height, told to the page holding the frame (which sizes it, or shows a long one as a link)
         return res.end(html + `<script>(() => { const tell = () => parent.postMessage({ ptWidgetH: Math.max(document.documentElement.scrollHeight, document.body ? document.body.getBoundingClientRect().bottom + 12 : 0) }, '*')
 addEventListener('load', tell); new ResizeObserver(tell).observe(document.documentElement) })()</script>`)
+      }
+      if (p === '/api/perm/wait') {                  // permmcp.ts / codexbridge.ts: the answer (held up to 25 s)
+        perms.wait(String(url.searchParams.get('id') ?? '')).then(d => json(res, d === 'missing' ? { missing: true } : d ? { decision: d } : { pending: true }))
+        return
+      }
+      if (p === '/api/perm/open') return json(res, { questions: perms.questions(url.searchParams.get('run') ?? undefined) })
+      if (p === '/api/perm/config') {                // an agent's permission settings for the project a chat is in
+        const ag = String(url.searchParams.get('agent')) as perms.PermAgent
+        if (!['claude', 'codex', 'gemini'].includes(ag)) return json(res, { error: 'which agent?' }, 400)
+        return json(res, perms.read(ag, permCwd(url.searchParams.get('tree'), url.searchParams.get('node'), url.searchParams.get('cwd'))))
       }
       if (p === '/api/about') {                      // for a bug report: versions and counts, nothing of the user's
         about ??= (() => {

@@ -892,6 +892,27 @@ inserting and the document kind all go through it; a new file kind (notebooks, �
 - **Half pane**: the column is as wide as full screen's (800) or all the pane has; the minimap peeks
   from under its edge. Zooming out can narrow it until the minimap fits beside it, then leaves.
 
+### 15.ab Permissions (built 2026-12-14)
+An agent never sits stuck or silently denied on a permission it would ask a terminal user for.
+- **Questions in the chat.** Claude Code turns get `--mcp-config` with a small stdio MCP server
+  (`permmcp.ts`) and `--permission-prompt-tool mcp__pt_perm__approve --permission-prompts host`. Codex
+  turns (through `codexbridge.ts`) forward the app server's approval requests (`item/commandExecution/
+  requestApproval`, `item/fileChange/requestApproval`, and the older `execCommandApproval` /
+  `applyPatchApproval`). Both post to `/api/perm/ask` and long-poll `/api/perm/wait` (25 s); the server
+  (`perms.ts`) emits `pt_permission` on the run's stream, so the live reply shows a card: **Allow once**,
+  **Always allow** (Claude: adds the narrowest rule to the project's `.claude/settings.local.json`;
+  Codex: `acceptForSession`), **Deny**. A server restart: the asker sees "missing" and asks again.
+  No answer for a day: denied. "Always" never writes a rule for credential files, `.env`, `git push`,
+  `sudo` or `rm -rf`, nor outside a known project folder (never the home folder).
+- **Settings per project** (the git root of the chat's folder), from the prompt bar: 🛡 merges the
+  suggested rules in (nothing removed), ⚙ opens the file in a JSON editor (validated; ⌘S saves).
+  Claude Code: `<root>/.claude/settings.local.json` (its own). Codex: `<root>/.prompt-tree/codex.json`
+  (`sandbox`, `approvalPolicy`, `config` overrides; given to `thread/start` / `thread/resume`).
+  Gemini: `<root>/.gemini/settings.json` (its own). Suggestions: read/edit/write the project, read-only
+  git and search, the project's build/test/lint commands; deny `git push`, `rm -rf`, `sudo`, each CLI's
+  credential files, `~/.ssh`, `~/.aws`, `.env`. Each turn starts its agent anew, so a saved change
+  applies from the next message; no process needs restarting. Not offered for a chat in the home folder.
+
 ## 16. Graph mode
 
 A button left of the top-right ones (on the canvas only) switches between columns (each chat or document

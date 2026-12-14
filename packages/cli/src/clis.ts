@@ -10,7 +10,8 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { codex as cx, gemini as gm } from '../../core/src/mod.ts'
-import { newRun, type ModelInfo, type Run } from './agent.ts'
+import { newRun, permServer, type ModelInfo, type Run } from './agent.ts'
+import { codexSettings } from './perms.ts'
 import { launch, type Proc, type RunRecord } from './detach.ts'
 
 export type Cli = 'codex' | 'gemini'
@@ -103,7 +104,9 @@ export function startCliRun(r: CliReq, hooks: CliHooks): Run {
     const model = modelArg(r.model)[1]
     bin = process.execPath
     args = ['--disable-warning=ExperimentalWarning', BRIDGE, JSON.stringify({ bin: 'codex', cwd, ...(r.session ? { session: r.session } : {}), ...(r.fork ? { fork: true } : {}),
-      ...(model ? { model } : {}), ...(r.effort ? { effort: r.effort } : {}) })]
+      ...(model ? { model } : {}), ...(r.effort ? { effort: r.effort } : {}),
+      // its questions to the page (approvals), and the project's settings for it (perms.ts)
+      ...(permServer() ? { perm: { tokenFile: permServer(), run: run.id } } : {}), settings: codexSettings(cwd) })]
   } else {
     args = [...modelArg(r.model), ...(g.json ? ['--output-format', 'stream-json'] : []), ...(r.session && g.resume ? ['--resume', r.session] : [])]
   }

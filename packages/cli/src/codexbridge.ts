@@ -11,11 +11,38 @@
 // turn.failed, turn.completed. Exit 0 when the turn completed, 1 if it failed.
 import { spawn } from 'node:child_process'
 import { readFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
 
-interface Cfg { bin: string; cwd: string; session?: string; fork?: boolean; model?: string; effort?: string }
+interface Cfg { bin: string; cwd: string; session?: string; fork?: boolean; model?: string; effort?: string
+  perm?: { tokenFile: string; run: string }                 // where to ask the user (perms.ts), if anywhere
+  settings?: { sandbox?: string; approvalPolicy?: string; config?: Record<string, unknown> } }
 const cfg: Cfg = JSON.parse(process.argv[2] ?? '{}')
 const prompt = readFileSync(0, 'utf8')
 const out = (o: unknown) => process.stdout.write(JSON.stringify(o) + '\n')
+
+/** The user's answer to an approval, asked in prompt-tree's page ('allow', 'session' or 'deny'); with
+ *  nowhere to ask, denied. Asked again if the server restarts meanwhile. */
+async function askUser(tool: string, input: unknown, kind: string): Promise<'allow' | 'session' | 'deny'> {
+  if (!cfg.perm) return 'deny'
+  const id = randomUUID(), until = Date.now() + 24 * 3600_000
+  const call = async (path: string, body?: unknown) => {
+    const j = JSON.parse(readFileSync(cfg.perm!.tokenFile, 'utf8'))
+    const r = await fetch(`http://127.0.0.1:${j.port}${path}`, body === undefined ? { headers: { authorization: `token ${j.token}` } }
+      : { method: 'POST', headers: { authorization: `token ${j.token}`, 'content-type': 'application/json' }, body: JSON.stringify(body) })
+    if (!r.ok) throw new Error(String(r.status))
+    return r.json()
+  }
+  let asked = false
+  while (Date.now() < until) {
+    try {
+      if (!asked) { await call('/api/perm/ask', { id, run: cfg.perm.run, agent: 'codex', tool, input, kind, cwd: cfg.cwd }); asked = true }
+      const r = await call(`/api/perm/wait?id=${id}`)
+      if (r.missing) { asked = false; continue }
+      if (r.decision) return r.decision.behavior !== 'allow' ? 'deny' : r.decision.always ? 'session' : 'allow'
+    } catch { asked = false; await new Promise(x => setTimeout(x, 2000)) }
+  }
+  return 'deny'
+}
 
 /** `codex exec --json`, as before: for a Codex without the app server. */
 let fellBack = false
@@ -63,6 +90,25 @@ function viaAppServer(): void {
   // (stopped from outside, the server's Stop: the app server goes too)
   for (const s of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) process.on(s, () => end(143))
 
+  /** An approval Codex asks for: the user's answer, in the shape the request wants (undefined: unknown). */
+  const approve = async (method: string, p: any): Promise<unknown> => {
+    const cmd = Array.isArray(p.command) ? p.command.join(' ') : p.command
+    switch (method) {
+      case 'item/commandExecution/requestApproval': {
+        const a = await askUser('Bash', { command: cmd ?? '', cwd: p.cwd, reason: p.reason }, 'command')
+        return { decision: a === 'session' ? 'acceptForSession' : a === 'allow' ? 'accept' : 'decline' }
+      }
+      case 'item/fileChange/requestApproval': {
+        const a = await askUser('Edit', { reason: p.reason, grantRoot: p.grantRoot, file_path: p.grantRoot }, 'files')
+        return { decision: a === 'session' ? 'acceptForSession' : a === 'allow' ? 'accept' : 'decline' }
+      }
+      case 'execCommandApproval': case 'applyPatchApproval': {
+        const a = await askUser(method === 'execCommandApproval' ? 'Bash' : 'Edit', method === 'execCommandApproval' ? { command: cmd ?? '', cwd: p.cwd, reason: p.reason } : { reason: p.reason, changes: Object.keys(p.fileChanges ?? {}) }, method === 'execCommandApproval' ? 'command' : 'files')
+        return { decision: a === 'session' ? 'approved_for_session' : a === 'allow' ? 'approved' : { denied: { rejection: 'Denied in prompt-tree.' } } }
+      }
+      default: return undefined
+    }
+  }
   const onNote = (method: string, p: any) => {
     switch (method) {
       case 'turn/started': return out({ type: 'turn.started' })
@@ -88,10 +134,10 @@ function viaAppServer(): void {
       if (!l) continue
       let m: any
       try { m = JSON.parse(l) } catch { continue }
-      if (m.id !== undefined && m.method) {           // a request of the server's (an approval): none are asked
-        // for (approvals: never), so any that comes is declined
-        if (/[Aa]pproval/.test(m.method)) reply(m.id, { decision: 'decline' })
-        else c.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, error: { code: -32601, message: 'not supported by prompt-tree' } }) + '\n')
+      if (m.id !== undefined && m.method) {           // a request of the server's: an approval, asked in the page
+        void approve(m.method, m.params ?? {}).then(r => (r === undefined
+          ? c.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, error: { code: -32601, message: 'not supported by prompt-tree' } }) + '\n')
+          : reply(m.id, r)))
       } else if (m.id !== undefined) { const w = waiting.get(m.id); waiting.delete(m.id); w?.(m.result, m.error) }
       else if (m.method) onNote(m.method, m.params ?? {})
     }
@@ -105,7 +151,11 @@ function viaAppServer(): void {
     clearTimeout(slow)
     c.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'initialized' }) + '\n')
     try {
-      const over = { cwd: cfg.cwd, approvalPolicy: 'never', ...(cfg.model ? { model: cfg.model } : {}) }
+      // the project's settings (perms.ts: <root>/.prompt-tree/codex.json), else Codex's own config; with
+      // nowhere to ask, it never asks (as `exec` did)
+      const st = cfg.settings ?? {}
+      const over = { cwd: cfg.cwd, ...(st.approvalPolicy ? { approvalPolicy: st.approvalPolicy } : cfg.perm ? {} : { approvalPolicy: 'never' }),
+        ...(st.sandbox ? { sandbox: st.sandbox } : {}), ...(st.config ? { config: st.config } : {}), ...(cfg.model ? { model: cfg.model } : {}) }
       const r = !cfg.session ? await call('thread/start', over)
         : cfg.fork ? await call('thread/fork', { threadId: cfg.session, ...over })
         : await call('thread/resume', { threadId: cfg.session, excludeTurns: true, ...over })

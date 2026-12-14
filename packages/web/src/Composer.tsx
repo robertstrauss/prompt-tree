@@ -11,6 +11,7 @@ import type { EditorView } from '@codemirror/view'
 import { createEditor } from './editor.ts'
 import { drafts } from './drafts.ts'
 import { UsageRings } from './UsageRings.tsx'
+import { PermButtons } from './Perms.tsx'
 import { effortFor, getAgents, setEffortFor, shellComplete, type Agent } from './api.ts'
 import * as keys from './keys.ts'
 import { readSettings } from './settings.ts'
@@ -251,6 +252,7 @@ export function Composer({ draftKey, defaultModel, atEnd, fresh, forceBranch, di
         })()}
         {/* this chat's context and the agent's usage (hover for the numbers) */}
         {!isMode(model) && at && <UsageRings tree={at.tree} contextWindow={models.find(x => x.id === model)?.context} />}
+        {!isMode(model) && <PermButtons model={model} at={at} />}
         {!single && !isMode(model) && <span className="several">
           {also.map(m => <span key={m} className="also" title="also sent to this model, as its own branch">+ {label(m)}
             <button title="Don't send to this one" onClick={() => setAlso(a => a.filter(x => x !== m))}>×</button></span>)}

@@ -1,3 +1,4 @@
+import { AskCard } from './Perms.tsx'
 import { useState } from 'react'
 import { Md } from './md.tsx'
 import { lastLine, liveStatus, liveText, toolVerb, type Live } from './livestate.ts'
@@ -22,9 +23,10 @@ export function LiveView({ l, done, compact }: { l: Live; done?: boolean; compac
         {l.steps.filter(s => s.name !== 'TodoWrite').length > 6 && <div className="step more">{l.steps.length - 6} earlier steps</div>}
       </div>}
       {text && <div className="msg assistant"><Md text={text} agent streaming={!done} /></div>}
+      {!done && l.asks.map(a => <AskCard key={a.id} a={a} />)}
       {/* not done: always a line saying so, and what it is doing (until it ends) */}
       {!done && <div className="live-status working"><span className="typing"><span /><span /><span /></span>
-        {l.thinkingNow ? 'Thinking' : status ?? (text ? 'Writing' : 'Working')}</div>}
+        {l.asks.length ? 'Waiting for your answer' : l.thinkingNow ? 'Thinking' : status ?? (text ? 'Writing' : 'Working')}</div>}
     </div>
   )
 }

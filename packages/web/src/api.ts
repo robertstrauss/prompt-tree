@@ -296,3 +296,19 @@ let stopLive = () => {}
 /** The shell field's Tab: completions for the line's last word, where a command after `node` would run. */
 export const shellComplete = (at: { tree: string; node: string } | undefined, line: string) =>
   get(`/api/complete?${new URLSearchParams({ line, ...(at ?? {}) })}`).then(r => r.json() as Promise<{ word: string; items: string[] }>)
+
+// ---- permissions (perms.ts): an agent's questions, and its settings for a chat's project ----
+export type PermAgent = 'claude' | 'codex' | 'gemini'
+export interface PermConfig { agent: PermAgent; root: string; file: string; exists: boolean; text: string; suggested: string }
+export const answerPerm = (id: string, behavior: 'allow' | 'deny', always = false) => write('POST', '/api/perm/answer', { id, behavior, always })
+export async function getPermConfig(agent: PermAgent, at: { tree: string; node: string }): Promise<PermConfig> {
+  const r = await get(`/api/perm/config?agent=${agent}&tree=${encodeURIComponent(at.tree)}&node=${encodeURIComponent(at.node)}`)
+  const j = await r.json()
+  if (!r.ok) throw new Error(j.error ?? 'permissions')
+  return j
+}
+export const savePermConfig = (agent: PermAgent, at: { tree: string; node: string }, text: string): Promise<PermConfig> => write('POST', '/api/perm/config', { agent, ...at, text })
+export const applyPermSuggestion = (agent: PermAgent, at: { tree: string; node: string }): Promise<PermConfig> => write('POST', '/api/perm/suggest', { agent, ...at })
+/** Which agent's permissions a model's chat has (none for notes, the shell or the API). */
+export const permAgentOf = (model: string): PermAgent | null =>
+  /^codex\//.test(model) ? 'codex' : /^gemini\//.test(model) ? 'gemini' : /^claude-/.test(model) ? 'claude' : null

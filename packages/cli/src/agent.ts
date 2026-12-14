@@ -9,6 +9,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, delimiter, dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import * as render from './render-mcp.ts'
 
 /** Claude Code's efforts (`--effort`); its context window (tokens). */
@@ -98,6 +99,18 @@ export interface SendReq { file: string; anchor: string; cwd?: string; text: str
 /** `--effort` (Claude Code: low, medium, high, xhigh, max), when one was chosen. */
 const effortArgs = (e?: string) => (e && /^(low|medium|high|xhigh|max)$/.test(e) ? ['--effort', e] : [])
 
+/** Where the server's address and token are (perms: a turn's permission questions are sent there). */
+let permTokenFile = ''
+export const setPermServer = (tokenFile: string) => { permTokenFile = tokenFile }
+export const permServer = () => permTokenFile
+const PERM_MCP = fileURLToPath(new URL('./permmcp.ts', import.meta.url))
+/** The flags that send a turn's permission prompts to the page (permmcp.ts), so it never sits denied or stuck. */
+function permFlags(run: string): string[] {
+  if (!permTokenFile) return []
+  const config = JSON.stringify({ mcpServers: { pt_perm: { command: process.execPath, args: ['--disable-warning=ExperimentalWarning', PERM_MCP], env: { PT_TOKEN_FILE: permTokenFile, PT_RUN: run } } } })
+  return ['--mcp-config', config, '--permission-prompt-tool', 'mcp__pt_perm__approve', '--permission-prompts', 'host']
+}
+
 /** The flags that offer the pt-render tools (SPEC §2.5) to a run. */
 function renderFlags(on?: boolean): string[] {
   if (!on) return []
@@ -117,7 +130,7 @@ export function startRun(r: SendReq, sync: (file: string) => string | undefined)
 
   const cwd = r.cwd && existsSync(r.cwd) ? r.cwd : homedir()
   // detached: it keeps going (and writing its session) if the server stops; see detach.ts
-  const proc = launch(run.id, bin(), ['-p', '--resume', s.sessionId, '--model', r.model, ...effortArgs(r.effort), '--output-format', 'stream-json', '--verbose', '--include-partial-messages', ...renderFlags(r.render)],
+  const proc = launch(run.id, bin(), ['-p', '--resume', s.sessionId, '--model', r.model, ...effortArgs(r.effort), '--output-format', 'stream-json', '--verbose', '--include-partial-messages', ...permFlags(run.id), ...renderFlags(r.render)],
     cwd, r.text, { kind: 'claude', file: s.file, ...r.rec })
   followClaude(run, proc, () => s.file, sync)
   return run
@@ -164,7 +177,7 @@ export function startSeededRun(r: SeedReq, sync: (file: string) => string | unde
   const cwd = r.cwd && existsSync(r.cwd) ? r.cwd : homedir()
   const run = newRun(''), emit = run.emit
   emit(JSON.stringify({ type: 'pt_start', branch: true, seeded: true }))
-  const proc = launch(run.id, bin(), ['-p', '--session-id', sessionId, '--model', r.model, ...effortArgs(r.effort), '--output-format', 'stream-json', '--verbose', '--include-partial-messages', ...renderFlags(r.render)],
+  const proc = launch(run.id, bin(), ['-p', '--session-id', sessionId, '--model', r.model, ...effortArgs(r.effort), '--output-format', 'stream-json', '--verbose', '--include-partial-messages', ...permFlags(run.id), ...renderFlags(r.render)],
     cwd, r.prompt, { kind: 'claude', sessionId, ...r.rec })
   let file: string | undefined
   followClaude(run, proc, () => {
