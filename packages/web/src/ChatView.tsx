@@ -5,7 +5,7 @@
 // screen. Entering zooms the canvas into the card until it is the column; leaving (click the
 // background, pinch out, Esc, ✕) zooms back out from the turn on screen.
 import { createPortal } from 'react-dom'
-import { Fragment, createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { group, renderTool, runCalls, type Item } from './grouping.ts'
 import { blobUrl, deleteNode, forgetPaths, getGraph, getPath, insertNode, modelBadge, newChat, makeDir, runEvents, sendPrompt, setSticky, when, type PathNode, type Turn, reveal as revealFile, setTitle, rewriteNode } from './api.ts'
 import { Composer, EDITOR } from './Composer.tsx'
@@ -248,16 +248,21 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
    *  first reply that came opens. */
   // while a reply or a command's output streams in: the view glides to its end (eased, about 150 ms per
   // step, so it keeps up), unless the reader scrolled up to read
-  const following = useRef(false), glide = useRef(0)
+  // Any scroll the reader makes (wheel, keys, scrollbar, touch) stops it; coming back to the end (the
+  // reply's last line in view) starts it again. Its own steps are told apart by where they left the view.
+  const following = useRef(false), glide = useRef(0), placedAt = useRef(-1)
+  const endGap = () => {
+    const sc = scroller.current, end = content.current?.querySelector('.pending') as HTMLElement | null
+    return sc && end ? end.getBoundingClientRect().bottom - sc.getBoundingClientRect().bottom + 28 : 0
+  }
   const follow = () => {
     const s = scroller.current
     if (!s || glide.current) return
     const step = () => {
-      const end = content.current?.querySelector('.pending') as HTMLElement | null
-      const goal = end ? s.scrollTop + end.getBoundingClientRect().bottom - s.getBoundingClientRect().bottom + 28 : s.scrollHeight - s.clientHeight
-      const d = goal - s.scrollTop
+      const d = endGap()
       if (!following.current || d < 1) { glide.current = 0; return }
       s.scrollTop += Math.max(1, d * 0.22)
+      placedAt.current = s.scrollTop
       glide.current = requestAnimationFrame(step)
     }
     glide.current = requestAnimationFrame(step)
@@ -265,8 +270,12 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
   useEffect(() => {
     const s = scroller.current
     if (!s) return
-    let last = s.scrollTop
-    const on = () => { if (s.scrollTop < last - 4) following.current = false; last = s.scrollTop }
+    const on = () => {
+      if (Math.abs(s.scrollTop - placedAt.current) < 2) return     // its own step
+      placedAt.current = -1
+      const atEnd = endGap() < 60
+      if (atEnd !== following.current) { following.current = atEnd; if (atEnd) follow() }
+    }
     const wheel = (e: WheelEvent) => { if (e.deltaY < 0) following.current = false }
     s.addEventListener('scroll', on, { passive: true }); s.addEventListener('wheel', wheel, { passive: true })
     return () => { s.removeEventListener('scroll', on); s.removeEventListener('wheel', wheel) }
@@ -380,13 +389,17 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
   useEffect(() => {
     if (attached.current || !nodes?.length || pending || fresh) return
     attached.current = true
-    const trees = new Set(nodes.map(n => n.tree).filter(Boolean))
-    fetch('/api/live').then(r => r.json()).then((r: { runs: { id: string; tree: string; prompt: string; model: string }[] }) => {
-      const mine = r.runs.filter(x => trees.has(x.tree))
+    // a run of this chat: in the chat the shown path ends in, and from a turn on it (a fork shows its
+    // parent's earlier turns, but a run going on in the parent is not the fork's)
+    const end = nodes.at(-1)!, ids = new Set(nodes.map(n => n.id))
+    fetch('/api/live').then(r => r.json()).then((r: { runs: { id: string; tree: string; node?: string; prompt: string; model: string }[] }) => {
+      const mine = r.runs.filter(x => x.tree === end.tree && (!x.node || ids.has(x.node)))
       // none (yet: a new chat's run is labelled with it once its session is read in): asked again when the
       // chat next changes, as it does while an agent writes to it
       if (!mine.length) { attached.current = false; return }
       setPending({ after: bubbles.length - 1, prompt: mine[0].prompt, runs: mine.map(x => ({ model: x.model, live: liveInit() })) })
+      const sc = scroller.current                     // (followed if the view is at the chat's end)
+      following.current = !!sc && sc.scrollHeight - sc.scrollTop - sc.clientHeight < sc.clientHeight * 0.6
       mine.forEach((x, k) => watch(x.id, k, (t, err) => { if (!err) settle(t) }))
     }).catch(() => { attached.current = false })
   }, [nodes])   // eslint-disable-line react-hooks/exhaustive-deps
@@ -489,6 +502,11 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
   }, [nodes, target]) // eslint-disable-line react-hooks/exhaustive-deps
   const jumpRef = useRef<(i: number) => void>(() => {}); jumpRef.current = i => jumpTo(i)
   const jumpTo = (i: number) => {
+    if (i >= bubbles.length) {                      // the prompt field: all of it in view, at the bottom
+      const sc = scroller.current, slot = content.current?.querySelector('.composer-slot.end .composer') as HTMLElement | null
+      if (sc && slot) sc.scrollTop += slot.getBoundingClientRect().bottom - sc.getBoundingClientRect().bottom + 40
+      return
+    }
     i = Math.max(0, Math.min(bubbles.length - 1, i))
     if (i < forkAt) return                          // above a fork's start: its context is elsewhere
     if (i < first) { pendingJump.current = i; setStart(compactBefore(i)); return }
@@ -564,7 +582,8 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
     const measure = () => {
       frame = 0
       const line = s.getBoundingClientRect().top + s.clientHeight * 0.35
-      const els = [...s.querySelectorAll<HTMLElement>('.bubble')]
+      // the turns, and the prompt field at the end (the minimap's last line: its index is one past them)
+      const els = [...s.querySelectorAll<HTMLElement>('.bubble[data-index], .composer-slot.end[data-index]')]
       for (const el of els) {
         const r = el.getBoundingClientRect()
         if (r.bottom >= line || el === els.at(-1)) {
@@ -693,6 +712,7 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
   const noEscRef = useRef(noEsc); noEscRef.current = noEsc
   /** Open beside: the turn this chat shows now, so it stays there. */
   const besides = onSplit && ((t: Turn, focus?: string) => onSplit(t, focus, bubbles[cur.i]?.nodes[0]?.id))
+  const besidesRef = useRef(besides); besidesRef.current = besides
   // a document's internal links (citations, figure and section references): to its pages
   const pdfNav = useMemo(() => {
     const at = (page: number) => bubbles.findIndex(b => b.nodes.some(n => n.content.some(c => c.t === 'page' && c.page === page)))
@@ -706,9 +726,9 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
           if (el && s) s.scrollTop += el.getBoundingClientRect().top + frac * el.offsetHeight - s.getBoundingClientRect().top - 90
         })
       },
-      split: besides && ((page: number) => { const b = bubbles[at(page)]; if (b?.turn) besides(b.turn, b.nodes[0].id) }),
+      split: besides && ((page: number) => { const b = bubbles[at(page)]; if (b?.turn) besidesRef.current?.(b.turn, b.nodes[0].id) }),
     }
-  }, [bubbles, besides]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [bubbles, !!besides]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -941,6 +961,14 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
     },
   }
   const opsRef = useRef(ops); opsRef.current = ops
+  // the same object from render to render (its functions call the newest), new only when what is being
+  // deleted changes: a new one each render would draw every bubble again, memoized or not
+  const stableOps = useMemo<NodeOps>(() => ({
+    newFrom: n => opsRef.current.newFrom(n), copyRef: (n, t) => opsRef.current.copyRef(n, t), copyContent: n => opsRef.current.copyContent(n),
+    del: n => opsRef.current.del(n), undo: id => opsRef.current.undo(id), openRef: r => opsRef.current.openRef(r), deleting: ops.deleting,
+  }), [deleting])                                    // eslint-disable-line react-hooks/exhaustive-deps
+  const editPromptRef = useRef(editPrompt); editPromptRef.current = editPrompt
+  const stableEditPrompt = useMemo(() => (index: number, text: string) => editPromptRef.current(index, text), [])
   // ⌘Z / ctrl-Z while a node is being deleted: it stays
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
@@ -1179,7 +1207,7 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
         <div ref={content} className="chat-content" onMouseUp={onMouseUp}>
           {rules.map(r => <div key={r.key} className="trule" style={{ top: r.y }}><span>{when(r.ts)}</span></div>)}
           <svg className="chat-wires under" width={1} height={1}>{under}</svg>
-          <PdfNav.Provider value={pdfNav}><Ops.Provider value={ops}><EditOpener.Provider value={setEditing}><Editing.Provider value={editingCtx}><PromptEditor.Provider value={editPrompt}>
+          <PdfNav.Provider value={pdfNav}><Ops.Provider value={stableOps}><EditOpener.Provider value={setEditing}><Editing.Provider value={editingCtx}><PromptEditor.Provider value={stableEditPrompt}>
           <div ref={col} className="chat-col" style={colStyle}>
             {W || inBar ? <div className="chat-bar-space" style={{ height: 50 / Math.max(zMin, zoom.z) }} /> : bar}
             {error && <div className="err">{error} <button onClick={() => setAttempt(a => a + 1)}>Retry</button></div>}
@@ -1213,13 +1241,14 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
               )
             })}
             {pending && <div className={`pending${pending.runs.length > 1 ? ' several' : ''}`}>
-              <div className="bubble sent"><div className="bubble-head"><span className="ts">you · {pending.runs.map(r => r.model.replace(/^claude-/, '')).join(', ')}</span></div>
-                <div className={`msg user${pending.runs[0]?.model === 'shell' ? ' shell' : ''}`}>{pending.runs[0]?.model === 'shell' ? <pre>$ {pending.prompt}</pre> : <Md text={pending.prompt} />}</div></div>
-              <div className="replies">{pending.runs.map(r => <div key={r.model} className="bubble reply">
+              {/* drawn as a finished turn is (the prompt's card, then the reply's), so nothing moves when it lands */}
+              <div className="bubble sent"><div className="bpart prompt"><div className="bubble-head"><span className="ts">you · {pending.runs.map(r => r.model.replace(/^claude-/, '')).join(', ')}</span></div>
+                <div className={`msg user${pending.runs[0]?.model === 'shell' ? ' shell' : ''}`}>{pending.runs[0]?.model === 'shell' ? <pre>$ {pending.prompt}</pre> : <Md text={pending.prompt} />}</div></div></div>
+              <div className="replies">{pending.runs.map(r => <div key={r.model} className="bubble reply"><div className={`bpart${r.model === 'shell' ? ' bare' : ''}`}>
                 {pending.runs.length > 1 && <div className="bubble-head"><span className={`badge ${modelBadge(r.model)?.hue ?? 'other'}`}>{modelBadge(r.model)?.label ?? r.model}</span></div>}
                 {r.model === 'shell' ? r.live.out.map((o, k) => <div key={k} className="msg shell"><pre>{o}</pre></div>) : !(r.error && r.done && !r.live.out.length && !r.live.partial && !r.live.steps.length) && <LiveView l={r.live} done={r.done || !!r.error} />}
                 {r.error && <div className="err">{r.error}</div>}
-              </div>)}</div>
+              </div></div>)}</div>
             </div>}
             {working && !pending && bubbles.length > 0 && <div className="live-status working agent-working">
               <span className="typing"><span /><span /><span /></span>
@@ -1248,7 +1277,7 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
                 setPending(null); startNew(t, m)
               }} />
             </div>}
-            {nodes && bubbles.length > 0 && <div className="composer-slot end">
+            {nodes && bubbles.length > 0 && <div className="composer-slot end" data-index={bubbles.length}>
               <Composer key={composerGen} draftKey={bubbles[lastIdx].turn?.id ?? bubbles[lastIdx].key} defaultModel={doc ? EDITOR : modelOf(bubbles[lastIdx])} atEnd autoFocus={compose} forceBranch={forking}
                 lang={docLang} at={atOf(lastIdx)} history={shellHist}
                 onSend={(t, m, br) => {
@@ -1292,7 +1321,8 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
         </div>
       </div>
 
-      {W > 0 && railW > 0 && bubbles.length > 0 && <Rail w={railW - 20} over={overRail} zen={zen} settings={settings} bubbles={bubbles} cur={cur} first={first} from={forkAt} onJump={jumpTo} />}
+      {W > 0 && railW > 0 && bubbles.length > 0 && <Rail w={railW - 20} over={overRail} zen={zen} settings={settings} bubbles={bubbles} cur={cur} first={first} from={forkAt} onJump={jumpTo}
+        prompt={nodes && !fresh ? (allDrafts[bubbles[lastIdx].turn?.id ?? bubbles[lastIdx].key]?.text ?? '') : undefined} />}
     </div>
   )
 }
@@ -1319,7 +1349,30 @@ function useWheelStep(cur: number, from: number, count: number, onJump: (i: numb
   }, { aim: (i: number) => { aim.current = { i, t: performance.now() } } }), [])
 }
 
-function Rail({ w, bubbles, cur, first, from = 0, onJump, dim, zen, over, settings }: { w?: number; bubbles: Bubble[]; cur: { i: number; f: number }; first: number; from?: number; onJump: (i: number) => void; dim?: boolean; zen?: boolean; over?: boolean; settings: Settings }) {
+/** One line of the minimap: drawn again only when it changes (not as the turn on screen moves). */
+const RailRow = memo(function RailRow({ b, i, isCur, folded, zen, settings, visW, pick }: { b: Bubble; i: number; isCur: boolean; folded: boolean; zen?: boolean; settings: Settings; visW: number; pick: (i: number) => void }) {
+  const t = b.turn
+  const hue = modelBadge(b.nodes.find(n => n.actor?.model && n.actor.model !== '<synthetic>')?.actor?.model)?.hue ?? 'other'
+  const vis = t?.visuals ?? []
+  // automated events (task notifications, slash commands): hidden, or a thin line whose title shows on hover
+  const auto = t?.auto ? (settings.automated ? ' auto' : ' gone') : ''
+  const big = !zen && settings.railVisuals && !auto && vis.find(v => settings.previews && settings[visualKind(v)])
+  return (
+    <div className={`ritem${isCur ? ' cur' : ''}${t?.kind === 'compact' ? ' compact' : ''}${folded ? ' folded' : ''}${auto}${big ? ' big' : ''}`}
+      onClick={() => pick(i)} title={t?.title}>
+      <span className={`rdot ${hue}`} />
+      <span className="rtitle">{t?.kind === 'compact' ? 'context compacted' : t?.title || oneLine(b.nodes[0].content.map(x => (x.t === 'text' ? x.md : '')).join(' '), 120) || '…'}</span>
+      {big ? <Preview className="rvis" vis={vis.filter(v => settings.previews && settings[visualKind(v)])} tree={t!.tree} width={visW + 30} />
+        : !auto && vis.length > 0 && <span className="rthumbs">{vis.slice(0, 2).map((v, k) => v.k === 'image'
+        ? <img key={k} src={blobUrl(v.blob, v.mime)} alt="" loading="lazy" />
+        : <span key={k} className="rtile">{v.k === 'md' ? '📄' : v.k === 'widget' ? '◳' : v.k === 'eq' ? '∑' : '📎'}</span>)}</span>}
+    </div>
+  )
+})
+
+function Rail({ w, bubbles, cur, first, from = 0, onJump, dim, zen, over, settings, prompt }: { w?: number; bubbles: Bubble[]; cur: { i: number; f: number }; first: number; from?: number; onJump: (i: number) => void; dim?: boolean; zen?: boolean; over?: boolean; settings: Settings
+  /** the prompt field at the chat's end (its draft): the last line, past the turns */
+  prompt?: string }) {
   const box = useRef<HTMLDivElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const [shift, setShift] = useState(0)
@@ -1361,31 +1414,18 @@ function Rail({ w, bubbles, cur, first, from = 0, onJump, dim, zen, over, settin
     const H = b.clientHeight, LH = l.scrollHeight
     setShift(LH <= H ? 0 : Math.round(Math.max(H - LH - 12, Math.min(0, H / 2 - c))))   // whole pixels: thin lines stay crisp
   }, [cur, bubbles, from])
-  const step = useWheelStep(cur.i, from, bubbles.length, onJump)
+  const count = bubbles.length + (prompt !== undefined ? 1 : 0)
+  const step = useWheelStep(cur.i, from, count, onJump)
   const onWheel = (e: React.WheelEvent) => { step(e) }
+  const jumpRef = useRef(onJump); jumpRef.current = onJump
+  const pick = useMemo(() => (i: number) => { step.aim(i); jumpRef.current(i) }, [step])
   return (
     <div ref={box} className={`rail${dim && !zen ? ' dim' : ''}${zen ? ' zen' : ''}${over ? ' over' : ''}${hide && !near ? ' peek' : ''}`} style={w && !zen && w < 200 ? { width: w } : undefined} onWheel={onWheel}>
       <div ref={list} className="rail-list" style={{ transform: `translateY(${shift}px)` }}>
-        {bubbles.map((b, i) => {
-          if (i < from) return null                  // a fork: from where it branched (its context is elsewhere)
-          const t = b.turn
-          const hue = modelBadge(b.nodes.find(n => n.actor?.model && n.actor.model !== '<synthetic>')?.actor?.model)?.hue ?? 'other'
-          const vis = t?.visuals ?? []
-          // automated events (task notifications, slash commands): hidden, or a thin line whose title shows on hover
-          const auto = t?.auto ? (settings.automated ? ' auto' : ' gone') : ''
-          const big = !zen && settings.railVisuals && !auto && vis.find(v => settings.previews && settings[visualKind(v)])
-          return (
-            <div key={b.key} className={`ritem${i === cur.i ? ' cur' : ''}${t?.kind === 'compact' ? ' compact' : ''}${i < first ? ' folded' : ''}${auto}${big ? ' big' : ''}`}
-              onClick={() => { step.aim(i); onJump(i) }} title={t?.title}>
-              <span className={`rdot ${hue}`} />
-              <span className="rtitle">{t?.kind === 'compact' ? 'context compacted' : t?.title || oneLine(b.nodes[0].content.map(x => (x.t === 'text' ? x.md : '')).join(' '), 120) || '…'}</span>
-              {big ? <Preview className="rvis" vis={vis.filter(v => settings.previews && settings[visualKind(v)])} tree={t!.tree} width={visW + 30} />
-                : !auto && vis.length > 0 && <span className="rthumbs">{vis.slice(0, 2).map((v, k) => v.k === 'image'
-                ? <img key={k} src={blobUrl(v.blob, v.mime)} alt="" loading="lazy" />
-                : <span key={k} className="rtile">{v.k === 'md' ? '📄' : v.k === 'widget' ? '◳' : v.k === 'eq' ? '∑' : '📎'}</span>)}</span>}
-            </div>
-          )
-        })}
+        {bubbles.map((b, i) => i < from ? null       // a fork: from where it branched (its context is elsewhere)
+          : <RailRow key={b.key} b={b} i={i} isCur={i === cur.i} folded={i < first} zen={zen} settings={settings} visW={visW} pick={pick} />)}
+        {prompt !== undefined && <div className={`ritem rprompt${cur.i >= bubbles.length ? ' cur' : ''}`} onClick={() => pick(bubbles.length)} title="The prompt field">
+          <span className="rdot" /><span className="rtitle">{oneLine(prompt, 120) || 'New prompt'}</span></div>}
       </div>
     </div>
   )
@@ -1402,7 +1442,12 @@ function RefLink({ r }: { r: Ref }) {
 
 const PLUS = <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"><path d="M8 3v10M3 8h10" /></svg>
 
-function TurnBubble({ b, index, current, focus, live, leaving, fold, onFold, onBranch, miss, onReveal, doc, foldWork }: {
+// (drawn again only when what it shows changes: scrolling, the minimap and a streaming reply redraw the
+// chat around it many times a second, and a long chat's every bubble each time made both lag)
+const TurnBubble = memo(TurnBubbleOf, (a, b) => a.b === b.b && a.index === b.index && a.current === b.current && a.focus === b.focus
+  && a.live === b.live && a.leaving === b.leaving && a.fold === b.fold && !a.onBranch === !b.onBranch && a.miss === b.miss
+  && a.doc === b.doc && a.foldWork === b.foldWork)
+function TurnBubbleOf({ b, index, current, focus, live, leaving, fold, onFold, onBranch, miss, onReveal, doc, foldWork }: {
   foldWork?: boolean
   b: Bubble; index: number; current: boolean; focus: string; live: boolean; leaving: boolean; fold?: 'folded' | 'expanded'; onFold: () => void
   doc?: boolean

@@ -155,7 +155,7 @@ export function Composer({ draftKey, defaultModel, atEnd, fresh, forceBranch, di
       onChange: t => { setText(t); save(t, S.current.model); setComps(null) },
       onSubmit: send,
       onFocus: () => setFocused(true),
-      onBlur: () => setFocused(false),
+      onBlur: () => { setFocused(false); drafts.settle() },
     })
     view.current = v
     const focusNow = autoFocus || (atEnd && Date.now() - wantFocus.at < 60_000)

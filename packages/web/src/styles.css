@@ -366,7 +366,8 @@ body.resizing iframe, body.resizing canvas { pointer-events: none; }
 .bubble:hover .branch-here { opacity: 1; pointer-events: auto; }
 .bubble .branch-here:hover { color: var(--accent); border-color: var(--accent); }
 .bubble.leaving { opacity: 0; transform: translateY(24px) scale(.98); pointer-events: none; }
-.pending .bubble.sent { background: #f4f7fe; border-color: #d5e0f7; }
+.pending .bubble.sent { margin-bottom: 8px; }
+.pending .bubble.reply .live > .msg.assistant { background: none; padding: 0; }
 .pending .typing, .sticky .typing { display: flex; gap: 4px; padding: 8px 0 2px; }
 .pending .typing span, .sticky .typing span { width: 6px; height: 6px; border-radius: 50%; background: #b9b4a8; animation: blink 1s infinite ease-in-out; }
 .pending .typing span:nth-child(2), .sticky .typing span:nth-child(2) { animation-delay: .15s; } .pending .typing span:nth-child(3), .sticky .typing span:nth-child(3) { animation-delay: .3s; }
@@ -1160,3 +1161,7 @@ body.dragging-ui, body.dragging-ui * { user-select: none !important; -webkit-use
 .bugbtn { position: absolute; right: 14px; bottom: 12px; z-index: 6; border: 0; background: none; padding: 4px; color: var(--muted); opacity: .55; cursor: pointer; line-height: 0; }
 .bugbtn:hover { opacity: 1; color: var(--ink); }
 .bugbtn:disabled { cursor: progress; }
+
+/* the minimap's last line: the prompt field at the chat's end (its draft) */
+.ritem.rprompt { border-style: dashed; color: var(--muted); font-style: italic; }
+.ritem.rprompt .rdot { background: transparent; border: 1.5px solid var(--wire); }
