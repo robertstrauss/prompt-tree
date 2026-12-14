@@ -16,6 +16,8 @@ import { sourceOf } from './sources.ts'
 
 export interface GraphTurn extends Turn {
   group: string        // the merged conversation (its primary tree's id); `id` = `${group}/${first}`
+  /** The name given to the fork this turn starts (the side lists' rename), if any. */
+  name?: string
   check?: boolean      // the first turn of an automated check's session (GraphTree.check)
 }
 
@@ -138,7 +140,12 @@ export function graph(trees: Tree[]): Graph {
     const { turns, turnOf } = turnIndex(merged)
     const src = new Map<NodeId, string>()
     for (const m of [...members].reverse()) for (const id of m.nodes.keys()) src.set(id, m.info.id)   // primary wins
-    for (const t of turns) out.push({ ...t, tree: src.get(t.last) ?? primary.info.id, group: primary.info.id })
+    // a fork's name (renamed in the side lists): kept on the chat as `title:<its first node>`
+    const nameOf = (first: string) => members.map(m => m.meta[`title:${first}`]).find((x): x is string => typeof x === 'string')
+    for (const t of turns) {
+      const name = nameOf(t.first)
+      out.push({ ...t, tree: src.get(t.last) ?? primary.info.id, group: primary.info.id, ...(name ? { name } : {}) })
+    }
     nodeTurn.set(primary.info.id, turnOf)
     for (const m of members) groupOf.set(m.info.id, primary.info.id)
     // its own name; else one a fork was given automatically (a name the user gave a fork is the fork's)

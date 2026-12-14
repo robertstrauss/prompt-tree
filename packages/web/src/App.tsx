@@ -691,7 +691,7 @@ export function App() {
   )
   return (
     <div className={`app${started ? '' : ' starting'}${open?.mode === 'half' ? ' split' : ''}${split ? ' split2' : ''}${gitOn ? ' git' : ''}${zenOn ? ` zen${peek ? ' peek' : ''}` : ''}`}>
-      {listOn && started && <ListSidebar docs={docs || work} work={work} root={root} home={home} items={items} trees={g.trees} openGroup={open?.turn.group} openTree={open?.turn.tree} onOpenTurn={openTurn} onCanvas={work ? openSet : undefined}
+      {listOn && started && <ListSidebar docs={docs || work} work={work} root={root} home={home} items={items} trees={g.trees} openGroup={open?.turn.group} openTurn={open?.turn.id} onOpenTurn={openTurn} onCanvas={work ? openSet : undefined}
         columns={work ? openList : undefined} turns={g.turns}
         onOpen={openGroup} onOpenFull={openGroupFull} onOpenFile={(p: string) => openFileRef.current(p, 'full')} onOpenPdf={openPdf} onClose={toggleList} onChanged={onRefresh} onFork={forkGroup} showArchived={settings.archived} />}
       <div className="panes" ref={panes} style={{ '--split': `${splitAt * 100}%` } as React.CSSProperties}>

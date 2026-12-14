@@ -247,6 +247,8 @@ export const saveWorkspace = (root: string, ws: { open: string[]; sidebar: boole
 /** Show a chat's or document's file (else its folder) in the system's file manager. */
 export const reveal = (tree: string) => write('POST', '/api/reveal', { tree })
 export const setTitle = (tree: string, title: string) => write('POST', '/api/title', { tree, title })
+/** A fork (a branch of a chat, from its first turn) renamed. */
+export const setForkName = (turn: string, title: string) => write('POST', '/api/forkname', { turn, title })
 /** Chats that read or wrote a document's file: from the chat to the document. */
 export const getLinks = (): Promise<{ from: string; to: string; kind: 'read' | 'wrote' }[]> => fetch('/api/links').then(r => r.json())
 export const syncNotes = (root: string): Promise<{ changed?: boolean }> => write('POST', '/api/notes/sync', { root })

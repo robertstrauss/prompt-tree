@@ -564,6 +564,13 @@ export function serve(store: Store, port = 4777) {
             }
             throw new Error(`unknown op ${op}`)
           }
+          if (p === '/api/forkname' && req.method === 'POST') { // a fork (a branch of a chat) renamed in the side lists
+            const t = currentGraph().turns.find(x => x.id === String(b.turn ?? ''))
+            if (!t || !store.hasTree(t.tree)) throw new Error('no such fork')
+            const title = String(b.title ?? '').trim().slice(0, 200)
+            store.append(t.tree, [{ e: 'meta', id: t.tree, ts: new Date().toISOString(), set: { [`title:${t.first}`]: title || null } }]); get(t.tree)
+            return json(res, { ok: true })
+          }
           if (p === '/api/title' && req.method === 'POST') {    // a chat or document renamed
             const id = String(b.tree ?? ''), title = String(b.title ?? '').trim().slice(0, 200)
             if (!store.hasTree(id)) throw new Error('no such chat')

@@ -1,13 +1,16 @@
 // The ⋯ menu on each row of the list (SPEC §15): rename, fork, open in, archive (chats), delete. A
 // deleted row turns into a banner with Undo for 5 s (⌘Z/Ctrl-Z too); only then is it moved to the Trash.
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
-import { itemOp, setTitle, type ItemTarget } from './api.ts'
+import { itemOp, setForkName, setTitle, type ItemTarget } from './api.ts'
 
 export interface RowItem {
   key: string                 // unique in the list
   label: string               // its name, as shown
   target: ItemTarget
   chat?: { adapter?: string; archived?: boolean }   // a chat (else a file)
+  /** a fork (a branch of the chat `target` names, from this turn): renamed on its own; the chat's
+   *  delete and archive are not offered on it */
+  fork?: string
 }
 
 interface Ctx {
@@ -54,7 +57,8 @@ export function ItemActions({ children, onChanged, onFork }: { children: ReactNo
     rename: async (it, name) => {
       setRenaming(null)
       if (!name.trim() || name.trim() === it.label) return
-      await done('tree' in it.target && it.chat ? setTitle(it.target.tree, name.trim()) : itemOp(it.target, 'rename', { name: name.trim() }))
+      await done(it.fork ? setForkName(it.fork, name.trim())
+        : 'tree' in it.target && it.chat ? setTitle(it.target.tree, name.trim()) : itemOp(it.target, 'rename', { name: name.trim() }))
     },
     fork: it => { if (it.chat && 'tree' in it.target) onFork(it.target.tree); else done(itemOp(it.target, 'duplicate')) },
     archive: it => done(itemOp(it.target, 'archive', { on: !it.chat?.archived })),
@@ -96,9 +100,9 @@ export function ItemRow({ it, children }: { it: RowItem; children: ReactNode }) 
         <button onClick={pick(() => a.open(it, 'finder'))}>Finder</button>
         {agent && <button onClick={pick(() => a.open(it, 'agent'))}>{agent} (in Terminal)</button>}
         {!it.chat && <button onClick={pick(() => a.open(it, 'default'))}>Default app</button>}
-        <hr />
-        {it.chat && <button onClick={pick(() => a.archive(it))}>{it.chat.archived ? 'Unarchive' : 'Archive'}</button>}
-        <button className="danger" onClick={pick(() => a.del(it))}>Delete</button>
+        {!it.fork && <><hr />
+          {it.chat && <button onClick={pick(() => a.archive(it))}>{it.chat.archived ? 'Unarchive' : 'Archive'}</button>}
+          <button className="danger" onClick={pick(() => a.del(it))}>Delete</button></>}
       </div>}
     </div>
   )

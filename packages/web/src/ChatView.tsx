@@ -1496,20 +1496,26 @@ function TurnBubbleOf({ b, index, current, focus, live, leaving, fold, onFold, o
     {spawnNote && <span className="spawned">{SPAWN_TITLE[t!.spawn!]}</span>}
     {fold && <button className="foldin" onClick={onFold}>{fold === 'folded' ? '⊕ expand earlier context' : '⊖ collapse earlier context'}</button>}
   </div>
-  const render = (it: Item) => it.type === 'steps'
+  const render = (it: Item, copy?: React.ReactNode) => it.type === 'steps'
     ? <Steps key={it.nodes[0].id} nodes={it.nodes} open={it.nodes.some(n => n.id === focus)} live={live} />
-    : <Message key={it.node.id} node={it.node} live={live} index={index} turn={t?.id} />
+    : <Message key={it.node.id} node={it.node} live={live} index={index} turn={t?.id} copy={copy} />
   const ref = b.nodes.find(n => n.meta?.ref)?.meta?.ref as Ref | undefined
   const lone = !split && items.length === 1 && first.type === 'msg' && first.node.role === 'user' && first.node.kind === 'message'
   const shellOnly = items.length === 1 && first.type === 'msg' && first.node.actor?.agent === 'shell'
+  // a card's items, the copy button with the ✎ and ⋯ of its first message (on its own if it has none)
+  const card = (its: Item[], button: React.ReactNode) => {
+    const lead = its.findIndex(it => it.type === 'msg')
+    return <>{its.map((it, k) => render(it, k === lead ? button : undefined))}{lead < 0 && button}</>
+  }
+  const rest = split ? items.slice(1) : items
   return (
     <div className={`bubble${current ? ' current' : ''}${t?.kind === 'compact' ? ' compact' : ''}${leaving ? ' leaving' : ''}${miss ? ' miss' : ''}`}
       data-turn={t?.id} data-hue={badge?.hue} data-key={b.key} data-index={index} title={miss ? t?.title : undefined} onClick={miss ? onReveal : undefined}>
       {ref && <RefLink r={ref} />}
-      {split && <div className="bpart prompt">{head}{render(first)}<CardCopy title="Copy the prompt" get={() => copyOf([first])} /></div>}
-      <div className={`bpart${page ? ' page' : shellOnly ? ' bare' : lone ? ' prompt' : ''}`}>{!split && head}{(split ? items.slice(1) : items).map(render)}
-        <CardCopy title={pdfPage ? 'Copy the page: its text with the equations as LaTeX (read by MinerU on this machine)' : page ? 'Copy it' : lone ? 'Copy the prompt' : 'Copy the reply'}
-          get={() => (pdfPage ? pageMarkdown(pdfPage.path, pdfPage.page, copyOf(items)) : copyOf(split ? items.slice(1) : items))} /></div>
+      {split && <div className="bpart prompt">{head}{card([first], <CardCopy title="Copy the prompt" get={() => copyOf([first])} />)}</div>}
+      <div className={`bpart${page ? ' page' : shellOnly ? ' bare' : lone ? ' prompt' : ''}`}>{!split && head}
+        {card(rest, <CardCopy title={pdfPage ? 'Copy the page: its text with the equations as LaTeX (read by MinerU on this machine)' : page ? 'Copy it' : lone ? 'Copy the prompt' : 'Copy the reply'}
+          get={() => (pdfPage ? pageMarkdown(pdfPage.path, pdfPage.page, copyOf(items)) : copyOf(rest))} />)}</div>
       {onBranch && <button className="branch-here" title={doc ? 'insert editor' : 'branch here'} onClick={e => { e.stopPropagation(); onBranch() }}>{doc ? PLUS : MSG}</button>}
     </div>
   )
@@ -1614,13 +1620,15 @@ function NodeMenu({ node, turn }: { node: PathNode; turn?: string }) {
   )
 }
 
-function Message({ node, live, index, turn }: { node: PathNode; live: boolean; index: number; turn?: string }) {
+function Message({ node, live, index, turn, copy }: { node: PathNode; live: boolean; index: number; turn?: string
+  /** the card's copy button: the first message of a card carries it, beside its ✎ and ⋯ (shown on the card's hover) */
+  copy?: React.ReactNode }) {
   const ops = useContext(Ops)
   if (ops?.deleting.has(node.id)) {
     return <div className="msg deleted" data-node={node.id}>Deleted. <button onClick={e => { e.stopPropagation(); ops.undo(node.id) }} title="Undo (⌘Z)">Undo?</button></div>
   }
   const ref = node.meta?.ref as Ref | undefined
-  const tools = <span className="msg-tools"><EditMsg node={node} index={index} /><NodeMenu node={node} turn={turn} /></span>
+  const tools = <span className={`msg-tools${copy ? ' lead' : ''}`}><EditMsg node={node} index={index} /><NodeMenu node={node} turn={turn} />{copy}</span>
   if (node.kind === 'note') return <div className="divider" data-node={node.id}><span>context compacted · {when(node.ts)}</span></div>
   if (node.meta?.compact_summary) {
     return <details className="summary" data-node={node.id}><summary>summary of the earlier conversation</summary><Blocks blocks={node.content} node={node} live={live} /></details>
@@ -1629,7 +1637,7 @@ function Message({ node, live, index, turn }: { node: PathNode; live: boolean; i
   if (page) return <div className={`msg page${ref ? ' ref' : ''}`} data-node={node.id}><PdfPage path={page.path} page={page.page} />{tools}</div>
   const code = node.source?.adapter === 'script' ? node.content.find(b => b.t === 'code') as { src: string; lang?: string } | undefined : undefined
   if (code) return <div className="msg page script" data-node={node.id}>
-    <ScriptEditor src={code.src} lang={code.lang} onSave={to => rewriteNode({ tree: node.tree, node: node.id, to })} /></div>
+    <ScriptEditor src={code.src} lang={code.lang} onSave={to => rewriteNode({ tree: node.tree, node: node.id, to })} />{copy && <span className="msg-tools lead">{copy}</span>}</div>
   return <div className={`msg ${node.role}${node.actor?.agent === 'shell' ? ' shell' : node.actor?.agent === 'editor' ? ' note' : ''}${ref ? ' ref' : ''}`} data-node={node.id}><Blocks blocks={node.content} node={node} live={live} />{tools}</div>
 }
 

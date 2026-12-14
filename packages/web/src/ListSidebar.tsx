@@ -6,7 +6,7 @@ import { ChatPages } from './PageFrame.tsx'
 // document; files that are not documents yet are listed dimmed. In Work, the file browser also lists
 // the chats that worked in each folder, a click puts a chat or a file on the canvas (a PDF never read is
 // read first), and what is on the canvas is marked.
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { forkForest, type ForkNode } from './forks.ts'
 import { getDirs, when, type Dirs } from './api.ts'
 import type { GraphTree, GraphTurn } from '../../core/src/forest.ts'
@@ -14,11 +14,11 @@ import type { Item } from './prepare.ts'
 import { tilde } from './RootPicker.tsx'
 import { ItemActions, ItemRow } from './ItemMenu.tsx'
 
-export function ListSidebar({ docs, work, root, home, items, trees, turns, columns, onFocus, openGroup, openTree, onCanvas, onOpen, onOpenTurn, onOpenPdf, onOpenFile, onClose, onChanged, onFork, showArchived }: {
+export function ListSidebar({ docs, work, root, home, items, trees, turns, columns, onFocus, openGroup, openTurn, onCanvas, onOpen, onOpenTurn, onOpenPdf, onOpenFile, onClose, onChanged, onFork, showArchived }: {
   docs: boolean; work?: boolean; root: string; home: string; items: Item[]; trees: GraphTree[]; openGroup?: string
-  /** the fork open now (its session's tree), marked in the list */
-  openTree?: string
-  /** a fork merged into its chat: opened at its newest turn */
+  /** the turn open now: its fork is marked in the list */
+  openTurn?: string
+  /** a fork (a branch of a chat): opened at its newest turn */
   onOpenTurn: (t: GraphTurn) => void
   /** Work: the columns on the canvas, in order (listed on top, with how each stands), the turns, and focusing one */
   columns?: string[]; turns?: GraphTurn[]; onFocus?: (group: string) => void
@@ -33,15 +33,19 @@ export function ListSidebar({ docs, work, root, home, items, trees, turns, colum
 }) {
   const [filter, setFilter] = useState('')
   const [tick, setTick] = useState(0)                 // the folder read again after a ⋯ action
-  trees = showArchived ? trees : trees.filter(t => !t.archived)
-  const titleOf = useMemo(() => {
+  // (kept from render to render: the fork tree is built again only when the chats or turns change, not
+  // at every redraw of the app, which for thousands of turns made opening a chat slow)
+  const all = trees
+  trees = useMemo(() => (showArchived ? all : all.filter(t => !t.archived)), [all, showArchived])
+  const itemsRef = useRef(items); itemsRef.current = items
+  const forest = useMemo(() => {
     const first = new Map<string, Item>()
-    for (const i of items) { const f = first.get(i.group); if ((i.kind as string) !== 'draft' && (!f || i.ts < f.ts)) first.set(i.group, i) }
-    return (g: string) => first.get(g)?.title
-  }, [items])
-  const forest = useMemo(() => forkForest(trees, turns ?? [], titleOf), [trees, turns, titleOf])
+    for (const i of itemsRef.current) { const f = first.get(i.group); if ((i.kind as string) !== 'draft' && (!f || i.ts < f.ts)) first.set(i.group, i) }
+    return forkForest(trees, turns ?? [], g => first.get(g)?.title)
+  }, [trees, turns])
   const openNode = (n: ForkNode) => (n.root || !n.latest ? onOpen(n.group) : onOpenTurn(n.latest))
-  const on = (n: ForkNode) => (n.root ? n.group === openGroup && (!openTree || openTree === n.id || !forest.of.get(openTree) || forest.of.get(openTree)!.root) : n.id === openTree)
+  // the open turn's fork is marked (the chat itself, when it is on its main line)
+  const on = (n: ForkNode) => (openTurn ? forest.at.get(openTurn) === n : n.root && n.group === openGroup)
   return (
     <div className="listbar">
       <div className="lhead">
@@ -99,7 +103,7 @@ export function ForkRows({ n, depth, open: openAll, openNode, on, row, keep, onl
   const pages = n.root && !!n.t.pages
   const unfolded = open || (!!openAll && kids.length > 0)
   return (<>
-    <ItemRow it={{ key: `c:${n.id}`, label: n.title, target: { tree: n.id }, chat: { adapter: n.t.adapter, archived: n.t.archived } }}>
+    <ItemRow it={{ key: `c:${n.id}`, label: n.title, target: { tree: n.group }, chat: { adapter: n.t.adapter, archived: n.t.archived }, ...(n.turn ? { fork: n.turn } : {}) }}>
       <div className="lchat" style={depth ? { paddingLeft: depth * 14 } : undefined}>
         {kids.length || pages ? <button className={`lexp${unfolded ? ' open' : ''}`} onClick={() => setOpen(o => !o)}
           title={[kids.length && `${kids.length} ${kids.length === 1 ? 'fork' : 'forks'}`, pages && `${n.t.pages} ${n.t.pages === 1 ? 'widget or artifact' : 'widgets and artifacts'}`].filter(Boolean).join(', ')}>▸</button>
