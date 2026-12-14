@@ -8,13 +8,17 @@ import { AgentIcon } from './agentIcons.tsx'
 import { ItemRow } from './ItemMenu.tsx'
 import { onStoreChange } from './api.ts'
 import type { GraphTree, GraphTurn } from '../../core/src/forest.ts'
+import type { ForkNode, forkForest } from './forks.ts'
+import { ForkRows } from './ListSidebar.tsx'
 
 export type ColState = 'idle' | 'running' | 'new'
 const SEEN = 'pt.seen'
 const readSeen = (): Record<string, string> => { try { return JSON.parse(localStorage.getItem(SEEN) ?? '{}') } catch { return {} } }
 
-export function OnScreen({ groups, trees, turns, openGroup, onOpen }: {
+export function OnScreen({ groups, trees, turns, openGroup, onOpen, forest, openNode, on }: {
   groups: string[]; trees: GraphTree[]; turns: GraphTurn[]; openGroup?: string; onOpen: (group: string) => void
+  /** a chat's forks, unfolded under its row (as in the list below) */
+  forest?: ReturnType<typeof forkForest>; openNode?: (n: ForkNode) => void; on?: (n: ForkNode) => boolean
 }) {
   const byId = useMemo(() => new Map(trees.map(t => [t.id, t])), [trees])
   // each group's newest turn time, and its first turn's title (a chat without a title of its own)
@@ -75,6 +79,13 @@ export function OnScreen({ groups, trees, turns, openGroup, onOpen }: {
         {gs.map(gr => {
           const t = byId.get(gr), st = state(gr)
           const title = t?.title ?? first.get(gr)?.title ?? 'untitled'
+          const fn = forest?.of.get(gr)
+          // a chat with forks: its row with the fold arrow, its forks under it (the row itself focuses the column)
+          if (fn && fn.kids.length && openNode && on) return (
+            <ForkRows key={gr} n={fn} depth={0} className="lrow osrow" openNode={n => (n.root ? pick(gr) : openNode(n))}
+              on={n => (n.root ? gr === openGroup && on(n) : on(n))}
+              row={x => <span className="lt"><AgentIcon t={x.t} /><span className="ostitle">{x.root ? title : x.title}</span>{x.root && st && <i className={`cstate ${st}`} />}</span>} />
+          )
           return (
             <ItemRow key={gr} it={{ key: `a:${gr}`, label: title, target: { tree: gr }, ...(t?.doc ? {} : { chat: { adapter: t?.adapter, archived: t?.archived } }) }}>
               <button className={`lrow osrow${gr === openGroup ? ' on' : ''}`} onClick={() => pick(gr)}

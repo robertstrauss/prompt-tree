@@ -1,6 +1,7 @@
 // Permissions in the page (perms.ts): an agent's question as a card (allow once, always, or deny), and in
 // the prompt bar, the agent's permission mode and a gear that opens its settings file for the project. A turn starts the agent anew, so changes apply from the next.
 import { useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { answerPerm, getPermConfig, permAgentOf, permModeFor, PERM_MODES, savePermConfig, setPermModeFor, type PermConfig } from './api.ts'
 import type { Ask } from './livestate.ts'
 
@@ -78,7 +79,8 @@ function PermEditor({ agent, at, onClose }: { agent: 'claude' | 'codex' | 'gemin
   let bad = ''
   try { JSON.parse(text) } catch (e) { bad = (e as Error).message }
   return (
-    <div className="perm-modal" onClick={onClose}>
+    // (on the page itself: inside the zoomed chat column, its transform would place a fixed overlay in the column)
+    createPortal(<div className="perm-modal" onClick={onClose}>
       <div className="perm-dialog" onClick={e => e.stopPropagation()} onKeyDown={e => { if ((e.metaKey || e.ctrlKey) && e.key === 's') { e.preventDefault(); if (!bad) save() } }}>
         <div className="perm-dialog-head">
           <b>{agent === 'claude' ? 'Claude Code' : agent === 'codex' ? 'Codex' : 'Gemini'} permissions</b>
@@ -96,6 +98,6 @@ function PermEditor({ agent, at, onClose }: { agent: 'claude' | 'codex' | 'gemin
           <button className="primary" disabled={!!bad || !c} onClick={save}>Save</button>
         </div>
       </div>
-    </div>
+    </div>, document.body)
   )
 }

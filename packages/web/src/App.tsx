@@ -521,9 +521,23 @@ export function App() {
           const groupOfTurn = new Map(ng.turns.map(x => [x.id, x.group]))
           for (const x of ng.trees) if (x.spawned_by && groups.has(x.id)) groups.add(groupOfTurn.get(x.spawned_by) ?? '')
           for (const x of ng.trees) if (x.spawned_by && groups.has(groupOfTurn.get(x.spawned_by) ?? '')) groups.add(x.id)
+          // an open turn that was the end of its line follows it down to its new end (turns written since,
+          // e.g. by the same chat running in a terminal: the view shows the path to its turn's last node)
+          const had = new Set((gRef.current?.turns ?? []).flatMap(x => (x.parent ? [x.parent] : [])))
+          const kidsOf = new Map<string, Turn[]>()
+          for (const x of ng.turns) if (x.parent && !x.sticky) (kidsOf.get(x.parent) ?? kidsOf.set(x.parent, []).get(x.parent)!).push(x)
+          const tip = (t: Turn) => {
+            const seen = new Set<string>()
+            for (let ks = kidsOf.get(t.id); ks?.length && !seen.has(t.id); ks = kidsOf.get(t.id)) {
+              seen.add(t.id)
+              t = ks.find(k => k.tree === t.tree && k.group === t.group) ?? ks.reduce((a, b) => (b.last_ts > a.last_ts ? b : a))
+            }
+            return t
+          }
           const fresh = (o: Open | null) => {
             if (!o || o.fresh) return o
-            const nt = ng.turns.find(x => x.id === o.turn.id)
+            let nt = ng.turns.find(x => x.id === o.turn.id)
+            if (nt && !had.has(nt.id)) nt = tip(nt)
             return nt ? { ...o, turn: nt, rev: groups.has(o.turn.group) ? (o.rev ?? 0) + 1 : o.rev } : o
           }
           setOpen(fresh); setSide(fresh)
@@ -600,12 +614,12 @@ export function App() {
     requestAnimationFrame(() => canvas.current?.focus(first.id, 0.9))
   }, [items])
   /** Opened from the list: a chat at its latest turn, a document at its first page. */
-  const openGroupFull = (group: string, compose = false) => {
+  const openGroupFull = (group: string, compose = false, at?: string) => {
     const ts = (g?.turns ?? []).filter(t => t.group === group)
     if (!ts.length) return
     // (to write in it: a chat's newest turn, its prompt field in view)
-    const t = ts.reduce((a, b) => (isDoc.has(group) && !compose ? (b.ts < a.ts ? b : a) : (b.last_ts > a.last_ts ? b : a)))
-    openFromOutside(t, { mode: 'full', from: canvas.current?.rectOf(shownFor(t.id) ?? t.id) ?? undefined, ...(compose ? { compose: true, focus: t.last } : {}) })
+    const t = (at && ts.find(x => x.id === at)) || ts.reduce((a, b) => (isDoc.has(group) && !compose ? (b.ts < a.ts ? b : a) : (b.last_ts > a.last_ts ? b : a)))
+    openFromOutside(t, { mode: 'full', from: canvas.current?.rectOf(shownFor(t.id) ?? t.id) ?? undefined, ...(compose ? { compose: true, focus: t.last } : at ? { focus: t.last } : {}) })
   }
   // a click in the list: in a chat (or a split), that chat or document opens in its place; on the
   // canvas, its card is brought into view, and a second click on the same row opens it
@@ -623,14 +637,14 @@ export function App() {
     if (card) { canvas.current?.focus(card, 0.9); return }
     openFromOutside(t, { mode: 'full', focus: t.last })
   }
-  const openGroup = (group: string) => {
+  const openGroup = (group: string, at?: string) => {
     const again = lastPick.current?.group === group && Date.now() - lastPick.current.at < 8000
     lastPick.current = { group, at: Date.now() }
-    if (open || again) { lastPick.current = null; openGroupFull(group); return }
+    if (open || again) { lastPick.current = null; openGroupFull(group, false, at); return }
     const card = items.filter(t => t.group === group).reduce<Item | null>((a, b) => (!a || b.ts < a.ts ? b : a), null)
     if (card) { canvas.current?.focus(card.id, 0.9); return }
     if (work) { addToCanvas(group); return }       // shown once it is laid out
-    openGroupFull(group)
+    openGroupFull(group, false, at)
   }
   // the palette's view of things: each conversation's latest activity, and every action by name
   const lastByGroup = useMemo(() => {

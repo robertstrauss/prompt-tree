@@ -24,7 +24,7 @@ export function ListSidebar({ docs, work, root, home, items, trees, turns, colum
   columns?: string[]; turns?: GraphTurn[]; onFocus?: (group: string) => void
   /** Work: what is on the canvas */
   onCanvas?: Set<string>
-  onOpen: (group: string) => void; onOpenFull?: (group: string) => void; onOpenPdf?: (path: string) => Promise<void>; onOpenFile?: (path: string) => Promise<void>; onClose: () => void
+  onOpen: (group: string, at?: string) => void; onOpenFull?: (group: string) => void; onOpenPdf?: (path: string) => Promise<void>; onOpenFile?: (path: string) => Promise<void>; onClose: () => void
   /** after a ⋯ action: the graph read again */
   onChanged: () => void
   /** a chat forked: opened at its end, its prompt set to branch */
@@ -43,7 +43,8 @@ export function ListSidebar({ docs, work, root, home, items, trees, turns, colum
     for (const i of itemsRef.current) { const f = first.get(i.group); if ((i.kind as string) !== 'draft' && (!f || i.ts < f.ts)) first.set(i.group, i) }
     return forkForest(trees, turns ?? [], g => first.get(g)?.title)
   }, [trees, turns])
-  const openNode = (n: ForkNode) => (n.root || !n.latest ? onOpen(n.group) : onOpenTurn(n.latest))
+  // a chat's own row: the end of its main line (not its newest fork); a fork: its own newest turn
+  const openNode = (n: ForkNode) => (!n.latest ? onOpen(n.group) : n.root ? onOpen(n.group, n.kids.length ? n.latest.id : undefined) : onOpenTurn(n.latest))
   // the open turn's fork is marked (the chat itself, when it is on its main line)
   const on = (n: ForkNode) => (openTurn ? forest.at.get(openTurn) === n : n.root && n.group === openGroup)
   return (
@@ -55,7 +56,7 @@ export function ListSidebar({ docs, work, root, home, items, trees, turns, colum
         <button onClick={onClose} title="Hide the list">×</button>
       </div>
       <ItemActions onChanged={() => { setTick(t => t + 1); onChanged() }} onFork={onFork}>
-      {work && columns && turns && <OnScreen groups={columns} trees={trees} turns={turns} openGroup={openGroup} onOpen={onFocus ?? onOpen} />}
+      {work && columns && turns && <OnScreen groups={columns} trees={trees} turns={turns} openGroup={openGroup} onOpen={onFocus ?? onOpen} forest={forest} openNode={openNode} on={on} />}
       {docs ? <Files tick={tick} root={root} home={home} filter={filter} onOpen={onOpen} openGroup={openGroup}
         forest={work ? forest : undefined} openNode={openNode} on={on} onCanvas={onCanvas} onOpenPdf={work ? onOpenPdf : undefined} onOpenFile={onOpenFile} />
         : <Chats items={items} forest={forest} root={root} home={home} filter={filter} openNode={openNode} on={on} />}
