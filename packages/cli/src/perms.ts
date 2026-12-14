@@ -121,11 +121,17 @@ export function merged(agent: PermAgent, root: string): Record<string, unknown> 
   return join2(cur, add) as Record<string, unknown>
 }
 
+/** A new file's start: the keys each agent reads, empty (as its defaults). */
+export const SKELETON: Record<PermAgent, object> = {
+  claude: { permissions: { allow: [], ask: [], deny: [], additionalDirectories: [] } },
+  codex: { sandbox: 'workspace-write', approvalPolicy: 'on-request', config: {} },
+  gemini: { tools: { exclude: [] }, context: { includeDirectories: [] } },
+}
 export function read(agent: PermAgent, cwd: string) {
   const root = projectRoot(cwd), file = settingsFile(agent, root)
   let text = ''
   try { text = readFileSync(file, 'utf8') } catch { /* none yet */ }
-  return { agent, root, file: file.replace(homedir(), '~'), exists: !!text, text: text || '{\n}\n', suggested: JSON.stringify(merged(agent, root), null, 2) + '\n' }
+  return { agent, root, file: file.replace(homedir(), '~'), exists: !!text, text: text || JSON.stringify(SKELETON[agent], null, 2) + '\n', suggested: JSON.stringify(merged(agent, root), null, 2) + '\n' }
 }
 /** The file, as edited in the page: JSON (an object), or refused with the parse error. */
 export function write(agent: PermAgent, cwd: string, text: string) {

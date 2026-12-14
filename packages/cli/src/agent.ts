@@ -95,8 +95,10 @@ export function isLeaf(file: string, anchor: string): boolean {
   return lines.some(l => parse(l)?.uuid === anchor)
 }
 
-export interface SendReq { file: string; anchor: string; cwd?: string; text: string; model: string; branch: boolean; render?: boolean; effort?: string; rec?: Partial<RunRecord> }
+export interface SendReq { file: string; anchor: string; cwd?: string; text: string; model: string; branch: boolean; render?: boolean; effort?: string; perm?: string; rec?: Partial<RunRecord> }
 /** `--effort` (Claude Code: low, medium, high, xhigh, max), when one was chosen. */
+/** `--permission-mode`, when one was chosen in the prompt bar (else the project's settings decide). */
+const modeArgs = (m?: string) => (m && /^(default|acceptEdits|auto|plan|bypassPermissions|dontAsk)$/.test(m) ? ['--permission-mode', m] : [])
 const effortArgs = (e?: string) => (e && /^(low|medium|high|xhigh|max)$/.test(e) ? ['--effort', e] : [])
 
 /** Where the server's address and token are (perms: a turn's permission questions are sent there). */
@@ -130,7 +132,7 @@ export function startRun(r: SendReq, sync: (file: string) => string | undefined)
 
   const cwd = r.cwd && existsSync(r.cwd) ? r.cwd : homedir()
   // detached: it keeps going (and writing its session) if the server stops; see detach.ts
-  const proc = launch(run.id, bin(), ['-p', '--resume', s.sessionId, '--model', r.model, ...effortArgs(r.effort), '--output-format', 'stream-json', '--verbose', '--include-partial-messages', ...permFlags(run.id), ...renderFlags(r.render)],
+  const proc = launch(run.id, bin(), ['-p', '--resume', s.sessionId, '--model', r.model, ...effortArgs(r.effort), ...modeArgs(r.perm), '--output-format', 'stream-json', '--verbose', '--include-partial-messages', ...permFlags(run.id), ...renderFlags(r.render)],
     cwd, r.text, { kind: 'claude', file: s.file, ...r.rec })
   followClaude(run, proc, () => s.file, sync)
   return run
@@ -167,7 +169,7 @@ export function sessionFile(id: string, cwd: string): string | undefined {
   return undefined
 }
 
-export interface SeedReq { prompt: string; cwd?: string; model: string; render?: boolean; effort?: string; rec?: Partial<RunRecord> }
+export interface SeedReq { prompt: string; cwd?: string; model: string; render?: boolean; effort?: string; perm?: string; rec?: Partial<RunRecord> }
 
 /** A new `claude -p` session (a known id) whose first prompt is `prompt` (the transcript, then the
  *  user's prompt). `found(file)` is called once its session file exists, before each sync. */
@@ -177,7 +179,7 @@ export function startSeededRun(r: SeedReq, sync: (file: string) => string | unde
   const cwd = r.cwd && existsSync(r.cwd) ? r.cwd : homedir()
   const run = newRun(''), emit = run.emit
   emit(JSON.stringify({ type: 'pt_start', branch: true, seeded: true }))
-  const proc = launch(run.id, bin(), ['-p', '--session-id', sessionId, '--model', r.model, ...effortArgs(r.effort), '--output-format', 'stream-json', '--verbose', '--include-partial-messages', ...permFlags(run.id), ...renderFlags(r.render)],
+  const proc = launch(run.id, bin(), ['-p', '--session-id', sessionId, '--model', r.model, ...effortArgs(r.effort), ...modeArgs(r.perm), '--output-format', 'stream-json', '--verbose', '--include-partial-messages', ...permFlags(run.id), ...renderFlags(r.render)],
     cwd, r.prompt, { kind: 'claude', sessionId, ...r.rec })
   let file: string | undefined
   followClaude(run, proc, () => {

@@ -28,11 +28,16 @@ export const forgetHelp = () => { help = {} }
 export interface CliReq {
   cli: Cli; model: string; cwd?: string
   effort?: string                  // Codex: its reasoning effort (model_reasoning_effort)
+  perm?: string                    // the permission mode chosen in the prompt bar (codexMode / Gemini's --approval-mode)
   text: string                     // what is sent
   session?: string                 // continue this session of theirs (at its end)
   fork?: boolean                   // Codex: a copy of it, continued (a branch from its end)
   rec?: Partial<RunRecord>         // kept in its record (a chat it was started from, whether to title it)
 }
+/** Codex's sandbox and approvals for a prompt bar mode (none chosen: the project's codex.json, or its config). */
+const codexMode = (m?: string): { sandbox?: string; approvalPolicy?: string } =>
+  m === 'read-only' ? { sandbox: 'read-only', approvalPolicy: 'on-request' } : m === 'ask' ? { sandbox: 'workspace-write', approvalPolicy: 'untrusted' }
+    : m === 'auto' ? { sandbox: 'workspace-write', approvalPolicy: 'on-request' } : m === 'full' ? { sandbox: 'danger-full-access', approvalPolicy: 'never' } : {}
 export interface CliHooks {
   /** Read the session file in; the turn it now ends at. */
   sync: (cli: Cli, file: string) => string | undefined
@@ -106,9 +111,10 @@ export function startCliRun(r: CliReq, hooks: CliHooks): Run {
     args = ['--disable-warning=ExperimentalWarning', BRIDGE, JSON.stringify({ bin: 'codex', cwd, ...(r.session ? { session: r.session } : {}), ...(r.fork ? { fork: true } : {}),
       ...(model ? { model } : {}), ...(r.effort ? { effort: r.effort } : {}),
       // its questions to the page (approvals), and the project's settings for it (perms.ts)
-      ...(permServer() ? { perm: { tokenFile: permServer(), run: run.id } } : {}), settings: codexSettings(cwd) })]
+      ...(permServer() ? { perm: { tokenFile: permServer(), run: run.id } } : {}), settings: { ...codexSettings(cwd), ...codexMode(r.perm) } })]
   } else {
-    args = [...modelArg(r.model), ...(g.json ? ['--output-format', 'stream-json'] : []), ...(r.session && g.resume ? ['--resume', r.session] : [])]
+    const am = r.perm && /^(default|auto_edit|yolo|plan)$/.test(r.perm) && /--approval-mode/.test(helpOf('gemini')) ? ['--approval-mode', r.perm] : []
+    args = [...modelArg(r.model), ...am, ...(g.json ? ['--output-format', 'stream-json'] : []), ...(r.session && g.resume ? ['--resume', r.session] : [])]
   }
   run.emit(JSON.stringify({ type: 'pt_start', model: r.model, cwd }))
   // detached: it keeps going (and writing its session) if the server stops; see detach.ts

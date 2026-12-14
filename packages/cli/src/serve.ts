@@ -242,7 +242,12 @@ export function serve(store: Store, port = 4777) {
   /** The folder a chat's agent works in (for its permission settings): at its node, or as given. */
   const permCwd = (tree: unknown, node: unknown, cwd: unknown): string => {
     const t = String(tree ?? ''), n = String(node ?? '')
-    const c = t && store.hasTree(t) && n ? cwdAt(t, get(t).tree, n) : String(cwd ?? '')
+    let c = String(cwd ?? '')
+    if (t && store.hasTree(t)) {
+      // the node's folder, or (a node of a chat merged into this one, say) the chat's
+      try { c = (n ? cwdAt(t, get(t).tree, n) : undefined) ?? c } catch { /* not on this tree */ }
+      c ||= currentGraph().trees.find(x => x.id === t || x.merged.includes(t))?.cwd ?? ''
+    }
     if (!c || !existsSync(c)) throw new Error('no folder for this chat')
     return c
   }
@@ -299,6 +304,80 @@ export function serve(store: Store, port = 4777) {
     req.on('end', () => { try { ok(JSON.parse(s || '{}')) } catch (e) { bad(e) } })
   })
 
+  /** The permission mode chosen in the prompt bar (perms.ts MODES), if any. */
+  const permMode = (b: any): string | undefined => (typeof b.perm === 'string' && /^[a-zA-Z_-]{2,24}$/.test(b.perm) ? b.perm : undefined)
+  /** Starts the turn a send asks for (an agent's, a model's, a note, a command): its run's id. */
+  const startSend = (b: any): string => {
+    const eff = typeof b.effort === 'string' && /^[a-z]{2,12}$/.test(b.effort) ? b.effort : undefined
+            const tree = conv(String(b.tree))
+            const n = tree.nodes.get(String(b.node))
+            // a bare model name from another agent's turn ("gpt-6-astra" on a Codex reply) is that agent's
+            const ag = n?.actor?.agent, bare = String(b.model ?? '')
+            if ((ag === 'codex' || ag === 'gemini') && bare && !clis.cliOf(bare) && !agent.CLAUDE_MODELS.some(m => m.id === bare) && !modes.isMode(bare)
+              && !anthropic.isAnthropic(bare) && !local.isLocal(bare)) b.model = `${ag}/${bare}`
+            const api = anthropic.isAnthropic(String(b.model))
+            if (modes.isMode(String(b.model))) {              // the editor (a note) or the shell (a command run here)
+              if (!n) throw new Error('that turn is not in the store')
+              // a note after a part of a file edited here (a markdown section, a script's scope): into the file
+              const fp = filePart(n)
+              if ((b.model === modes.EDITOR || b.model === modes.EDITOR_PLAIN) && fp?.src.insert) {
+                const text = String(b.text ?? '')
+                if (!text.trim()) throw new Error('empty note')
+                const added = files.insert(String(b.tree), n, text, fp.src, fp.file)
+                get(String(b.tree))
+                const run = agent.newRun('')
+                run.finish({ code: 0, turn: added ? currentGraph().turnAt(String(b.tree), added.id) : undefined })
+                return run.id
+              }
+              const r = { store, tree: String(b.tree), anchor: n.id, text: String(b.text ?? ''), plain: b.model === modes.EDITOR_PLAIN, cwd: cwdAt(String(b.tree), tree, n.id),
+                turnOf: (t: string, id: string) => { get(t); return currentGraph().turnAt(t, id) } }
+              return (b.model === modes.SHELL ? modes.startShell(r) : modes.startNote(r)).id
+            }
+            if (api || local.isLocal(String(b.model))) {      // a local model or an API: replay the path, write the reply here
+              if (!n) throw new Error('that turn is not in the store')
+              const run = (api ? anthropic.startAnthropicRun : local.startLocalRun)({ effort: eff, store, tree: String(b.tree), conv: tree, anchor: n.id, text: String(b.text ?? ''), model: String(b.model),
+                turnOf: (t, id) => { get(t); return currentGraph().turnAt(t, id) } })
+              return run.id
+            }
+            const cli = clis.cliOf(String(b.model))
+            if (cli) {                                         // Codex or Gemini: their chat continued at its end, else a session of their own
+              if (!n) throw new Error('that turn is not in the store')
+              const tid = String(b.tree), t = get(tid).tree, cwd = cwdAt(tid, tree, n.id), text = String(b.text ?? '')
+              if (!text.trim()) throw new Error('empty prompt')
+              const atEnd = !(t.children.get(n.id)?.length)
+              const own = cli === 'codex' ? (t.meta.codex as { session?: string } | undefined)?.session : (t.meta.gemini as { session?: string } | undefined)?.session
+              const cont = !!own && atEnd && t.info.adapter === cli && (cli === 'codex' || clis.geminiCan().resume)
+              // a Codex process left on this session (from before a restart, or the machine slept): one gone
+              // quiet for minutes is stopped; one still working is waited for
+              if (cont && cli === 'codex' && own && !clis.active.has(own)) {
+                let pids: string[] = []
+                try { pids = execFileSync('pgrep', ['-f', `codex exec.*${own}`], { encoding: 'utf8' }).trim().split('\n').filter(Boolean) } catch { /* none */ }
+                const open = (t.meta.codex as { open?: string } | undefined)?.open, quiet = open ? Date.now() - Date.parse(open) : Infinity
+                if (pids.length && quiet < 120_000) throw new Error('Codex is still working on this chat in another run: its turn shows here as it is written. Send again when it ends.')
+                for (const pid of pids) try { process.kill(Number(pid)) } catch { /* gone */ }
+              }
+              const run = clis.startCliRun({ cli, model: String(b.model), effort: eff, perm: permMode(b), cwd, text: cont ? text : docSeed(tree, n, text) ?? seedPrompt(transcript(path(tree, n.id)), text),
+                ...(cont ? { session: own, fork: !!b.branch } : {}), rec: cont ? {} : { seeded: { tree: tid, node: n.id }, title: true } }, { sync: syncCli(cont ? undefined : { tree: tid, node: n.id }, cwd) })
+              if (!cont) titleWhenDone(run, turn => turn?.split('/')[0])
+              return run.id
+            }
+            if (n && n.source?.adapter !== 'claude-code') {    // not Claude Code's: a new session, seeded with the conversation
+              const tid = String(b.tree), cwd = cwdAt(tid, tree, n.id)
+              const prompt = docSeed(tree, n, String(b.text ?? '')) ?? seedPrompt(transcript(path(tree, n.id)), String(b.text ?? ''))
+              if (!String(b.text ?? '').trim()) throw new Error('empty prompt')
+              const run = agent.startSeededRun({ prompt, cwd, model: String(b.model ?? ''), render: !!b.render, effort: eff, perm: permMode(b), rec: { seeded: { tree: tid, node: n.id } } }, sync, file => {
+                claudeCode.importClaudeCode(store, file); ownSession(file)
+                const id = claudeCode.treeIdFor(file)
+                if (!get(id).tree.meta.seeded_from) { store.append(id, [{ e: 'meta', id, ts: new Date().toISOString(), set: { seeded_from: { tree: tid, node: n.id } } }]); get(id) }
+              })
+              return run.id
+            }
+            if (!n?.source?.uri || !n.source.anchor || !existsSync(n.source.uri)) throw new Error('that turn has no Claude Code session file to resume')
+            const run = agent.startRun({ effort: eff, perm: permMode(b), file: n.source.uri, anchor: n.source.anchor, cwd: n.meta?.cwd as string | undefined,
+              text: String(b.text ?? ''), model: String(b.model ?? ''), branch: !!b.branch, render: !!b.render }, sync)
+            return run.id
+            }
+
   const access = auth(store.home, port)
   detach.setRunsDir(join(store.home, 'runs'))
   agent.setPermServer(join(store.home, 'auth', 'server.json'))
@@ -319,79 +398,37 @@ export function serve(store: Store, port = 4777) {
           const b = await body(req)
           const eff = typeof b.effort === 'string' && /^[a-z]{2,12}$/.test(b.effort) ? b.effort : undefined   // the effort chosen beside the model
           if (p === '/api/send' && req.method === 'POST') {
-            // the run this starts is labelled with what it answers, once it exists
-            const before = new Set(agent.runs.keys()), info = { tree: String(b.tree), node: String(b.node), prompt: String(b.text ?? ''), model: String(b.model ?? ''), started: new Date().toISOString() }
-            res.once('finish', () => { for (const [id, r] of agent.runs) if (!before.has(id) && !r.info) { r.info = info; detach.annotate(id, { info }) } })
-            // a turn still running in this chat (a page reloaded mid-run sends again): not a second one beside it
-            for (const r of agent.runs.values()) if (!r.done && r.info?.tree === info.tree && r.info.model !== modes.EDITOR && r.info.model !== modes.EDITOR_PLAIN)
-              throw new Error('This chat is still answering: wait for its turn to end (it is shown at the end of the chat).')
-            const tree = conv(String(b.tree))
-            const n = tree.nodes.get(String(b.node))
-            // a bare model name from another agent's turn ("gpt-6-astra" on a Codex reply) is that agent's
-            const ag = n?.actor?.agent, bare = String(b.model ?? '')
-            if ((ag === 'codex' || ag === 'gemini') && bare && !clis.cliOf(bare) && !agent.CLAUDE_MODELS.some(m => m.id === bare) && !modes.isMode(bare)
-              && !anthropic.isAnthropic(bare) && !local.isLocal(bare)) b.model = `${ag}/${bare}`
-            const api = anthropic.isAnthropic(String(b.model))
-            if (modes.isMode(String(b.model))) {              // the editor (a note) or the shell (a command run here)
-              if (!n) throw new Error('that turn is not in the store')
-              // a note after a part of a file edited here (a markdown section, a script's scope): into the file
-              const fp = filePart(n)
-              if ((b.model === modes.EDITOR || b.model === modes.EDITOR_PLAIN) && fp?.src.insert) {
-                const text = String(b.text ?? '')
-                if (!text.trim()) throw new Error('empty note')
-                const added = files.insert(String(b.tree), n, text, fp.src, fp.file)
-                get(String(b.tree))
-                const run = agent.newRun('')
-                run.finish({ code: 0, turn: added ? currentGraph().turnAt(String(b.tree), added.id) : undefined })
-                return json(res, { run: run.id })
+            const info = { tree: String(b.tree), node: String(b.node), prompt: String(b.text ?? ''), model: String(b.model ?? ''), started: new Date().toISOString() }
+            const label = (id: string, inf: typeof info) => { const r = agent.runs.get(id); if (r && !r.info) { r.info = inf; detach.annotate(id, { info: inf }) } }
+            // a turn still running from the same place (the same chat's end): this one waits for it, then
+            // goes on from the turn it wrote. (Another branch of the same tree, a fork, is not in its way.)
+            const note = (m: string) => m === modes.EDITOR || m === modes.EDITOR_PLAIN
+            const busy = note(info.model) ? undefined : [...agent.runs.values()].find(r => !r.done && r.info?.tree === info.tree && r.info.node === info.node && !note(r.info.model))
+            if (busy) {
+              const q = agent.newRun(''); q.info = info
+              q.emit(JSON.stringify({ type: 'pt_queued' }))
+              const go = (line: string) => {
+                let e: any; try { e = JSON.parse(line) } catch { return }
+                if (e?.type !== 'pt_done') return
+                busy.listeners.delete(go)
+                const t = e.turn ? currentGraph().turns.find(x => x.id === e.turn) : undefined
+                const nb = t ? { ...b, tree: t.tree, node: t.last } : b
+                try {
+                  const id = startSend(nb), r = agent.runs.get(id)
+                  label(id, { ...info, tree: String(nb.tree), node: String(nb.node) }); q.info = undefined
+                  if (!r) return q.finish({ code: 1, error: 'the queued turn did not start' })
+                  const pipe = (l: string) => { let x: any; try { x = JSON.parse(l) } catch { x = null }
+                    if (x?.type === 'pt_done') { r.listeners.delete(pipe); q.finish({ code: x.code ?? 0, turn: x.turn, error: x.error }) } else q.emit(l) }
+                  for (const l of r.lines) pipe(l)
+                  if (!r.done) r.listeners.add(pipe)
+                } catch (err) { q.finish({ code: 1, error: (err as Error).message }) }
               }
-              const r = { store, tree: String(b.tree), anchor: n.id, text: String(b.text ?? ''), plain: b.model === modes.EDITOR_PLAIN, cwd: cwdAt(String(b.tree), tree, n.id),
-                turnOf: (t: string, id: string) => { get(t); return currentGraph().turnAt(t, id) } }
-              return json(res, { run: (b.model === modes.SHELL ? modes.startShell(r) : modes.startNote(r)).id })
+              busy.listeners.add(go)
+              return json(res, { run: q.id, queued: true })
             }
-            if (api || local.isLocal(String(b.model))) {      // a local model or an API: replay the path, write the reply here
-              if (!n) throw new Error('that turn is not in the store')
-              const run = (api ? anthropic.startAnthropicRun : local.startLocalRun)({ effort: eff, store, tree: String(b.tree), conv: tree, anchor: n.id, text: String(b.text ?? ''), model: String(b.model),
-                turnOf: (t, id) => { get(t); return currentGraph().turnAt(t, id) } })
-              return json(res, { run: run.id })
-            }
-            const cli = clis.cliOf(String(b.model))
-            if (cli) {                                         // Codex or Gemini: their chat continued at its end, else a session of their own
-              if (!n) throw new Error('that turn is not in the store')
-              const tid = String(b.tree), t = get(tid).tree, cwd = cwdAt(tid, tree, n.id), text = String(b.text ?? '')
-              if (!text.trim()) throw new Error('empty prompt')
-              const atEnd = !(t.children.get(n.id)?.length)
-              const own = cli === 'codex' ? (t.meta.codex as { session?: string } | undefined)?.session : (t.meta.gemini as { session?: string } | undefined)?.session
-              const cont = !!own && atEnd && t.info.adapter === cli && (cli === 'codex' || clis.geminiCan().resume)
-              // a Codex process left on this session (from before a restart, or the machine slept): one gone
-              // quiet for minutes is stopped; one still working is waited for
-              if (cont && cli === 'codex' && own && !clis.active.has(own)) {
-                let pids: string[] = []
-                try { pids = execFileSync('pgrep', ['-f', `codex exec.*${own}`], { encoding: 'utf8' }).trim().split('\n').filter(Boolean) } catch { /* none */ }
-                const open = (t.meta.codex as { open?: string } | undefined)?.open, quiet = open ? Date.now() - Date.parse(open) : Infinity
-                if (pids.length && quiet < 120_000) throw new Error('Codex is still working on this chat in another run: its turn shows here as it is written. Send again when it ends.')
-                for (const pid of pids) try { process.kill(Number(pid)) } catch { /* gone */ }
-              }
-              const run = clis.startCliRun({ cli, model: String(b.model), effort: eff, cwd, text: cont ? text : docSeed(tree, n, text) ?? seedPrompt(transcript(path(tree, n.id)), text),
-                ...(cont ? { session: own, fork: !!b.branch } : {}), rec: cont ? {} : { seeded: { tree: tid, node: n.id }, title: true } }, { sync: syncCli(cont ? undefined : { tree: tid, node: n.id }, cwd) })
-              if (!cont) titleWhenDone(run, turn => turn?.split('/')[0])
-              return json(res, { run: run.id })
-            }
-            if (n && n.source?.adapter !== 'claude-code') {    // not Claude Code's: a new session, seeded with the conversation
-              const tid = String(b.tree), cwd = cwdAt(tid, tree, n.id)
-              const prompt = docSeed(tree, n, String(b.text ?? '')) ?? seedPrompt(transcript(path(tree, n.id)), String(b.text ?? ''))
-              if (!String(b.text ?? '').trim()) throw new Error('empty prompt')
-              const run = agent.startSeededRun({ prompt, cwd, model: String(b.model ?? ''), render: !!b.render, effort: eff, rec: { seeded: { tree: tid, node: n.id } } }, sync, file => {
-                claudeCode.importClaudeCode(store, file); ownSession(file)
-                const id = claudeCode.treeIdFor(file)
-                if (!get(id).tree.meta.seeded_from) { store.append(id, [{ e: 'meta', id, ts: new Date().toISOString(), set: { seeded_from: { tree: tid, node: n.id } } }]); get(id) }
-              })
-              return json(res, { run: run.id })
-            }
-            if (!n?.source?.uri || !n.source.anchor || !existsSync(n.source.uri)) throw new Error('that turn has no Claude Code session file to resume')
-            const run = agent.startRun({ effort: eff, file: n.source.uri, anchor: n.source.anchor, cwd: n.meta?.cwd as string | undefined,
-              text: String(b.text ?? ''), model: String(b.model ?? ''), branch: !!b.branch, render: !!b.render }, sync)
-            return json(res, { run: run.id })
+            const id = startSend(b)
+            label(id, info)
+            return json(res, { run: id })
           }
           if (p === '/api/new' && req.method === 'POST') {      // a new chat in a folder: an agent, a model, a note or a command
             const model = String(b.model ?? ''), text = String(b.text ?? '')
@@ -403,14 +440,14 @@ export function serve(store: Store, port = 4777) {
             const turnOf = (t: string, id: string) => { get(t); return currentGraph().turnAt(t, id) }
             if (clis.cliOf(model)) {                          // Codex or Gemini: a new session of theirs there
               const base = { tree: '', node: '', prompt: text, model, started: new Date().toISOString() }
-              const run = clis.startCliRun({ cli: clis.cliOf(model)!, model, cwd, text, effort: eff, rec: { title: true, info: base } }, { sync: syncCli(undefined, cwd) })
+              const run = clis.startCliRun({ cli: clis.cliOf(model)!, model, cwd, text, effort: eff, perm: permMode(b), rec: { title: true, info: base } }, { sync: syncCli(undefined, cwd) })
               titleWhenDone(run, turn => turn?.split('/')[0])
               labelWhenKnown(run, base, () => run.tree)
               return json(res, { run: run.id })
             }
             if (!modes.isMode(model) && !anthropic.isAnthropic(model) && !local.isLocal(model)) {   // Claude Code: a new session there
               const base = { tree: '', node: '', prompt: text, model, started: new Date().toISOString() }
-              const run = agent.startSeededRun({ prompt: text, cwd, model, render: !!b.render, effort: eff, rec: { title: true, info: base } }, sync, file => { claudeCode.importClaudeCode(store, file); ownSession(file) })
+              const run = agent.startSeededRun({ prompt: text, cwd, model, render: !!b.render, effort: eff, perm: permMode(b), rec: { title: true, info: base } }, sync, file => { claudeCode.importClaudeCode(store, file); ownSession(file) })
               titleWhenDone(run, () => run.file ? claudeCode.treeIdFor(run.file) : undefined)
               labelWhenKnown(run, base, () => run.file ? claudeCode.treeIdFor(run.file) : undefined)
               return json(res, { run: run.id })

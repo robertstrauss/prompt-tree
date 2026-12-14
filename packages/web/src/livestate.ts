@@ -13,6 +13,7 @@ export interface Live {
   steps: Step[]
   todos: Todo[] | null
   asks: Ask[]            // permission questions waiting for the user (perms.ts)
+  queued?: boolean       // waiting for a turn running from the same place to end
 }
 /** An agent's question: may it use this tool so? `rule`: what "always" would add (Claude Code). */
 export interface Ask { id: string; agent: 'claude' | 'codex' | 'gemini'; tool: string; input: any; kind?: string; rule?: string | null }
@@ -31,6 +32,8 @@ export const lastLine = (t: string) => t.trim().split('\n').filter(Boolean).at(-
 /** One event in. */
 export function liveStep(l: Live, e: any): Live {
   if (e.type === 'pt_permission') return l.asks.some(a => a.id === e.id) ? l : { ...l, asks: [...l.asks, { id: e.id, agent: e.agent, tool: e.tool, input: e.input, kind: e.kind, rule: e.rule }] }
+  if (e.type === 'pt_queued') return { ...l, queued: true }
+  if (l.queued && e.type !== 'pt_done') l = { ...l, queued: false }
   if (e.type === 'pt_permission_done') return { ...l, asks: l.asks.filter(a => a.id !== e.id) }
   if (e.type === 'pt_text') return { ...l, out: [e.text], partial: '', thinkingNow: false }
   if (e.type === 'pt_thinking') return { ...l, thinking: e.text, thinkingNow: true }

@@ -26,7 +26,7 @@ export function LiveView({ l, done, compact }: { l: Live; done?: boolean; compac
       {!done && l.asks.map(a => <AskCard key={a.id} a={a} />)}
       {/* not done: always a line saying so, and what it is doing (until it ends) */}
       {!done && <div className="live-status working"><span className="typing"><span /><span /><span /></span>
-        {l.asks.length ? 'Waiting for your answer' : l.thinkingNow ? 'Thinking' : status ?? (text ? 'Writing' : 'Working')}</div>}
+        {l.queued ? 'Queued: starts when the turn running here ends' : l.asks.length ? 'Waiting for your answer' : l.thinkingNow ? 'Thinking' : status ?? (text ? 'Writing' : 'Working')}</div>}
     </div>
   )
 }

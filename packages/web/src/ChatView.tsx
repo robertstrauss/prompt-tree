@@ -125,7 +125,9 @@ const Ops = createContext<NodeOps | null>(null)
 /** A prompt on its way: what was sent, and the reply as it streams in. */
 interface Reply { model: string; live: Live; error?: string; done?: boolean; turn?: string }
 /** A prompt being sent, and its replies as they come: one, or one per model when sent to several. */
-interface Pending { after: number; prompt: string; runs: Reply[]; settle?: string }   // settle: the turn it wrote, shown once the chat is read again
+interface Pending { after: number; prompt: string; runs: Reply[]; settle?: string
+  /** the turns there were when it was sent: any after them is the run's own, read in as it writes (drawn when it ends, not as an empty space above it) */
+  upto?: number }   // settle: the turn it wrote, shown once the chat is read again
 /** What a field after this turn sends to by default: the turn's model, or its editor or shell. */
 const modelOf = (b: { nodes: PathNode[] }) => {
   const n = b.nodes.findLast(n => (n.actor?.model && n.actor.model !== '<synthetic>') || n.actor?.agent === 'editor' || n.actor?.agent === 'shell')
@@ -346,7 +348,7 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
   const send = async (i: number, text: string, models: string[], branch: boolean) => {
     const b = bubbles[i], node = b.nodes.at(-1)!, key = b.turn?.id ?? b.key
     const atEnd = i === lastIdx && !branch && models.length === 1
-    setPending({ after: i, prompt: text, runs: models.map(model => ({ model, live: liveInit() })) })
+    setPending({ after: i, upto: bubbles.length, prompt: text, runs: models.map(model => ({ model, live: liveInit() })) })
     let left = models.length
     const turns: (string | undefined)[] = []          // each run's new turn, in the order of `models`
     let lost = false                                  // (its stream given up on: the store has what it wrote)
@@ -361,9 +363,20 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
         setQueued([]); setCut(null); setOpened(o => new Set(o).add(key))
       } else if (!q.length) { drafts.save(key, key, text, models[0]); setComposerGen(n => n + 1) }   // at the end: the error stays shown, the prompt back in the field
     }
+    const errs: string[] = []
     const ids = await Promise.all(models.map((model, k) => sendPrompt({ tree: node.tree, node: node.id, text, model, branch: branch || k > 0 })
-      .catch(e => { setPending(p => p && { ...p, runs: p.runs.map((r, j) => (j === k ? { ...r, error: (e as Error).message, done: true } : r)) }); finished(); return null })))
-    if (ids.every(x => x === null)) return
+      .catch(e => { errs[k] = (e as Error).message; return null })))
+    // not taken at all (the server refused it): no prompt shown as sent; it is back in its field, the
+    // reason said above it
+    if (ids.every(x => x === null)) {
+      setPending(null)
+      const q = queuedRef.current
+      drafts.save(key, key, [text, ...q.map(x => x.text)].join('\n\n'), models[0]); setQueued([])
+      if (i < lastIdx) setOpened(o => new Set(o).add(key)); else setComposerGen(n => n + 1)
+      setError(errs.find(Boolean) ?? 'not sent')
+      return
+    }
+    ids.forEach((x, k) => { if (x === null) { setPending(p => p && { ...p, runs: p.runs.map((r, j) => (j === k ? { ...r, error: errs[k], done: true } : r)) }); finished() } })
     drafts.remove(key)
     setOpened(o => { const n = new Set(o); n.delete(key); return n })
     if (i < lastIdx) setTimeout(() => setCut(i), 380)            // after the leaving animation
@@ -397,7 +410,7 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
       // none (yet: a new chat's run is labelled with it once its session is read in): asked again when the
       // chat next changes, as it does while an agent writes to it
       if (!mine.length) { attached.current = false; return }
-      setPending({ after: bubbles.length - 1, prompt: mine[0].prompt, runs: mine.map(x => ({ model: x.model, live: liveInit() })) })
+      setPending({ after: bubbles.length - 1, upto: bubbles.length, prompt: mine[0].prompt, runs: mine.map(x => ({ model: x.model, live: liveInit() })) })
       const sc = scroller.current                     // (followed if the view is at the chat's end)
       following.current = !!sc && sc.scrollHeight - sc.scrollTop - sc.clientHeight < sc.clientHeight * 0.6
       mine.forEach((x, k) => watch(x.id, k, (t, err) => { if (!err) settle(t) }))
@@ -1216,6 +1229,7 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
               onOpen={p => onOpen(p, { mode, focus: p.first })} onSplit={onSplit && (p => onSplit(p, p.first))} />}
             {shown.map((b, k) => {
               const i = first + k
+              if (pending && !pending.settle && pending.upto !== undefined && i >= pending.upto) return null
               const fold: 'folded' | 'expanded' | undefined = b.turn?.kind === 'compact' && i > 0 && !settings.expandCompacted
                 ? (i === first ? 'folded' : 'expanded') : undefined
               const key = b.turn?.id ?? b.key

@@ -1,8 +1,7 @@
 // Permissions in the page (perms.ts): an agent's question as a card (allow once, always, or deny), and in
-// the prompt bar, a shield button that adds the suggested rules for the chat's project and a gear that
-// opens that agent's settings file to edit. A turn starts the agent anew, so changes apply from the next.
+// the prompt bar, the agent's permission mode and a gear that opens its settings file for the project. A turn starts the agent anew, so changes apply from the next.
 import { useEffect, useState } from 'react'
-import { answerPerm, applyPermSuggestion, getPermConfig, permAgentOf, savePermConfig, type PermConfig } from './api.ts'
+import { answerPerm, getPermConfig, permAgentOf, permModeFor, PERM_MODES, savePermConfig, setPermModeFor, type PermConfig } from './api.ts'
 import type { Ask } from './livestate.ts'
 
 const what = (a: Ask): string => {
@@ -41,25 +40,26 @@ export function AskCard({ a }: { a: Ask }) {
   )
 }
 
-/** The prompt bar's buttons: suggested permissions, and the settings file (for this model's agent). */
+/** The prompt bar's permission mode (for this model's agent) and the gear for its settings file. */
 export function PermButtons({ model, at }: { model: string; at?: { tree: string; node: string } }) {
   const agent = permAgentOf(model)
-  const [open, setOpen] = useState(false), [note, setNote] = useState('')
-  if (!agent || !at) return null
-  const suggest = async () => {
-    try { const c = await applyPermSuggestion(agent, at); setNote(`Suggested rules added to ${c.file}`) } catch (e) { setNote((e as Error).message) }
-    setTimeout(() => setNote(''), 4000)
-  }
+  const [open, setOpen] = useState(false), [mode, setMode] = useState(() => (agent ? permModeFor(agent) : ''))
+  useEffect(() => { if (agent) setMode(permModeFor(agent)) }, [agent])
+  if (!agent) return null
+  const modes = PERM_MODES[agent]
   return <span className="perm-btns-bar">
-    <button className="icon-btn" title="Add the suggested permissions for this project: work in it, read-only git, its build and tests; never push or read credentials. Applies from the next message." onClick={suggest}>🛡</button>
-    <button className="icon-btn" title="Permission settings for this project (applies from the next message)" onClick={() => setOpen(true)}>⚙</button>
-    {note && <span className="perm-note">{note}</span>}
-    {open && <PermEditor agent={agent} at={at} onClose={() => setOpen(false)} />}
+    <select className={`perm-mode${mode === 'bypassPermissions' || mode === 'full' || mode === 'yolo' ? ' risky' : ''}`} value={mode}
+      title={`Permissions: ${modes.find(m => m[0] === mode)?.[2] ?? ''} (from the next message)`}
+      onChange={e => { setPermModeFor(agent, e.target.value); setMode(e.target.value) }}>
+      {modes.map(([v, l, d]) => <option key={v} value={v} title={d}>{l}</option>)}
+    </select>
+    {at && <button className="icon-btn" title="Permission settings for this project: rules, folders (from the next message)" onClick={() => setOpen(true)}>⚙</button>}
+    {open && at && <PermEditor agent={agent} at={at} onClose={() => setOpen(false)} />}
   </span>
 }
 
 const HELP: Record<string, string> = {
-  claude: 'permissions.allow / deny / ask: rules like "Bash(pnpm test:*)", "Edit(//abs/path/**)", "WebFetch(domain:example.com)". additionalDirectories: more folders it may use. defaultMode: "default", "acceptEdits", "plan".',
+  claude: 'permissions.allow / ask / deny: rules like "Bash(pnpm test:*)", "Edit(//abs/path/**)", "WebFetch(domain:example.com)". permissions.additionalDirectories: more folders it may use.',
   codex: 'sandbox: "read-only", "workspace-write", "danger-full-access". approvalPolicy: "untrusted", "on-request", "on-failure", "never". config: Codex config overrides (dotted keys), e.g. "sandbox_workspace_write.network_access": true.',
   gemini: 'Gemini CLI workspace settings, e.g. tools.exclude / tools.allowed, context.includeDirectories.',
 }

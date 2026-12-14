@@ -148,10 +148,10 @@ async function write(method: string, url: string, body: unknown): Promise<any> {
 /** Send `text` after the node (a turn's last node) of `tree`; returns the run id. */
 /** A new chat in a folder; returns the run (its pt_done carries the new turn). */
 export async function newChat(req: { cwd: string; text: string; model: string; doc?: boolean; content?: Block[]; from?: { tree: string; node: string } }): Promise<string> {
-  return (await write('POST', '/api/new', { ...req, effort: effortFor(req.model) || undefined, render: readSettings().renderTools })).run
+  return (await write('POST', '/api/new', { ...req, effort: effortFor(req.model) || undefined, perm: permModeOf(req.model) || undefined, render: readSettings().renderTools })).run
 }
 export async function sendPrompt(req: { tree: string; node: string; text: string; model: string; branch: boolean }): Promise<string> {
-  return (await write('POST', '/api/send', { ...req, effort: effortFor(req.model) || undefined, render: readSettings().renderTools })).run
+  return (await write('POST', '/api/send', { ...req, effort: effortFor(req.model) || undefined, perm: permModeOf(req.model) || undefined, render: readSettings().renderTools })).run
 }
 
 /** A run's events, as they come: claude's stream-json, then { type: 'pt_done', turn?, error? }. */
@@ -312,3 +312,23 @@ export const applyPermSuggestion = (agent: PermAgent, at: { tree: string; node: 
 /** Which agent's permissions a model's chat has (none for notes, the shell or the API). */
 export const permAgentOf = (model: string): PermAgent | null =>
   /^codex\//.test(model) ? 'codex' : /^gemini\//.test(model) ? 'gemini' : /^claude-/.test(model) ? 'claude' : null
+
+/** The permission modes in the prompt bar, per agent ('' : the project's settings decide). */
+export const PERM_MODES: Record<PermAgent, [string, string, string][]> = {
+  claude: [['', 'Ask', 'Asks before edits and commands not allowed in the settings'], ['acceptEdits', 'Accept edits', 'Edits files without asking; asks before other commands'],
+    ['auto', 'Auto', 'Decides itself what is safe to do without asking'], ['plan', 'Plan', 'Reads and plans only; changes nothing'],
+    ['bypassPermissions', 'Full access', 'Does anything without asking (deny rules still apply)']],
+  codex: [['', 'Project settings', "The project's codex.json, else Codex's own config"], ['read-only', 'Read only', 'Reads; asks for anything else'],
+    ['ask', 'Ask', 'Works in the folder; asks before commands it does not trust'], ['auto', 'Auto', 'Works in the folder; asks to go outside it'],
+    ['full', 'Full access', 'No sandbox, never asks']],
+  gemini: [['', 'Ask', 'Asks before tools that change things'], ['auto_edit', 'Accept edits', 'Edits files without asking'],
+    ['plan', 'Plan', 'Read only'], ['yolo', 'Full access', 'Does anything without asking']],
+}
+const PERM_KEY = 'pt.permmode'
+export const permModeFor = (agent: PermAgent): string => { try { return JSON.parse(localStorage.getItem(PERM_KEY) ?? '{}')[agent] ?? '' } catch { return '' } }
+export const setPermModeFor = (agent: PermAgent, mode: string) => {
+  let all: Record<string, string> = {}
+  try { all = JSON.parse(localStorage.getItem(PERM_KEY) ?? '{}') } catch { /* */ }
+  localStorage.setItem(PERM_KEY, JSON.stringify({ ...all, [agent]: mode }))
+}
+function permModeOf(model: string): string { const a = permAgentOf(model); return a ? permModeFor(a) : '' }
