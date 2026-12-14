@@ -904,14 +904,33 @@ An agent never sits stuck or silently denied on a permission it would ask a term
   Codex: `acceptForSession`), **Deny**. A server restart: the asker sees "missing" and asks again.
   No answer for a day: denied. "Always" never writes a rule for credential files, `.env`, `git push`,
   `sudo` or `rm -rf`, nor outside a known project folder (never the home folder).
-- **Settings per project** (the git root of the chat's folder), from the prompt bar: 🛡 merges the
-  suggested rules in (nothing removed), ⚙ opens the file in a JSON editor (validated; ⌘S saves).
+- **Mode**, in the prompt bar, per agent (kept in the browser): Claude Code `--permission-mode` (Ask,
+  Accept edits, Auto, Plan, Full access); Codex sandbox + approvals (Project settings, Read only, Ask,
+  Auto, Full access); Gemini `--approval-mode`. Unset: the project's settings decide.
+- **Settings per project** (the git root of the chat's folder): ⚙ opens the file in a JSON editor
+  (validated; ⌘S saves; a new file starts as a skeleton of its keys; "Merge suggestions" adds the
+  suggested rules, nothing removed).
   Claude Code: `<root>/.claude/settings.local.json` (its own). Codex: `<root>/.prompt-tree/codex.json`
   (`sandbox`, `approvalPolicy`, `config` overrides; given to `thread/start` / `thread/resume`).
   Gemini: `<root>/.gemini/settings.json` (its own). Suggestions: read/edit/write the project, read-only
   git and search, the project's build/test/lint commands; deny `git push`, `rm -rf`, `sudo`, each CLI's
   credential files, `~/.ssh`, `~/.aws`, `.env`. Each turn starts its agent anew, so a saved change
   applies from the next message; no process needs restarting. Not offered for a chat in the home folder.
+- **Sending while a turn runs**: a send from the same node as a running turn waits for it, then goes
+  on from the turn it wrote; a branch (a fork, an ask note) never waits. A send refused, or ending with
+  no reply, is not shown as sent: its text goes back to its field, the reason above it.
+
+### 15.ac Forks in the lists; copy; finding (built 2026-12-14)
+- The chats list and the file tree show forks under their chat, to any depth (`forks.ts`): sessions
+  copied from a chat and merged into it, under the turn they left from; chats seeded from a turn of
+  another, under that one. Each has its own arrow and ⋯ menu (renamed on its own). A fork working in
+  another folder is also listed there. "Active" (the canvas columns) is split into chats, documents,
+  and scripts and files.
+- Every card has a copy icon (top right, on hover; zen: only near it): its messages as markdown; a PDF
+  page as MinerU reads it (text with `$…$` and `$$…$$` LaTeX), else its text layer.
+- Finding in an open chat or document matches the words as a phrase (the last as typed so far), with
+  nothing found by meaning only; the search across chats is as before.
+- Canvas: off the timeline, each branch stacks its own cards (no rows shared across lanes).
 
 ## 16. Graph mode
 
