@@ -89,3 +89,14 @@ test('timeline: an off-screen card shares a row without stretching it; thin item
   const thin = layout([T('a', null), { ...T('b', 'a'), h: 6, gap: 4 }, T('c', 'b')], { rowH: 50, gap: 10 })
   assert.deepEqual(['a', 'b', 'c'].map(id => thin.placed.get(id)!.y), [0, 50, 60])
 })
+
+test('branches stack on their own: a tall card in one lane does not push down the next card in another', () => {
+  // a → b (tall) → c on the main line; a → x → y a side branch of short cards
+  const items = [T('a', null), { ...T('b', 'a'), h: 300 }, T('c', 'b'), T('d', 'c'), T('e', 'd'), T('x', 'a'), T('y', 'x'), T('z', 'y')]
+  const l = layout(items, { rowH: 72, gap: 12 })
+  const y = (id: string) => l.placed.get(id)!.y
+  assert.equal(y('b'), y('x'))                       // both one step below a
+  assert.equal(y('c'), y('b') + 300 + 12)            // below the tall card
+  assert.equal(y('y'), y('x') + 60 + 12)             // not stretched to the tall card's height
+  assert.ok(l.placed.get('x')!.lane > l.placed.get('b')!.lane)
+})

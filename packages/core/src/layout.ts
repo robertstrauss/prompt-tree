@@ -149,17 +149,29 @@ export function layout(items: LayoutItem[], o: LayoutOptions = {}): Layout {
   let x0 = 0, height = 0
   cols.forEach((c, ci) => {
     // lanes: branches nearer the top (then earlier) first, so they sit closest to their parent
-    const lanes: [number, number][][] = []          // per lane: occupied [from, to] row intervals
+    // Off the timeline, branches are independent: each stacks its own cards from just below the turn it
+    // leaves (a short card is not stretched to the height of a tall one in a neighbouring lane), and
+    // lanes are kept apart by the space branches take up, not by rows.
+    const yOf = new Map<string, number>(), span = new Map<Branch, [number, number]>()
+    let yEnd = 0
+    if (!shared) for (const b of c.branches) {             // (a branch's parent's branch comes before it)
+      const py = b.parent ? yOf.get(b.parent.id) : undefined
+      let y = b.parent && py !== undefined ? py + hOf(b.parent) + gOf(b.parent) : 0
+      for (const e of b.items) { yOf.set(e.t.id, y); y += hOf(e.t) + gOf(e.t) }
+      span.set(b, [py ?? 0, y]); yEnd = Math.max(yEnd, y)
+    }
+    const startOf = (b: Branch) => (shared ? b.start : span.get(b)![0]), endOf = (b: Branch) => (shared ? b.end : span.get(b)![1] - 1)
+    const lanes: [number, number][][] = []          // per lane: occupied [from, to] intervals (rows; off the timeline, y)
     const free = (l: number, a: number, z: number) => (lanes[l] ?? []).every(([s, e]) => z < s || a > e)
     // (by start row, then by the parent's lane, so a branch off the main line is placed before
     // branches off its neighbours; parents always start higher, so their lanes are known)
     const byStart = new Map<number, Branch[]>()
-    for (const b of c.branches) (byStart.get(b.start) ?? byStart.set(b.start, []).get(b.start)!).push(b)
+    for (const b of c.branches) (byStart.get(startOf(b)) ?? byStart.set(startOf(b), []).get(startOf(b))!).push(b)
     const place = (b: Branch) => {
       let l = b.parentBranch ? b.parentBranch.lane + 1 : 0
-      while (!free(l, b.start, b.end)) l++
+      while (!free(l, startOf(b), endOf(b))) l++
       b.lane = l
-      ;(lanes[l] ??= []).push([b.start, b.end])
+      ;(lanes[l] ??= []).push([startOf(b), endOf(b)])
     }
     for (const s of [...byStart.keys()].sort((a, b) => a - b)) {
       const group = byStart.get(s)!
@@ -168,13 +180,13 @@ export function layout(items: LayoutItem[], o: LayoutOptions = {}): Layout {
         .sort((a, b) => a.parentBranch!.lane - b.parentBranch!.lane || (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0))
         .forEach(place)
     }
-    const { top, end } = shared ?? rowTops(heights([c]))
+    const { top, end } = shared ?? { top: new Map<number, number>(), end: yEnd }
     let rows = 0
     for (const b of c.branches) {
       b.items.forEach((e, i) => {
         rows = Math.max(rows, e.row + 1)
         placed.set(e.t.id, { id: e.t.id, col: ci, lane: b.lane, row: e.row, x: x0 + b.lane * laneW + (e.twig ? indent : 0),
-                             y: top.get(e.row)!, h: hOf(e.t), twig: e.twig })
+                             y: shared ? top.get(e.row)! : yOf.get(e.t.id)!, h: hOf(e.t), twig: e.twig })
         if (e.from) wires.push({ from: e.from.id, to: e.t.id, branch: !i, spawn: !!e.t.spawn && (!i || e.twig), twig: e.twig })
       })
     }
