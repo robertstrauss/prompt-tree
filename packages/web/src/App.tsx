@@ -631,9 +631,13 @@ export function App() {
     const t = ts.reduce((a, b) => (b.last_ts > a.last_ts ? b : a))
     onOpen(t, { mode: 'full', focus: t.last, compose: true, fork: true })
   }
-  /** A fork in the list (a session merged into its chat): at its newest turn; on the canvas, its card. */
+  /** A fork in the list: at its newest turn. On the canvas a first click brings its card into view and a
+   *  second (a double click) opens it; in a chat, the first opens it. */
   const openTurn = (t: Turn) => {
-    const card = !open && shownFor(t.id)
+    const key = `turn:${t.id}`
+    const again = lastPick.current?.group === key && Date.now() - lastPick.current.at < 8000
+    lastPick.current = again ? null : { group: key, at: Date.now() }
+    const card = !open && !again && shownFor(t.id)
     if (card) { canvas.current?.focus(card, 0.9); return }
     openFromOutside(t, { mode: 'full', focus: t.last })
   }
