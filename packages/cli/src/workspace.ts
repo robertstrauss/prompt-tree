@@ -17,7 +17,7 @@ const README = `# .prompt-tree
 What prompt-tree keeps about this folder as a workspace, in plain files.
 
 - \`workspace.json\`: the canvas in Work mode: the chats and documents open on it (left to right) and
-  whether the file list is shown. Delete it to start from a blank canvas.
+  whether the file list is shown, the folder it shows (\`files\`) and the chats unfolded in it (\`unfolded\`). Delete it to start from a blank canvas.
 - \`notes/<chat or document>/<date> <question>.md\`: each sticky note on a chat or document in this folder,
   as markdown. The front matter says what it is on (the passage quoted, the page); the body is the
   note (or the question and its answer). Edit a note here and the app shows the edit; delete a file
@@ -31,6 +31,8 @@ export interface WorkspaceFile {
   v: 1
   open: string[]                 // the open chats and documents (their trees' ids), left to right
   sidebar?: boolean              // the file list shown
+  files?: string                 // the folder the file list shows (relative to the workspace when in it)
+  unfolded?: string[]            // the chats and forks unfolded in the lists (their ids)
 }
 
 const file = (root: string) => join(resolve(root), DIR, 'workspace.json')
@@ -38,15 +40,17 @@ const file = (root: string) => join(resolve(root), DIR, 'workspace.json')
 export function readWorkspace(root: string): WorkspaceFile | null {
   try {
     const j = JSON.parse(readFileSync(file(root), 'utf8'))
-    return j && Array.isArray(j.open) ? { v: 1, open: j.open.map(String), sidebar: j.sidebar === undefined ? undefined : !!j.sidebar } : null
+    return j && Array.isArray(j.open) ? { v: 1, open: j.open.map(String), sidebar: j.sidebar === undefined ? undefined : !!j.sidebar,
+      ...(typeof j.files === 'string' ? { files: j.files } : {}), ...(Array.isArray(j.unfolded) ? { unfolded: j.unfolded.map(String) } : {}) } : null
   } catch { return null }
 }
 
-export function writeWorkspace(root: string, w: { open?: unknown; sidebar?: unknown }) {
+export function writeWorkspace(root: string, w: { open?: unknown; sidebar?: unknown; files?: unknown; unfolded?: unknown }) {
   const r = resolve(root)
   if (!existsSync(r)) throw new Error(`no folder at ${r}`)
   const open = Array.isArray(w.open) ? w.open.map(String).slice(0, 500) : []
-  const out: WorkspaceFile = { v: 1, open, ...(w.sidebar === undefined ? {} : { sidebar: !!w.sidebar }) }
+  const out: WorkspaceFile = { v: 1, open, ...(w.sidebar === undefined ? {} : { sidebar: !!w.sidebar }),
+    ...(typeof w.files === 'string' ? { files: w.files } : {}), ...(Array.isArray(w.unfolded) ? { unfolded: w.unfolded.map(String).slice(0, 500) } : {}) }
   mkdirSync(join(r, DIR), { recursive: true })
   if (!existsSync(join(r, DIR, 'README.md'))) writeFileSync(join(r, DIR, 'README.md'), README)
   writeFileSync(file(r), JSON.stringify(out, null, 2) + '\n')

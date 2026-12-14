@@ -6,15 +6,15 @@ import { ChatPages } from './PageFrame.tsx'
 // document; files that are not documents yet are listed dimmed. In Work, the file browser also lists
 // the chats that worked in each folder, a click puts a chat or a file on the canvas (a PDF never read is
 // read first), and what is on the canvas is marked.
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { forkForest, type ForkNode } from './forks.ts'
-import { getDirs, when, type Dirs } from './api.ts'
+import { getDirs, when, type Dirs, type ListState } from './api.ts'
 import type { GraphTree, GraphTurn } from '../../core/src/forest.ts'
 import type { Item } from './prepare.ts'
 import { tilde } from './RootPicker.tsx'
 import { ItemActions, ItemRow } from './ItemMenu.tsx'
 
-export function ListSidebar({ docs, work, root, home, items, trees, turns, columns, onFocus, openGroup, openTurn, onCanvas, onOpen, onOpenTurn, onOpenPdf, onOpenFile, onClose, onChanged, onFork, showArchived }: {
+export function ListSidebar({ docs, work, root, home, items, trees, turns, columns, onFocus, openGroup, openTurn, onCanvas, onOpen, onOpenTurn, onOpenPdf, onOpenFile, onClose, onChanged, onFork, showArchived, listState, onListState }: {
   docs: boolean; work?: boolean; root: string; home: string; items: Item[]; trees: GraphTree[]; openGroup?: string
   /** the turn open now: its fork is marked in the list */
   openTurn?: string
@@ -30,6 +30,8 @@ export function ListSidebar({ docs, work, root, home, items, trees, turns, colum
   /** a chat forked: opened at its end, its prompt set to branch */
   onFork: (group: string) => void
   showArchived?: boolean
+  /** Work: the file list's folder and the unfolded chats, kept in the workspace (else not kept) */
+  listState?: ListState; onListState?: (s: ListState) => void
 }) {
   const [filter, setFilter] = useState('')
   const [tick, setTick] = useState(0)                 // the folder read again after a ⋯ action
@@ -47,7 +49,21 @@ export function ListSidebar({ docs, work, root, home, items, trees, turns, colum
   const openNode = (n: ForkNode) => (!n.latest ? onOpen(n.group) : n.root ? onOpen(n.group, n.kids.length ? n.latest.id : undefined) : onOpenTurn(n.latest))
   // the open turn's fork is marked (the chat itself, when it is on its main line)
   const on = (n: ForkNode) => (openTurn ? forest.at.get(openTurn) === n : n.root && n.group === openGroup)
+  // Work: what is unfolded and the file list's folder are the workspace's (kept with it)
+  const stateRef = useRef(listState); stateRef.current = listState
+  const unfold = useMemo(() => {
+    if (!listState || !onListState) return null
+    const set = new Set(listState.unfolded ?? [])
+    return { has: (id: string) => set.has(id), toggle: (id: string) => {
+      const s = new Set(stateRef.current?.unfolded ?? [])
+      if (!s.delete(id)) s.add(id)
+      onListState({ ...stateRef.current, unfolded: [...s] })
+    } }
+  }, [!!listState, listState?.unfolded, onListState])  // eslint-disable-line react-hooks/exhaustive-deps
+  const rel = (p: string) => (root && (p === root || p.startsWith(root + '/')) ? p.slice(root.length + 1) || '.' : p)
+  const savedDir = listState?.files ? (listState.files.startsWith('/') ? listState.files : listState.files === '.' ? root : `${root}/${listState.files}`) : undefined
   return (
+    <Unfold.Provider value={unfold}>
     <div className="listbar">
       <div className="lhead">
         <b>{docs ? 'Files' : 'Chats'}</b>
@@ -58,12 +74,16 @@ export function ListSidebar({ docs, work, root, home, items, trees, turns, colum
       <ItemActions onChanged={() => { setTick(t => t + 1); onChanged() }} onFork={onFork}>
       {work && columns && turns && <OnScreen groups={columns} trees={trees} turns={turns} openGroup={openGroup} onOpen={onFocus ?? onOpen} forest={forest} openNode={openNode} on={on} />}
       {docs ? <Files tick={tick} root={root} home={home} filter={filter} onOpen={onOpen} openGroup={openGroup}
+        saved={savedDir} onDir={listState && onListState ? p => onListState({ ...stateRef.current, files: rel(p) }) : undefined}
         forest={work ? forest : undefined} openNode={openNode} on={on} onCanvas={onCanvas} onOpenPdf={work ? onOpenPdf : undefined} onOpenFile={onOpenFile} />
         : <Chats items={items} forest={forest} root={root} home={home} filter={filter} openNode={openNode} on={on} />}
       </ItemActions>
     </div>
+    </Unfold.Provider>
   )
 }
+/** Which rows are unfolded, when something keeps it (the workspace); else each row keeps its own. */
+const Unfold = createContext<{ has: (id: string) => boolean; toggle: (id: string) => void } | null>(null)
 
 function Chats({ items, forest, root, home, filter, openNode, on }: {
   items: Item[]; forest: ReturnType<typeof forkForest>; root: string; home: string; filter: string; openNode: (n: ForkNode) => void; on: (n: ForkNode) => boolean
@@ -99,14 +119,15 @@ export function ForkRows({ n, depth, open: openAll, openNode, on, row, keep, onl
   /** which forks to list under it (the rest are listed elsewhere: a chat seeded from it, working in another folder) */
   only?: (n: ForkNode) => boolean; className?: string
 }) {
-  const [open, setOpen] = useState(false)
+  const u = useContext(Unfold), [mine, setMine] = useState(false)
+  const open = u ? u.has(n.id) : mine, setOpen = () => (u ? u.toggle(n.id) : setMine(o => !o))
   const kids = n.kids.filter(k => (!only || only(k)) && (!keep || keep(k)))
   const pages = n.root && !!n.t.pages
   const unfolded = open || (!!openAll && kids.length > 0)
   return (<>
     <ItemRow it={{ key: `c:${n.id}`, label: n.title, target: { tree: n.group }, chat: { adapter: n.t.adapter, archived: n.t.archived }, ...(n.turn ? { fork: n.turn } : {}) }}>
       <div className="lchat" style={depth ? { paddingLeft: depth * 14 } : undefined}>
-        {kids.length || pages ? <button className={`lexp${unfolded ? ' open' : ''}`} onClick={() => setOpen(o => !o)}
+        {kids.length || pages ? <button className={`lexp${unfolded ? ' open' : ''}`} onClick={setOpen}
           title={[kids.length && `${kids.length} ${kids.length === 1 ? 'fork' : 'forks'}`, pages && `${n.t.pages} ${n.t.pages === 1 ? 'widget or artifact' : 'widgets and artifacts'}`].filter(Boolean).join(', ')}>▸</button>
           : <span className="lexp none" />}
         <button className={`${className}${on(n) ? ' on' : ''}${n.t.archived ? ' archived' : ''}${n.root ? '' : ' fork'}`} onClick={() => openNode(n)}
@@ -118,16 +139,19 @@ export function ForkRows({ n, depth, open: openAll, openNode, on, row, keep, onl
   </>)
 }
 
-function Files({ tick, root, home, filter, openGroup, onOpen, forest, openNode, on, onCanvas, onOpenPdf, onOpenFile }: {
+function Files({ tick, root, home, filter, openGroup, onOpen, forest, openNode, on, onCanvas, onOpenPdf, onOpenFile, saved, onDir }: {
   onOpenFile?: (path: string) => Promise<void>
+  /** the folder kept for it (the workspace's), and where it goes as it changes */
+  saved?: string; onDir?: (path: string) => void
   tick: number; root: string; home: string; filter: string; openGroup?: string; onOpen: (group: string) => void
   /** Work: the chats in each folder, their forks folded under them */
   forest?: ReturnType<typeof forkForest>; openNode: (n: ForkNode) => void; on: (n: ForkNode) => boolean
   onCanvas?: Set<string>; onOpenPdf?: (path: string) => Promise<void>
 }) {
   const [busy, setBusy] = useState<string | null>(null)
-  const [dir, setDir] = useState(root || home)
-  useEffect(() => { setDir(root || home) }, [root, home])
+  const [dir, setDirState] = useState(saved || root || home)
+  useEffect(() => { setDirState(saved || root || home) }, [root, home, saved])
+  const setDir = (p: string) => { setDirState(p); onDir?.(p) }
   const [d, setD] = useState<Dirs | null>(null)
   const [err, setErr] = useState<string | null>(null)
   useEffect(() => {

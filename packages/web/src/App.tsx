@@ -2,7 +2,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { Canvas, LANE_W, type CanvasApi, type GraphLink, type OpenOpts } from './Canvas.tsx'
 import { ChatView } from './ChatView.tsx'
 import { DiffView, GitSidebar } from './GitSidebar.tsx'
-import { onStoreChange, getDirs, getGraph, getLog, getRepos, getShow, search as searchApi, getAgents, type Agent, type SearchHit, type Semantic, type Commit, type Graph, type Repo, type Turn, listDocs, importDoc, getWorkspace, saveWorkspace, syncNotes, getLinks } from './api.ts'
+import { onStoreChange, getDirs, getGraph, getLog, getRepos, getShow, search as searchApi, getAgents, type Agent, type SearchHit, type Semantic, type Commit, type Graph, type Repo, type Turn, listDocs, importDoc, getWorkspace, saveWorkspace, syncNotes, getLinks, type ListState } from './api.ts'
 import { EmptyHint, KindFilter, ModeSwitch, type Kind, type Mode } from './Workspace.tsx'
 import { pageTexts } from './pdf.tsx'
 import { CARD, prepare, type Item, type Search } from './prepare.ts'
@@ -408,6 +408,7 @@ export function App() {
   const gRef = useRef(g); gRef.current = g
   // the list sidebar (left): the workspace's chats, or its files
   const [listOn, setListOn] = useState(() => localStorage.getItem('pt.list') === '1')
+  const [listState, setListState] = useState<ListState>({})          // Work: the file list's folder and unfolded chats (kept in the workspace)
   const toggleList = () => setListOn(v => { localStorage.setItem('pt.list', v ? '0' : '1'); return !v })
   toggleListRef.current = toggleList
   // Work: the workspace's kept canvas, read when it opens (none kept: nothing open, the file list shown)
@@ -417,16 +418,16 @@ export function App() {
     setWsLoaded(null)
     getWorkspace(root).then(ws => {
       if (!live) return
-      setOpenList(ws?.open ?? []); setListOn(ws?.sidebar ?? true); setWsLoaded(root)
-    }, () => { if (live) { setOpenList([]); setListOn(true); setWsLoaded(root) } })
+      setOpenList(ws?.open ?? []); setListOn(ws?.sidebar ?? true); setListState({ files: ws?.files, unfolded: ws?.unfolded }); setWsLoaded(root)
+    }, () => { if (live) { setOpenList([]); setListOn(true); setListState({}); setWsLoaded(root) } })
     return () => { live = false }
   }, [started, work, root])
   // …and kept as it changes (a second after the last change)
   useEffect(() => {
     if (!work || wsLoaded !== root) return
-    const t = setTimeout(() => { saveWorkspace(root, { open: openList, sidebar: listOn }).then(r => { if (r?.changed) onRefresh() }, () => {}) }, 800)
+    const t = setTimeout(() => { saveWorkspace(root, { open: openList, sidebar: listOn, ...listState }).then(r => { if (r?.changed) onRefresh() }, () => {}) }, 800)
     return () => clearTimeout(t)
-  }, [openList, listOn, wsLoaded, work, root])  // eslint-disable-line react-hooks/exhaustive-deps
+  }, [openList, listOn, listState, wsLoaded, work, root])  // eslint-disable-line react-hooks/exhaustive-deps
   // Work: the note files in .prompt-tree/notes/ are the notes: an edit there shows here within seconds
   // (and a note made here is written there)
   useEffect(() => {
@@ -711,7 +712,8 @@ export function App() {
     <div className={`app${started ? '' : ' starting'}${open?.mode === 'half' ? ' split' : ''}${split ? ' split2' : ''}${gitOn ? ' git' : ''}${zenOn ? ` zen${peek ? ' peek' : ''}` : ''}`}>
       {listOn && started && <ListSidebar docs={docs || work} work={work} root={root} home={home} items={items} trees={g.trees} openGroup={open?.turn.group} openTurn={open?.turn.id} onOpenTurn={openTurn} onCanvas={work ? openSet : undefined}
         columns={work ? openList : undefined} turns={g.turns}
-        onOpen={openGroup} onOpenFull={openGroupFull} onOpenFile={(p: string) => openFileRef.current(p, 'full')} onOpenPdf={openPdf} onClose={toggleList} onChanged={onRefresh} onFork={forkGroup} showArchived={settings.archived} />}
+        onOpen={openGroup} onOpenFull={openGroupFull} onOpenFile={(p: string) => openFileRef.current(p, 'full')} onOpenPdf={openPdf} onClose={toggleList} onChanged={onRefresh} onFork={forkGroup} showArchived={settings.archived}
+        listState={work && wsLoaded === root ? listState : undefined} onListState={setListState} />}
       <div className="panes" ref={panes} style={{ '--split': `${splitAt * 100}%` } as React.CSSProperties}>
       <div className="topbar" ref={sideRoom}>
           <div className="hud">
