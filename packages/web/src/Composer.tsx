@@ -102,6 +102,16 @@ export function Composer({ draftKey, defaultModel, atEnd, fresh, forceBranch, di
   // left empty, it goes on a click outside it (outside its sticky note, if in one); not when it only loses
   // the focus, so its own menus (the agent and model) can be used while it is empty
   const box = useRef<HTMLDivElement>(null)
+  // the editor has no save button: a note is saved on a click anywhere outside it (or ⌘↵)
+  useEffect(() => {
+    const down = (e: PointerEvent) => {
+      const own = box.current
+      if (!own || own.contains(e.target as Node) || !isEditor(S.current.model) || !S.current.text.trim()) return
+      send()
+    }
+    addEventListener('pointerdown', down, true)
+    return () => removeEventListener('pointerdown', down, true)
+  }, [])
   useEffect(() => {
     if (!dismissable) return
     const down = (e: PointerEvent) => {
@@ -250,9 +260,6 @@ export function Composer({ draftKey, defaultModel, atEnd, fresh, forceBranch, di
             {m.efforts.filter(x => x !== m.effort).map(x => <option key={x} value={x}>{x}</option>)}
           </select>
         })()}
-        {/* this chat's context and the agent's usage (hover for the numbers) */}
-        {!isMode(model) && at && <UsageRings tree={at.tree} contextWindow={models.find(x => x.id === model)?.context} />}
-        {!isMode(model) && <PermButtons model={model} at={at} />}
         {!single && !isMode(model) && <span className="several">
           {also.map(m => <span key={m} className="also" title="also sent to this model, as its own branch">+ {label(m)}
             <button title="Don't send to this one" onClick={() => setAlso(a => a.filter(x => x !== m))}>×</button></span>)}
@@ -267,9 +274,12 @@ export function Composer({ draftKey, defaultModel, atEnd, fresh, forceBranch, di
         </span>}
         {error && <span className="composer-err">{error}</span>}
         {unavailable && <span className="composer-err">{chosen!.id === 'claude-code' ? 'claude not found' : chosen!.hint === 'no API key' ? `${chosen!.name}: no API key` : `${chosen!.name} isn't available`}</span>}
-        <span className="composer-hint">{shell ? 'runs in this chat\'s shell' : isEditor(model) && lang ? 'puts the code into the file here' : isEditor(model) ? 'saves a note, sends nothing' : also.length ? `sends to ${also.length + 1} models, a branch each` : starts ? 'starts here, reading everything above' : branch ? (atEnd ? 'another model: sends as a branch' : 'sends as a new branch from here') : ''}</span>
-        <button className="send" disabled={!text.trim() || busy || !!unavailable} onClick={send}
-          title={shell ? 'Run (⌘↵)' : isEditor(model) ? 'Save the note (⌘↵)' : branch ? 'Branch: send with only the context above (⌘↵)' : 'Send (⌘↵)'}>{shell ? '↵' : isEditor(model) ? SAVE : branch ? BRANCH : ARROW}</button>
+        <span className="composer-hint">{shell ? 'runs in this chat\'s shell' : isEditor(model) && lang ? 'saved into the file when you click away (⌘↵)' : isEditor(model) ? 'saved when you click away (⌘↵) · sends nothing' : also.length ? `sends to ${also.length + 1} models, a branch each` : starts ? 'starts here, reading everything above' : branch ? (atEnd ? 'another model: sends as a branch' : 'sends as a new branch from here') : ''}</span>
+        {/* what it may do, then this chat's context and the agent's usage (hover for the numbers) */}
+        {!isMode(model) && <PermButtons model={model} at={at} />}
+        {!isMode(model) && at && <UsageRings tree={at.tree} contextWindow={models.find(x => x.id === model)?.context} />}
+        {!isEditor(model) && <button className="send" disabled={!text.trim() || busy || !!unavailable} onClick={send}
+          title={shell ? 'Run (⌘↵)' : branch ? 'Branch: send with only the context above (⌘↵)' : 'Send (⌘↵)'}>{shell ? '↵' : branch ? BRANCH : ARROW}</button>}
       </div>
     </div>
   )

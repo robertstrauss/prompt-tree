@@ -283,6 +283,25 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
     return () => { s.removeEventListener('scroll', on); s.removeEventListener('wheel', wheel) }
   }, [])
   useEffect(() => { if (pending && following.current) follow() }, [pending])   // eslint-disable-line react-hooks/exhaustive-deps
+  // scrolled up from the end: a ↓ at the bottom goes back down (and follows a reply as it comes again)
+  const [away, setAway] = useState(false)
+  useEffect(() => {
+    const s = scroller.current
+    if (!s) return
+    let raf = 0
+    const check = () => { raf = 0; setAway(s.scrollHeight - s.scrollTop - s.clientHeight > 240) }
+    const on = () => { if (!raf) raf = requestAnimationFrame(check) }
+    check()
+    s.addEventListener('scroll', on, { passive: true })
+    const ro = new ResizeObserver(on); if (content.current) ro.observe(content.current)
+    return () => { s.removeEventListener('scroll', on); ro.disconnect(); cancelAnimationFrame(raf) }
+  }, [])
+  const toEnd = () => {
+    const s = scroller.current
+    if (!s) return
+    s.scrollTo({ top: s.scrollHeight, behavior: 'smooth' })
+    if (pending) { following.current = true; window.setTimeout(follow, 400) }
+  }
   // a script: the editor writes code in its language; the shell: this chat's commands for ↑
   const docLang = useMemo(() => {
     const n = nodes?.find(x => x.source?.adapter === 'script')
@@ -1263,7 +1282,7 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
             })}
             {pending && <div className={`pending${pending.runs.length > 1 ? ' several' : ''}`}>
               {/* drawn as a finished turn is (the prompt's card, then the reply's), so nothing moves when it lands */}
-              <div className="bubble sent"><div className="bpart prompt"><div className="bubble-head"><span className="ts">you · {pending.runs.map(r => r.model.replace(/^claude-/, '')).join(', ')}</span></div>
+              <div className="bubble sent"><div className="bpart prompt">
                 <div className={`msg user${pending.runs[0]?.model === 'shell' ? ' shell' : ''}`}>{pending.runs[0]?.model === 'shell' ? <pre>$ {pending.prompt}</pre> : <Md text={pending.prompt} />}</div><CardCopy title="Copy the prompt" get={() => pending.prompt} /></div></div>
               <div className="replies">{pending.runs.map(r => <div key={r.model} className="bubble reply"><div className={`bpart${r.model === 'shell' ? ' bare' : ''}`}>
                 {pending.runs.length > 1 && <div className="bubble-head"><span className={`badge ${modelBadge(r.model)?.hue ?? 'other'}`}>{modelBadge(r.model)?.label ?? r.model}</span></div>}
@@ -1345,6 +1364,10 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
         </div>
       </div>
 
+      {away && !doc && <button className="to-end" title="To the end" style={{ left: W > 0 ? colLeft + V / 2 : '50%' }}
+        onClick={e => { e.stopPropagation(); toEnd() }}>
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M8 3v10M3.5 8.5 8 13l4.5-4.5" /></svg>
+      </button>}
       {W > 0 && railW > 0 && bubbles.length > 0 && <Rail w={railW - 20} over={overRail} zen={zen} settings={settings} bubbles={bubbles} cur={cur} first={first} from={forkAt} onJump={jumpTo}
         prompt={nodes && !fresh ? (allDrafts[bubbles[lastIdx].turn?.id ?? bubbles[lastIdx].key]?.text ?? '') : undefined} />}
     </div>
