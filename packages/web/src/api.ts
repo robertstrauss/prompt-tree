@@ -142,6 +142,8 @@ async function write(method: string, url: string, body: unknown): Promise<any> {
     throw new Error('Cannot reach the prompt-tree server. It may have stopped: start it again with `pnpm pt serve`, then retry.')
   }
   const j = await r.json().catch(() => ({}))
+  // (the server's answer for a route it doesn't have: it is older than this page)
+  if (r.status === 404 && j.error === 'not found') throw new Error('The server is older than this page: restart it (`pnpm pt serve`), then retry.')
   if (!r.ok) throw new Error(j.error ?? `${method} ${url}: ${r.status}`)
   return j
 }
