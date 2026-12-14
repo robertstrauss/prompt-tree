@@ -1,10 +1,11 @@
-// Work: the columns on the canvas, at the top of the file list, each with how it stands. Chats and
+// Work: the columns on the canvas ("Active"), at the top of the file list by kind, each with how it stands. Chats and
 // shells (what runs) get a circle: idle (hollow), running (turning), a new message not yet looked at (filled).
 // Running is a turn going in this server, or an agent writing its session elsewhere (a terminal) now;
 // polled every 3 s, and read again when the store changes. Seen: when the column is opened or picked.
 // (A notebook's kernel, once there is one, reports through the same three.)
 import { useEffect, useMemo, useState } from 'react'
 import { AgentIcon } from './agentIcons.tsx'
+import { ItemRow } from './ItemMenu.tsx'
 import { onStoreChange } from './api.ts'
 import type { GraphTree, GraphTurn } from '../../core/src/forest.ts'
 
@@ -63,19 +64,27 @@ export function OnScreen({ groups, trees, turns, openGroup, onOpen }: {
     onOpen(gr)
   }
   if (!groups.length) return null
+  // by kind: chats (and shells), documents, scripts and other files
+  const kind = (t?: GraphTree) => (!t?.doc ? 'Chats' : t.docKind === 'code' ? 'Scripts and files' : 'Documents')
+  const sections = (['Chats', 'Documents', 'Scripts and files'] as const).map(k => [k, groups.filter(gr => kind(byId.get(gr)) === k)] as const).filter(([, gs]) => gs.length)
   return (
     <div className="onscreen">
-      <div className="oshead">On screen</div>
-      {groups.map(gr => {
-        const t = byId.get(gr), st = state(gr)
-        const title = t?.title ?? first.get(gr)?.title ?? 'untitled'
-        return (
-          <button key={gr} className={`lrow osrow${gr === openGroup ? ' on' : ''}`} onClick={() => pick(gr)}
-            title={`${title}${st ? ` · ${st === 'running' ? (t?.mode === 'shell' ? 'a command is running' : 'working') : st === 'new' ? 'a new message' : 'idle'}` : ''} · click: focus`}>
-            <span className="lt">{t ? <AgentIcon t={t} /> : null}<span className="ostitle">{title}</span>{st && <i className={`cstate ${st}`} />}</span>
-          </button>
-        )
-      })}
+      <div className="oshead">Active</div>
+      {sections.map(([k, gs]) => <div key={k} className="ossec">
+        {sections.length > 1 && <div className="ossub">{k}</div>}
+        {gs.map(gr => {
+          const t = byId.get(gr), st = state(gr)
+          const title = t?.title ?? first.get(gr)?.title ?? 'untitled'
+          return (
+            <ItemRow key={gr} it={{ key: `a:${gr}`, label: title, target: { tree: gr }, ...(t?.doc ? {} : { chat: { adapter: t?.adapter, archived: t?.archived } }) }}>
+              <button className={`lrow osrow${gr === openGroup ? ' on' : ''}`} onClick={() => pick(gr)}
+                title={`${title}${st ? ` · ${st === 'running' ? (t?.mode === 'shell' ? 'a command is running' : 'working') : st === 'new' ? 'a new message' : 'idle'}` : ''} · click: focus`}>
+                <span className="lt">{t ? <AgentIcon t={t} /> : null}<span className="ostitle">{title}</span>{st && <i className={`cstate ${st}`} />}</span>
+              </button>
+            </ItemRow>
+          )
+        })}
+      </div>)}
     </div>
   )
 }

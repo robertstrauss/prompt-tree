@@ -6,15 +6,20 @@ import { ChatPages } from './PageFrame.tsx'
 // document; files that are not documents yet are listed dimmed. In Work, the file browser also lists
 // the chats that worked in each folder, a click puts a chat or a file on the canvas (a PDF never read is
 // read first), and what is on the canvas is marked.
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { forkForest, type ForkNode } from './forks.ts'
 import { getDirs, when, type Dirs } from './api.ts'
 import type { GraphTree, GraphTurn } from '../../core/src/forest.ts'
 import type { Item } from './prepare.ts'
 import { tilde } from './RootPicker.tsx'
 import { ItemActions, ItemRow } from './ItemMenu.tsx'
 
-export function ListSidebar({ docs, work, root, home, items, trees, turns, columns, onFocus, openGroup, onCanvas, onOpen, onOpenFull, onOpenPdf, onOpenFile, onClose, onChanged, onFork, showArchived }: {
+export function ListSidebar({ docs, work, root, home, items, trees, turns, columns, onFocus, openGroup, openTree, onCanvas, onOpen, onOpenTurn, onOpenPdf, onOpenFile, onClose, onChanged, onFork, showArchived }: {
   docs: boolean; work?: boolean; root: string; home: string; items: Item[]; trees: GraphTree[]; openGroup?: string
+  /** the fork open now (its session's tree), marked in the list */
+  openTree?: string
+  /** a fork merged into its chat: opened at its newest turn */
+  onOpenTurn: (t: GraphTurn) => void
   /** Work: the columns on the canvas, in order (listed on top, with how each stands), the turns, and focusing one */
   columns?: string[]; turns?: GraphTurn[]; onFocus?: (group: string) => void
   /** Work: what is on the canvas */
@@ -29,6 +34,14 @@ export function ListSidebar({ docs, work, root, home, items, trees, turns, colum
   const [filter, setFilter] = useState('')
   const [tick, setTick] = useState(0)                 // the folder read again after a ⋯ action
   trees = showArchived ? trees : trees.filter(t => !t.archived)
+  const titleOf = useMemo(() => {
+    const first = new Map<string, Item>()
+    for (const i of items) { const f = first.get(i.group); if ((i.kind as string) !== 'draft' && (!f || i.ts < f.ts)) first.set(i.group, i) }
+    return (g: string) => first.get(g)?.title
+  }, [items])
+  const forest = useMemo(() => forkForest(trees, turns ?? [], titleOf), [trees, turns, titleOf])
+  const openNode = (n: ForkNode) => (n.root || !n.latest ? onOpen(n.group) : onOpenTurn(n.latest))
+  const on = (n: ForkNode) => (n.root ? n.group === openGroup && (!openTree || openTree === n.id || !forest.of.get(openTree) || forest.of.get(openTree)!.root) : n.id === openTree)
   return (
     <div className="listbar">
       <div className="lhead">
@@ -39,59 +52,75 @@ export function ListSidebar({ docs, work, root, home, items, trees, turns, colum
       </div>
       <ItemActions onChanged={() => { setTick(t => t + 1); onChanged() }} onFork={onFork}>
       {work && columns && turns && <OnScreen groups={columns} trees={trees} turns={turns} openGroup={openGroup} onOpen={onFocus ?? onOpen} />}
-      {docs ? <Files tick={tick} root={root} home={home} filter={filter} openGroup={openGroup} onOpen={onOpen}
-        chats={work ? trees.filter(t => !t.doc && !t.agent && t.cwd).map(t => (t.title ? t : { ...t, title: items.filter(i => i.group === t.id).sort((a, b) => (a.ts < b.ts ? -1 : 1))[0]?.title ?? null })) : undefined} onCanvas={onCanvas} onOpenPdf={work ? onOpenPdf : undefined} onOpenFile={onOpenFile} />
-        : <Chats items={items} trees={trees} root={root} home={home} filter={filter} openGroup={openGroup} onOpen={onOpen} onOpenFull={onOpenFull} />}
+      {docs ? <Files tick={tick} root={root} home={home} filter={filter} onOpen={onOpen} openGroup={openGroup}
+        forest={work ? forest : undefined} openNode={openNode} on={on} onCanvas={onCanvas} onOpenPdf={work ? onOpenPdf : undefined} onOpenFile={onOpenFile} />
+        : <Chats items={items} forest={forest} root={root} home={home} filter={filter} openNode={openNode} on={on} />}
       </ItemActions>
     </div>
   )
 }
 
-function Chats({ items, trees, root, home, filter, openGroup, onOpen, onOpenFull }: {
-  items: Item[]; trees: GraphTree[]; root: string; home: string; filter: string; openGroup?: string; onOpen: (group: string) => void; onOpenFull?: (group: string) => void
+function Chats({ items, forest, root, home, filter, openNode, on }: {
+  items: Item[]; forest: ReturnType<typeof forkForest>; root: string; home: string; filter: string; openNode: (n: ForkNode) => void; on: (n: ForkNode) => boolean
 }) {
-  const list = useMemo(() => {
-    const byId = new Map(trees.map(t => [t.id, t]))
-    const last = new Map<string, { ts: string; n: number; first: Item }>()
-    for (const t of items) {
-      if ((t.kind as string) === 'draft') continue
-      const l = last.get(t.group)
-      last.set(t.group, { ts: !l || t.last_ts > l.ts ? t.last_ts : l.ts, n: (l?.n ?? 0) + 1, first: !l || t.ts < l.first.ts ? t : l.first })
-    }
-    // (untitled: named by its first turn)
-    return [...last].filter(([g]) => byId.has(g)).map(([g, l]) => ({ g, ts: l.ts, n: l.n, title: byId.get(g)?.title || l.first.title || '(untitled)', cwd: byId.get(g)?.cwd, t: byId.get(g)! }))
-      .sort((a, b) => (a.ts < b.ts ? 1 : -1))
-  }, [items, trees])
-  const [open, setOpen] = useState<Set<string>>(new Set())
-  const expanded = open, flip = (id: string) => setOpen(s => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n })
+  // the chats with turns in this workspace (or a fork that has), newest first
+  const counts = useMemo(() => {
+    const m = new Map<string, number>()
+    for (const t of items) if ((t.kind as string) !== 'draft') m.set(t.group, (m.get(t.group) ?? 0) + 1)
+    return m
+  }, [items])
+  const has = (n: ForkNode): boolean => counts.has(n.group) || n.kids.some(has)
   const f = filter.trim().toLowerCase()
-  const shown = f ? list.filter(c => c.title.toLowerCase().includes(f) || (c.cwd ?? '').toLowerCase().includes(f)) : list
+  const match = (n: ForkNode): boolean => n.title.toLowerCase().includes(f) || (n.t.cwd ?? '').toLowerCase().includes(f) || n.kids.some(match)
+  const shown = forest.roots.filter(n => has(n) && (!f || match(n))).sort((a, b) => (a.ts < b.ts ? 1 : -1))
   const rel = (cwd?: string) => (!cwd ? '' : root && cwd.startsWith(root) ? cwd.slice(root.length).replace(/^\//, '') || '.' : tilde(cwd, home))
   return (
     <div className="lscroll">
-      {shown.map(c => (
-        <ItemRow key={c.g} it={{ key: `c:${c.g}`, label: c.title, target: { tree: c.g }, chat: { adapter: c.t.adapter, archived: c.t.archived } }}>
-        <div className="lchat">
-        {c.t.pages ? <button className={`lexp${expanded.has(c.g) ? ' open' : ''}`} title={`${c.t.pages} ${c.t.pages === 1 ? 'widget or artifact' : 'widgets and artifacts'} it made`} onClick={() => flip(c.g)}>▸</button> : <span className="lexp none" />}
-        <button className={`lrow${c.g === openGroup ? ' on' : ''}${c.t.archived ? ' archived' : ''}`} onClick={() => onOpen(c.g)} title={`${c.cwd} · click: show on the canvas, again: open`}>
-          <span className="lt"><AgentIcon t={c.t} />{c.title}</span>
-          <span className="lm">{when(c.ts)} · {c.n} {c.n === 1 ? 'turn' : 'turns'}{rel(c.cwd) && rel(c.cwd) !== '.' ? ` · ${rel(c.cwd)}` : ''}{c.t.pages ? ` · ${c.t.pages} ${c.t.pages === 1 ? 'page' : 'pages'}` : ''}</span>
-        </button></div>
-        {expanded.has(c.g) && <ChatPages tree={c.g} />}</ItemRow>
-      ))}
+      {shown.map(n => <ForkRows key={n.id} n={n} depth={0} open={!!f} openNode={openNode} on={on} keep={f ? match : undefined}
+        row={x => <>
+          <span className="lt"><AgentIcon t={x.t} />{x.title}</span>
+          <span className="lm">{when(x.ts)}{x.root ? ` · ${counts.get(x.group) ?? 0} ${counts.get(x.group) === 1 ? 'turn' : 'turns'}` : ' · fork'}{x.root && rel(x.t.cwd) && rel(x.t.cwd) !== '.' ? ` · ${rel(x.t.cwd)}` : ''}{x.root && x.t.pages ? ` · ${x.t.pages} ${x.t.pages === 1 ? 'page' : 'pages'}` : ''}</span>
+        </>} />)}
       {!shown.length && <div className="lnone">{f ? 'no chat matches' : 'no chats in this workspace'}</div>}
     </div>
   )
 }
 
-function Files({ tick, root, home, filter, openGroup, onOpen, chats, onCanvas, onOpenPdf, onOpenFile }: {
+/** A chat and, unfolded with its arrow, its widgets and artifacts and its forks (each a row of its own,
+ *  with its own ⋯ menu: renamed, forked, deleted on its own), down to any depth. */
+export function ForkRows({ n, depth, open: openAll, openNode, on, row, keep, only, className = 'lrow' }: {
+  n: ForkNode; depth: number; open?: boolean; openNode: (n: ForkNode) => void; on: (n: ForkNode) => boolean
+  row: (n: ForkNode) => ReactNode; keep?: (n: ForkNode) => boolean
+  /** which forks to list under it (the rest are listed elsewhere: a chat seeded from it, working in another folder) */
+  only?: (n: ForkNode) => boolean; className?: string
+}) {
+  const [open, setOpen] = useState(false)
+  const kids = n.kids.filter(k => (!only || only(k)) && (!keep || keep(k)))
+  const pages = n.root && !!n.t.pages
+  const unfolded = open || (!!openAll && kids.length > 0)
+  return (<>
+    <ItemRow it={{ key: `c:${n.id}`, label: n.title, target: { tree: n.id }, chat: { adapter: n.t.adapter, archived: n.t.archived } }}>
+      <div className="lchat" style={depth ? { paddingLeft: depth * 14 } : undefined}>
+        {kids.length || pages ? <button className={`lexp${unfolded ? ' open' : ''}`} onClick={() => setOpen(o => !o)}
+          title={[kids.length && `${kids.length} ${kids.length === 1 ? 'fork' : 'forks'}`, pages && `${n.t.pages} ${n.t.pages === 1 ? 'widget or artifact' : 'widgets and artifacts'}`].filter(Boolean).join(', ')}>▸</button>
+          : <span className="lexp none" />}
+        <button className={`${className}${on(n) ? ' on' : ''}${n.t.archived ? ' archived' : ''}${n.root ? '' : ' fork'}`} onClick={() => openNode(n)}
+          title={`${n.root ? n.t.cwd ?? '' : 'a fork of this chat'} · click: open`}>{row(n)}</button>
+      </div>
+    </ItemRow>
+    {unfolded && pages && <div style={depth ? { paddingLeft: depth * 14 } : undefined}><ChatPages tree={n.group} /></div>}
+    {unfolded && kids.map(k => <ForkRows key={k.id} n={k} depth={depth + 1} open={openAll} openNode={openNode} on={on} row={row} keep={keep} only={only} className={className} />)}
+  </>)
+}
+
+function Files({ tick, root, home, filter, openGroup, onOpen, forest, openNode, on, onCanvas, onOpenPdf, onOpenFile }: {
   onOpenFile?: (path: string) => Promise<void>
-  tick: number; root: string; home: string; filter: string; openGroup?: string; onOpen: (group: string) => void; onOpenFull?: (group: string) => void
-  chats?: GraphTree[]; onCanvas?: Set<string>; onOpenPdf?: (path: string) => Promise<void>
+  tick: number; root: string; home: string; filter: string; openGroup?: string; onOpen: (group: string) => void
+  /** Work: the chats in each folder, their forks folded under them */
+  forest?: ReturnType<typeof forkForest>; openNode: (n: ForkNode) => void; on: (n: ForkNode) => boolean
+  onCanvas?: Set<string>; onOpenPdf?: (path: string) => Promise<void>
 }) {
   const [busy, setBusy] = useState<string | null>(null)
-  const [shown, setShown] = useState<Set<string>>(new Set())      // chats whose widgets and artifacts are listed under them
-  const flip = (id: string) => setShown(s => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n })
   const [dir, setDir] = useState(root || home)
   useEffect(() => { setDir(root || home) }, [root, home])
   const [d, setD] = useState<Dirs | null>(null)
@@ -105,6 +134,21 @@ function Files({ tick, root, home, filter, openGroup, onOpen, chats, onCanvas, o
   }, [dir, tick])
   const f = filter.trim().toLowerCase()
   const keep = (n: string) => !f || n.toLowerCase().includes(f)
+  // the chats that worked here: a fork in its chat's folder folds under it; one that works in another
+  // folder is listed there (as a chat of its own there)
+  const here = useMemo(() => {
+    if (!forest || !d) return []
+    const live = (t: GraphTree) => !t.doc && !t.agent && !!t.cwd
+    const out: ForkNode[] = []
+    const walk = (n: ForkNode, under: boolean) => {
+      const at = n.root && live(n.t) && n.t.cwd === d.path
+      if (at && !under) out.push(n)
+      for (const k of n.kids) walk(k, n.root ? at : under)
+    }
+    for (const r of forest.roots) walk(r, false)
+    const match = (n: ForkNode): boolean => keep(n.title) || n.kids.some(match)
+    return out.filter(match).sort((a, b) => (a.ts < b.ts ? 1 : -1))
+  }, [forest, d, f])  // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <>
       <div className="lpath" title={d?.path}>{d ? tilde(d.path, home) : '…'}</div>
@@ -116,16 +160,9 @@ function Files({ tick, root, home, filter, openGroup, onOpen, chats, onCanvas, o
           return <ItemRow key={n} it={{ key: `d:${path}`, label: n, target: { path } }}>
             <button className="lrow dir" onClick={() => setDir(path)}><span className="lic">▸</span><span className="lt">{n}</span></button></ItemRow>
         })}
-        {d && chats?.filter(c => c.cwd === d.path && keep(c.title ?? '')).map(c => (
-          <ItemRow key={c.id} it={{ key: `c:${c.id}`, label: c.title || '(untitled)', target: { tree: c.id }, chat: { adapter: c.adapter, archived: c.archived } }}>
-          <div className="lchat">
-          {c.pages ? <button className={`lexp${shown.has(c.id) ? ' open' : ''}`} title={`${c.pages} ${c.pages === 1 ? 'widget or artifact' : 'widgets and artifacts'} it made`} onClick={() => flip(c.id)}>▸</button> : <span className="lexp none" />}
-          <button className={`lrow file chat${onCanvas?.has(c.id) ? ' oncanvas' : ''}${c.id === openGroup ? ' on' : ''}`} title={onCanvas?.has(c.id) ? 'On the canvas: show it' : 'Put it on the canvas'}
-            onClick={() => onOpen(c.id)}>
-            <AgentIcon t={c} /><span className="lt">{c.title || '(untitled)'}</span>{c.pages ? <span className="lpn">{c.pages}</span> : null}
-          </button></div>
-          {shown.has(c.id) && <ChatPages tree={c.id} />}</ItemRow>
-        ))}
+        {d && here.map(n => <ForkRows key={n.id} n={n} depth={0} openNode={openNode} on={on} className={`lrow file chat${onCanvas?.has(n.group) ? ' oncanvas' : ''}`}
+          only={k => !k.root || k.t.cwd === d.path}
+          row={x => <><AgentIcon t={x.t} /><span className="lt">{x.title}</span>{x.root && x.t.pages ? <span className="lpn">{x.t.pages}</span> : null}</>} />)}
         {d?.files?.filter(x => keep(x.name)).map(x => {
           const pdf = /\.pdf$/i.test(x.name), path = `${d.path.replace(/\/$/, '')}/${x.name}`
           const text = !pdf && !x.tree && /\.(md|markdown|txt|py|ipynb|jl|r|js|ts|tsx|jsx|sh|json|ya?ml|toml|tex|bib|c|cc|cpp|h|hpp|cu|rs|go|java|kt|scala|swift|cs|php|dart|css|html|xml|sql|lua|rb|m)$/i.test(x.name)
@@ -146,7 +183,7 @@ function Files({ tick, root, home, filter, openGroup, onOpen, chats, onCanvas, o
             </button></ItemRow>
           )
         })}
-        {d && !d.dirs.length && !d.files?.length && !chats?.some(c => c.cwd === d.path) && <div className="lnone">empty folder</div>}
+        {d && !d.dirs.length && !d.files?.length && !here.length && <div className="lnone">empty folder</div>}
       </div>
     </>
   )

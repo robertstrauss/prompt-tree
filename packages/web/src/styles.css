@@ -1189,3 +1189,5 @@ body.dragging-ui, body.dragging-ui * { user-select: none !important; -webkit-use
 .perm-dialog textarea { flex: 1; resize: none; font: 12.5px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--code-bg); color: var(--ink); }
 .perm-dialog-foot { display: flex; align-items: center; gap: 8px; }
 .perm-mode.risky { color: #c0392b; }
+.ossub { font-size: 10.5px; color: var(--faint); padding: 4px 10px 1px; }
+.lrow.fork .lt::before { content: '⑂ '; color: var(--faint); }

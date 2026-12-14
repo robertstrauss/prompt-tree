@@ -34,6 +34,8 @@ export interface GraphTree {
   by?: 'claude' | 'codex' | 'gemini' // the agent its newest reply is from (for a chat this app runs, any agent)
   family?: ModelFamily               // who made the model of its newest reply (its icon), whatever ran it
   pages?: number                     // widgets and artifacts it made (listed under it in the file list)
+  /** Its forks merged into it (sessions copied from it and continued): each one's own name, if it has one. */
+  forks?: { id: string; title: string | null }[]
 }
 
 export type ModelFamily = 'anthropic' | 'openai' | 'google' | 'meta' | 'mistral' | 'qwen' | 'deepseek' | 'xai'
@@ -139,9 +141,12 @@ export function graph(trees: Tree[]): Graph {
     for (const t of turns) out.push({ ...t, tree: src.get(t.last) ?? primary.info.id, group: primary.info.id })
     nodeTurn.set(primary.info.id, turnOf)
     for (const m of members) groupOf.set(m.info.id, primary.info.id)
-    const title = members.map(m => (m.meta.title as string | undefined) ?? m.info.title).find(Boolean) ?? null
+    // its own name; else one a fork was given automatically (a name the user gave a fork is the fork's)
+    const own = (m: Tree) => (m.meta.title as string | undefined) ?? m.info.title
+    const title = own(primary) ?? members.slice(1).filter(m => m.meta.title_by !== 'user').map(own).find(Boolean) ?? null
     const pf = facts(primary)
     gtrees.push({ id: primary.info.id, title, adapter: primary.info.adapter, merged: members.slice(1).map(m => m.info.id),
+                  ...(members.length > 1 ? { forks: members.slice(1).map(m => ({ id: m.info.id, title: m.meta.title_by === 'user' ? (m.meta.title as string) : null })) } : {}),
                   ...(pf?.cwd ?? primary.meta.cwd ? { cwd: (pf?.cwd ?? primary.meta.cwd) as string } : {}),
                   ...(sourceOf(primary.info.adapter)?.kind === 'doc' || primary.meta.doc ? { doc: true, docKind: sourceOf(primary.info.adapter)?.docKind ?? 'md' } : {}),
                   // (a headless session this app started is the user's own chat, not another agent's)
