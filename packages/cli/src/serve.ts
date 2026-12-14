@@ -401,9 +401,9 @@ export function serve(store: Store, port = 4777) {
             const info = { tree: String(b.tree), node: String(b.node), prompt: String(b.text ?? ''), model: String(b.model ?? ''), started: new Date().toISOString() }
             const label = (id: string, inf: typeof info) => { const r = agent.runs.get(id); if (r && !r.info) { r.info = inf; detach.annotate(id, { info: inf }) } }
             // a turn still running from the same place (the same chat's end): this one waits for it, then
-            // goes on from the turn it wrote. (Another branch of the same tree, a fork, is not in its way.)
+            // goes on from the turn it wrote. (A branch from there, an ask note or a fork, is not in its way.)
             const note = (m: string) => m === modes.EDITOR || m === modes.EDITOR_PLAIN
-            const busy = note(info.model) ? undefined : [...agent.runs.values()].find(r => !r.done && r.info?.tree === info.tree && r.info.node === info.node && !note(r.info.model))
+            const busy = note(info.model) || b.branch ? undefined : [...agent.runs.values()].find(r => !r.done && r.info?.tree === info.tree && r.info.node === info.node && !note(r.info.model))
             if (busy) {
               const q = agent.newRun(''); q.info = info
               q.emit(JSON.stringify({ type: 'pt_queued' }))
@@ -586,6 +586,11 @@ export function serve(store: Store, port = 4777) {
             if (box.length !== 4 || box.some(n => !isFinite(n))) throw new Error('give the equation\'s box')
             const eq = eqocr.match(await eqocr.pageEquations(store.home, file, Math.max(1, Number(b.page) | 0)), box)
             return json(res, eq ? { latex: eq.latex } : { error: 'MinerU found no equation there' }, eq ? 200 : 404)
+          }
+          if (p === '/api/pagemd' && req.method === 'POST') {   // a PDF page as markdown with LaTeX (MinerU, local): its card's copy
+            const file = resolve(String(b.path ?? ''))
+            if (!/\.pdf$/i.test(file) || !existsSync(file)) throw new Error(`no PDF at ${file}`)
+            return json(res, { md: (await eqocr.readPage(store.home, file, Math.max(1, Number(b.page) | 0))).md })
           }
           if (p === '/api/mkdir' && req.method === 'POST') {    // a new folder (and its parents) for a new chat
             const q = String(b.path ?? '').trim()

@@ -17,15 +17,42 @@ const bin = () => {
 /** MinerU's spacing ("\mathcal {L} _ {i}") tightened. */
 export const tidy = (s: string) => s.replace(/\s+(?=[{}_^])/g, '').replace(/(?<=[{_^])\s+/g, '').replace(/\s+/g, ' ').trim()
 
-const running = new Map<string, Promise<Eq[]>>()
-export function pageEquations(home: string, pdf: string, page: number): Promise<Eq[]> {
+/** A page as MinerU reads it: its equations (boxes, LaTeX), and all of it as markdown (text, $inline$ and
+ *  $$display$$ math, headings), for copying the page. */
+export interface PageRead { eqs: Eq[]; md: string }
+
+/** The page's blocks as markdown, in MinerU's reading order. */
+export function pageMarkdown(d: any): string {
+  const eq = (x: unknown) => tidy(String(x ?? ''))
+  const span = (x: any): string => /inline/.test(x?.type ?? '') ? `$${eq(x.content)}$`
+    : /equation/.test(x?.type ?? '') ? `\n$$\n${eq(x.content)}\n$$\n` : String(x?.content ?? '')
+  const block = (b: any): string => {
+    if (!b || typeof b !== 'object' || /page_number|header|footer|discarded/.test(b.type ?? '')) return ''
+    // a display equation: its LaTeX as the block's content
+    if (/equation/.test(b.type ?? '') && typeof b.content === 'string') return `$$\n${eq(b.content)}\n$$`
+    const spans = Array.isArray(b.content) ? b.content : (b.lines ?? []).flatMap((l: any) => l.spans ?? [])
+    if (!spans.length && Array.isArray(b.blocks)) return b.blocks.map(block).filter(Boolean).join('\n\n')
+    const text = spans.map(span).join(' ').replace(/[ \t]+/g, ' ').replace(/(\w)- (\w)/g, '$1$2').replace(/ *\n */g, '\n').trim()
+    if (!text) return ''
+    if (/equation/.test(b.type ?? '')) return text.startsWith('$$') ? text : `$$\n${text}\n$$`
+    if (b.type === 'doc_title') return `# ${text}`
+    if (/title/.test(b.type ?? '')) return `${'#'.repeat(Math.min(6, Math.max(2, Number(b.level) || 2)))} ${text}`
+    return text
+  }
+  return (d.pages ?? []).map((p: any) => (p.para_blocks ?? p.blocks ?? p.preproc_blocks ?? []).map(block).filter(Boolean).join('\n\n')).join('\n\n').trim()
+}
+
+export const pageEquations = (home: string, pdf: string, page: number): Promise<Eq[]> => readPage(home, pdf, page).then(r => r.eqs)
+
+const running = new Map<string, Promise<PageRead>>()
+export function readPage(home: string, pdf: string, page: number): Promise<PageRead> {
   const st = statSync(pdf)
   const key = createHash('sha1').update(`${pdf}|${st.mtimeMs}|${st.size}`).digest('hex').slice(0, 16) + `-p${page}`
-  const dir = join(home, 'eqocr'), file = join(dir, `${key}.json`)
+  const dir = join(home, 'eqocr'), file = join(dir, `${key}.v3.json`)
   if (existsSync(file)) return Promise.resolve(JSON.parse(readFileSync(file, 'utf8')))
   let r = running.get(key)
   if (r) return r
-  r = new Promise<Eq[]>((ok, bad) => {
+  r = new Promise<PageRead>((ok, bad) => {
     const mk = bin()
     if (!mk) return bad(new Error('Copying an equation as LaTeX needs MinerU: pip install mineru-kit (it runs locally)'))
     const out = mkdtempSync(join(tmpdir(), 'pt-eq-'))
@@ -44,9 +71,10 @@ export function pageEquations(home: string, pdf: string, page: number): Promise<
           for (const k of ['blocks', 'lines', 'spans']) if (Array.isArray(b[k])) b[k].forEach(walk)
         }
         for (const p of d.pages ?? []) (p.blocks ?? []).forEach(walk)
+        const read: PageRead = { eqs, md: pageMarkdown(d) }
         mkdirSync(dir, { recursive: true })
-        writeFileSync(file, JSON.stringify(eqs))
-        ok(eqs)
+        writeFileSync(file, JSON.stringify(read))
+        ok(read)
       } catch (e) { bad(e) } finally { rmSync(out, { recursive: true, force: true }); running.delete(key) }
     })
   })

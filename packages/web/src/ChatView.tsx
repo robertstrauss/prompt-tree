@@ -13,7 +13,7 @@ import { drafts, useDrafts } from './drafts.ts'
 import type { Block } from '../../core/src/types.ts'
 import { oneLine, pageOf, seedInfo, splitSeed, stickyQuote } from '../../core/src/turns.ts'
 import { Md, Tagged } from './md.tsx'
-import { LiveView, liveInit, liveStep, type Live } from './live.tsx'
+import { LiveView, liveInit, liveStep, liveText, type Live } from './live.tsx'
 import { EditCtx, Src, imageFormat, type EditOpen } from './Source.tsx'
 import { InlineEdit } from './InlineEdit.tsx'
 import * as keys from './keys.ts'
@@ -22,6 +22,7 @@ import { PageFrame } from './PageFrame.tsx'
 import { CARD_W, REVEAL, Preview, SPAWN_TITLE, VisualView, type CanvasApi, type OpenOpts } from './Canvas.tsx'
 import { visualKind, type Settings } from './settings.ts'
 import { PdfNav, PdfPage } from './pdf.tsx'
+import { CardCopy, pageMarkdown } from './CardCopy.tsx'
 import { ScriptEditor } from './codelang.tsx'
 import { createEditor } from './editor.ts'
 
@@ -108,6 +109,8 @@ interface Props {
 export const mine = (n: PathNode) => n.actor?.agent === 'editor' || n.actor?.agent === 'shell' || !!n.meta?.ref
 /** A node's text, for the clipboard. */
 const textOf = (n: PathNode) => n.content.flatMap(b => (b.t === 'text' ? [b.md] : b.t === 'code' ? [b.src] : [])).join('\n\n')
+/** A card's text, for its copy button: its messages (not the steps between them). */
+const copyOf = (items: Item[]) => items.flatMap(it => (it.type === 'msg' ? [textOf(it.node)] : [])).filter(Boolean).join('\n\n')
 type Ref = { tree: string; node: string; turn?: string }
 const CLIP = 'pt.clip'
 /** What a node's ⋯ menu does, and the nodes being deleted (each can be undone for 5 seconds). */
@@ -361,7 +364,13 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
       else if (i < lastIdx) {                          // nothing came of a branch: its prompt goes back into its field
         drafts.save(key, key, [text, ...q.map(x => x.text)].join('\n\n'), models[0])
         setQueued([]); setCut(null); setOpened(o => new Set(o).add(key))
-      } else if (!q.length) { drafts.save(key, key, text, models[0]); setComposerGen(n => n + 1) }   // at the end: the error stays shown, the prompt back in the field
+      } else if (!q.length) { drafts.save(key, key, text, models[0]); setComposerGen(n => n + 1) }
+      // nothing came of it at all (no text, no turn): not shown as sent; the reason above the field
+      if (!t && !lost) setPending(p => {
+        if (!p || p.runs.some(r => r.turn || r.live.out.length || r.live.partial)) return p
+        setError(p.runs.map(r => r.error).find(Boolean) ?? 'no reply came')
+        return null
+      })   // at the end: the error stays shown, the prompt back in the field
     }
     const errs: string[] = []
     const ids = await Promise.all(models.map((model, k) => sendPrompt({ tree: node.tree, node: node.id, text, model, branch: branch || k > 0 })
@@ -1257,11 +1266,12 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
             {pending && <div className={`pending${pending.runs.length > 1 ? ' several' : ''}`}>
               {/* drawn as a finished turn is (the prompt's card, then the reply's), so nothing moves when it lands */}
               <div className="bubble sent"><div className="bpart prompt"><div className="bubble-head"><span className="ts">you · {pending.runs.map(r => r.model.replace(/^claude-/, '')).join(', ')}</span></div>
-                <div className={`msg user${pending.runs[0]?.model === 'shell' ? ' shell' : ''}`}>{pending.runs[0]?.model === 'shell' ? <pre>$ {pending.prompt}</pre> : <Md text={pending.prompt} />}</div></div></div>
+                <div className={`msg user${pending.runs[0]?.model === 'shell' ? ' shell' : ''}`}>{pending.runs[0]?.model === 'shell' ? <pre>$ {pending.prompt}</pre> : <Md text={pending.prompt} />}</div><CardCopy title="Copy the prompt" get={() => pending.prompt} /></div></div>
               <div className="replies">{pending.runs.map(r => <div key={r.model} className="bubble reply"><div className={`bpart${r.model === 'shell' ? ' bare' : ''}`}>
                 {pending.runs.length > 1 && <div className="bubble-head"><span className={`badge ${modelBadge(r.model)?.hue ?? 'other'}`}>{modelBadge(r.model)?.label ?? r.model}</span></div>}
                 {r.model === 'shell' ? r.live.out.map((o, k) => <div key={k} className="msg shell"><pre>{o}</pre></div>) : !(r.error && r.done && !r.live.out.length && !r.live.partial && !r.live.steps.length) && <LiveView l={r.live} done={r.done || !!r.error} />}
                 {r.error && <div className="err">{r.error}</div>}
+                <CardCopy title="Copy the reply so far" get={() => (r.model === 'shell' ? r.live.out.join('\n') : liveText(r.live))} />
               </div></div>)}</div>
             </div>}
             {working && !pending && bubbles.length > 0 && <div className="live-status working agent-working">
@@ -1476,6 +1486,7 @@ function TurnBubbleOf({ b, index, current, focus, live, leaving, fold, onFold, o
   // the prompt is a card of its own above the reply (a page, a note or a lone prompt is one card)
   const first = items[0]
   const page = b.nodes.some(n => n.content.some(c => c.t === 'page') || n.source?.adapter === 'script')
+  const pdfPage = b.nodes.flatMap(n => n.content).find((c): c is Extract<typeof c, { t: 'page' }> => c.t === 'page' && /\.pdf$/i.test(c.path))
   const split = !page && items.length > 1 && first.type === 'msg' && first.node.role === 'user' && first.node.kind === 'message'
   const spawnNote = t?.spawn && t.spawn !== 'seed'
   const head = (spawnNote || fold) && <div className="bubble-head">
@@ -1492,8 +1503,10 @@ function TurnBubbleOf({ b, index, current, focus, live, leaving, fold, onFold, o
     <div className={`bubble${current ? ' current' : ''}${t?.kind === 'compact' ? ' compact' : ''}${leaving ? ' leaving' : ''}${miss ? ' miss' : ''}`}
       data-turn={t?.id} data-hue={badge?.hue} data-key={b.key} data-index={index} title={miss ? t?.title : undefined} onClick={miss ? onReveal : undefined}>
       {ref && <RefLink r={ref} />}
-      {split && <div className="bpart prompt">{head}{render(first)}</div>}
-      <div className={`bpart${page ? ' page' : shellOnly ? ' bare' : lone ? ' prompt' : ''}`}>{!split && head}{(split ? items.slice(1) : items).map(render)}</div>
+      {split && <div className="bpart prompt">{head}{render(first)}<CardCopy title="Copy the prompt" get={() => copyOf([first])} /></div>}
+      <div className={`bpart${page ? ' page' : shellOnly ? ' bare' : lone ? ' prompt' : ''}`}>{!split && head}{(split ? items.slice(1) : items).map(render)}
+        <CardCopy title={pdfPage ? 'Copy the page: its text with the equations as LaTeX (read by MinerU on this machine)' : page ? 'Copy it' : lone ? 'Copy the prompt' : 'Copy the reply'}
+          get={() => (pdfPage ? pageMarkdown(pdfPage.path, pdfPage.page, copyOf(items)) : copyOf(split ? items.slice(1) : items))} /></div>
       {onBranch && <button className="branch-here" title={doc ? 'insert editor' : 'branch here'} onClick={e => { e.stopPropagation(); onBranch() }}>{doc ? PLUS : MSG}</button>}
     </div>
   )

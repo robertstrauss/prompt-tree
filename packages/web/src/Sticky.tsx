@@ -129,8 +129,12 @@ export function StickyNote({ id, index, quote, style, kind = 'ask', defaultModel
     }, () => setQa({ q: made.title, a: made.preview }))
   }, [made?.id, made?.last, made?.title])                         // eslint-disable-line react-hooks/exhaustive-deps
 
+  // not asked after all (refused, or it ended in an error with no reply): back in the field, to edit and
+  // ask again, the reason above it
+  const giveBack = (text: string, model: string, why: string) => { drafts.save(id, id, text, model); setRun(null); setErr(why) }
   const ask = async (text: string, model: string) => {
     if (!send) return
+    setErr(null)
     setRun({ q: text, out: '' })
     try {
       const r = await sendPrompt({ tree: send.tree, node: send.node, text: stickyPrompt(quote, text), model, branch: true })
@@ -138,11 +142,12 @@ export function StickyNote({ id, index, quote, style, kind = 'ask', defaultModel
       runEvents(r, e => {
         if (e.type !== 'pt_done') { l = liveStep(l, e); const out = liveText(l), status = liveStatus(l); setRun(p => p && { ...p, out, status: status || undefined })
         } else if (e.type === 'pt_done') {
+          if (!e.turn && (e.error || !liveText(l))) return giveBack(text, model, e.error ?? 'no reply came')
           setRun(p => p && { ...p, done: true, error: e.error })
           if (e.turn && !e.error) onMade?.(e.turn).catch(err => setRun(p => p && { ...p, error: (err as Error).message }))
         }
       })
-    } catch (e) { setRun(p => p && { ...p, error: (e as Error).message, done: true }) }
+    } catch (e) { giveBack(text, model, (e as Error).message) }
   }
 
   const editKey = `edit:${id}`
@@ -199,6 +204,7 @@ export function StickyNote({ id, index, quote, style, kind = 'ask', defaultModel
           </div>
         : <>
             {kind === 'ask' && <SelectionChip quote={quote} />}
+            {err && <div className="err">{err}</div>}
             <Composer draftKey={id} defaultModel={kind === 'note' ? EDITOR : defaultModel} atEnd={false} dismissable autoFocus
               single onSend={(t, m) => ask(t, m[0])} onDismiss={onClose} />
           </>}

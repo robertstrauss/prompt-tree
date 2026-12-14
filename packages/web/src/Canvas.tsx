@@ -2,12 +2,13 @@
 // One CSS-transformed layer holds DOM cards (only those in view) and one SVG of wires. The view
 // transform is written straight to the DOM on every input event; React re-renders only when the set
 // of visible cards or the zoom band changes. Zooming in past the closest zoom on a card enters it (§5).
+import { CardCopy, pageMarkdown } from './CardCopy.tsx'
 import { PageDoc, pageUrl } from './PageFrame.tsx'
 import { Highlighted } from './codelang.tsx'
 import { eqChunks, eqRelPieces } from './eqbreak.ts'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { layout, type Layout, type Placed } from '../../core/src/layout.ts'
-import { blobUrl, getTurn, modelBadge, prefetchPath, when, type PathNode, type TreeMeta, type Turn, reveal } from './api.ts'
+import { blobUrl, getPath, getTurn, modelBadge, prefetchPath, when, type PathNode, type TreeMeta, type Turn, reveal } from './api.ts'
 import { Fence } from './Fence.tsx'
 import { CARD, eqCropW, isSmall, previewOf, slidesOf, type Crop, type Item, type PVisual } from './prepare.ts'
 import type { Settings } from './settings.ts'
@@ -1003,6 +1004,16 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
   )
 }
 
+/** A turn's text, for its card's copy: its messages as markdown; a PDF page as MinerU reads it. */
+async function turnText(t: Item): Promise<string> {
+  const path = await getPath(t.tree, t.last)
+  const i = path.findIndex(n => n.id === t.first)
+  const nodes = path.slice(i < 0 ? 0 : i)
+  const text = nodes.filter(n => n.kind === 'message').map(n => n.content.flatMap(b => (b.t === 'text' ? [b.md] : b.t === 'code' ? [b.src] : [])).join('\n\n')).filter(Boolean).join('\n\n')
+  const pg = nodes.flatMap(n => n.content).find((c): c is Extract<typeof c, { t: 'page' }> => c.t === 'page' && /\.pdf$/i.test(c.path))
+  return pg ? pageMarkdown(pg.path, pg.page, text) : text
+}
+
 function Card({ t, x, y, twig, band, settings, parent, sel, hovered, commits, onCommit, onHover, onOpen, onFold }: {
   t: Item; x: number; y: number; twig: boolean; band: Band; settings: Settings; parent?: Item; sel: boolean; hovered: boolean
   commits?: string[]; onCommit?: (sha: string) => void
@@ -1046,6 +1057,7 @@ function Card({ t, x, y, twig, band, settings, parent, sel, hovered, commits, on
           {t.tools > 0 && <span title="tool calls">⚒ {t.tools}</span>}
         </div>}
         {rich && <Preview vis={t.vis} tree={t.tree} onOpen={node => (e: React.MouseEvent) => open(e, node)} />}
+        <CardCopy title="Copy this turn (a page: its text with the equations as LaTeX)" get={() => turnText(t)} />
       </>}
     </div>
   )

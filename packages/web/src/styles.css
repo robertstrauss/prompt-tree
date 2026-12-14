@@ -1191,3 +1191,18 @@ body.dragging-ui, body.dragging-ui * { user-select: none !important; -webkit-use
 .perm-mode.risky { color: #c0392b; }
 .ossub { font-size: 10.5px; color: var(--faint); padding: 4px 10px 1px; }
 .lrow.fork .lt::before { content: '⑂ '; color: var(--faint); }
+
+/* a card's copy button (CardCopy.tsx): a grey icon at its top right, on hover (zen: only near it) */
+.bpart { position: relative; }
+.cardcopy { position: absolute; top: 7px; right: 7px; z-index: 5; display: grid; place-items: center; width: 22px; height: 22px; padding: 0;
+  border: 0; background: none; color: #9a9a9a; cursor: pointer; font-size: 12px; opacity: 0; transition: opacity .12s; }
+.bpart:hover > .cardcopy, .card:hover .cardcopy, .cardcopy.busy, .cardcopy.done, .cardcopy.err { opacity: 1; }
+.cardcopy:hover { color: var(--ink); }
+.cardcopy.done { color: #16a34a; } .cardcopy.err { color: #c0392b; }
+.bpart .msg-tools { right: 20px; }                     /* (✎ and ⋯ beside it, not under it) */
+.chatview.zen .cardcopy { padding: 10px; margin: -10px; box-sizing: content-box; }
+.chatview.zen .bpart:hover > .cardcopy:not(:hover):not(.busy):not(.done):not(.err) { opacity: 0; }
+.card .cardcopy { top: 4px; right: 4px; }
+.card:hover .line { padding-right: 20px; }
+.app.zen .card .cardcopy { padding: 10px; margin: -10px; box-sizing: content-box; }
+.app.zen .card:hover .cardcopy:not(:hover):not(.busy):not(.done):not(.err) { opacity: 0; }
