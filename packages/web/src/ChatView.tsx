@@ -38,23 +38,20 @@ const ZOOM_KEY = 'pt.chatZoom'
  *  them one after another. By the turn they follow. */
 interface Queued { text: string; models: string[]; branch: boolean }
 const handoff = new Map<string, Queued[]>()
-/** A column `V` wide in a view `W` wide stays on screen: inside it when it fits, else covering it. */
-/** Where a column `V` wide (with `extra` of notes beside it) sits when nothing calls for panning:
- *  centred (with its notes when both fit beside the minimap); in a narrow window, using the space on the
- *  left down to a narrow gutter. */
-function centred(V: number, extra: number, W: number, railW: number) {
-  const E = V + extra
-  return E + GUTTER + railW + 16 <= W ? Math.max(GUTTER, Math.min((W - E) / 2, W - railW - 16 - E))
-    : V + GUTTER + railW + 16 <= W ? Math.max(GUTTER, Math.min((W - V) / 2, W - railW - 16 - V))
-    : V + GUTTER + 16 <= W ? GUTTER + (W - GUTTER - 16 - V) / 2 : clampLeft((W - V) / 2, V, W)
+/** Where a column `V` wide sits when nothing calls for panning: centred in the view, at every zoom (one
+ *  rule, so zooming never makes it jump; the minimap goes over it where they meet). `extra`/`railW` are
+ *  unused, kept for the callers' shape. */
+function centred(V: number, _extra: number, W: number, _railW: number) {
+  return clampLeft((W - V) / 2, V, W)
 }
 /** The column's left edge: centred while all that is shown (the text, and notes in view) fits between the
  *  screen's left edge and the minimap; else wherever it was put, but only as far as brings one edge in
  *  (the left inside the screen, or the right clear of the minimap). */
 function placeLeft(left: number | null, V: number, extra: number, notes: boolean, W: number, railW: number) {
-  const span = V + (notes ? extra : 0), lo = 16, hi = W - (railW ? railW + 8 : 0) - 16
+  // (the minimap goes over the column where they meet; it is no reason to move it off centre)
+  const span = V + (notes ? extra : 0), lo = 16, hi = W - 16
   const c = centred(V, extra, W, railW)
-  if (left === null || span <= hi - lo) return c
+  if (left === null || span <= hi - lo) return c                    // fits the window: centred, nothing to pan
   return Math.max(Math.min(hi - span, c), Math.min(Math.max(lo, c), left))   // (its resting place within reach)
 }
 function clampLeft(l: number, V: number, W: number) {
