@@ -2,6 +2,8 @@
 import type { Block, ContextTransform, Node, NodeId } from './types.ts'
 import type { Tree } from './store.ts'
 import type { Store } from './store.ts'
+import { splitSeed } from './turns.ts'
+import { clipMiddle, shellText } from './thread.ts'
 
 /** The path from the root (or the latest compaction) to `id`. Follows the first parent. */
 export function path(tree: Tree, id: NodeId): Node[] {
@@ -28,22 +30,45 @@ export function ancestry(tree: Tree, id: NodeId): Node[] {
 
 // ---- seeded transcript (§1.3 case 3) -----------------------------------------------------------
 
-export function transcript(nodes: Node[]): string {
+/** At most `max` characters, if given: tool calls and results are shortened first, then the oldest turns
+ *  left out (a compaction the path begins with stays), and it says so. */
+export function transcript(nodes: Node[], max = Infinity): string {
+  const full = nodes.map(n => section(n))
+  const len = (xs: string[]) => xs.reduce((s, x) => s + x.length + 1, 0)
+  if (len(full) <= max) return full.join('\n')
+  const slim = nodes.map((n, i) => (n.content.some(b => b.t === 'tool_use' || b.t === 'tool_result' || b.t === 'thinking') ? section(n, 500) : full[i]))
+  const note = '[tool calls and results shortened to fit]\n'
+  if (len(slim) + note.length <= max) return note + slim.join('\n')
+  const head = nodes.findIndex(n => n.kind !== 'note' && !n.meta?.compact_summary), keep = Math.max(0, head)
+  let size = len(slim.slice(0, keep)), i = slim.length
+  while (i > keep && size + slim[i - 1].length + 1 < max) size += slim[--i].length + 1
+  if (i === slim.length && i > keep) { i--; slim[i] = clipMiddle(slim[i], Math.max(2000, max - size)) }
+  return [note, ...slim.slice(0, keep), ...(i > keep ? [`[${i - keep} earlier messages left out to fit]\n`] : []), ...slim.slice(i)].join('\n')
+}
+
+function section(n: Node, clip?: number): string {
   const out: string[] = []
-  for (const n of nodes) {
-    const who = n.role === 'assistant' ? `assistant${n.actor?.model ? ` (${n.actor.model})` : ''}` : n.kind === 'note' ? 'note' : n.role ?? n.kind
-    out.push(`### ${who} · ${n.ts}`)
-    out.push(blocksText(n.content))
-    out.push('')
-  }
+  const who = n.role === 'assistant' ? `assistant${n.actor?.model ? ` (${n.actor.model})` : ''}` : n.actor?.agent === 'shell' ? 'command the user ran' : n.actor?.agent === 'editor' || n.kind === 'note' ? 'note' : n.role ?? n.kind
+  out.push(`### ${who} · ${n.ts}`)
+  const s = n.actor?.agent === 'shell' ? shellText(n) : blocksText(clip ? n.content.filter(b => b.t !== 'thinking') : n.content)
+  out.push(clip && n.content.some(b => b.t === 'tool_use' || b.t === 'tool_result') ? clipMiddle(s, clip) : s)
+  out.push('')
   return out.join('\n')
+}
+
+/** A message's own text: not the part of this chat it was handed (that is in the path already). */
+const own = (md: string) => { const s = splitSeed(md); return s.ref ? s.prompt : md }
+/** Code and, if it was run, its output. */
+const codeText = (b: Extract<Block, { t: 'code' }>) => {
+  const out = (b.outputs ?? []).map(o => (o.t === 'text' ? o.md : '')).join('\n').trimEnd()
+  return '```' + b.lang + '\n' + b.src + '\n```' + (out ? `\nOutput:\n\`\`\`\n${clipMiddle(out, 20_000)}\n\`\`\`` : '')
 }
 
 function blocksText(bs: Block[]): string {
   return bs.map(b => {
     switch (b.t) {
-      case 'text': return b.md
-      case 'code': return '```' + b.lang + '\n' + b.src + '\n```'
+      case 'text': return own(b.md)
+      case 'code': return codeText(b)
       case 'thinking': return b.text ? `<thinking>\n${b.text}\n</thinking>` : '<thinking redacted/>'
       case 'tool_use': return `→ ${b.name}(${typeof b.input === 'string' ? b.input : JSON.stringify(b.input)})`
       case 'tool_result': return `← ${b.is_error ? 'error: ' : ''}${blocksText(b.content)}`
@@ -53,6 +78,8 @@ function blocksText(bs: Block[]): string {
     }
   }).join('\n')
 }
+
+const ranText = (n: Node) => `<shell_command>\n${shellText(n)}\n</shell_command>`
 
 // ---- message replay (§1.3 case 2) --------------------------------------------------------------
 
@@ -71,8 +98,8 @@ export function toAnthropic(store: Store, nodes: Node[], target = 'anthropic'): 
     const content: any[] = []
     for (const b of n.content) {
       switch (b.t) {
-        case 'text': if (b.md) content.push({ type: 'text', text: b.md }); break
-        case 'code': content.push({ type: 'text', text: '```' + b.lang + '\n' + b.src + '\n```' }); break
+        case 'text': if (own(b.md)) content.push({ type: 'text', text: own(b.md) }); break
+        case 'code': content.push({ type: 'text', text: n.actor?.agent === 'shell' ? ranText(n) : codeText(b) }); break
         case 'thinking':
           // signed thinking can only go back to the same provider, and only with its signature
           changes.add(`dropped ${b.provider} thinking`); break
@@ -120,7 +147,7 @@ export function toOpenAI(store: Store, nodes: Node[], target = 'openai-compatibl
       if (b.t === 'thinking') { changes.add(`dropped ${b.provider} thinking`); continue }
       if (b.t === 'image') { parts.push({ type: 'image_url', image_url: { url: `data:${b.mime ?? 'image/png'};base64,${store.getBlob(b.blob).toString('base64')}` } }); continue }
       if (b.t === 'tool_use' || b.t === 'tool_result') changes.add('tool calls as text')
-      const s = blocksText([b])
+      const s = b.t === 'code' && n.actor?.agent === 'shell' ? ranText(n) : blocksText([b])
       if (s) parts.push({ type: 'text', text: s })
     }
     if (!parts.length) continue

@@ -31,6 +31,8 @@ export interface Turn {
   auto?: boolean
   /** The first node's time was guessed on import (from neighbours), not recorded: drawn dimmer. */
   inferred?: boolean
+  /** Who answered: an agent with sessions of its own ('claude-code', 'codex', 'gemini'), else the model. */
+  agent?: string
   /** A shell command and its output (drawn like a terminal). */
   shell?: boolean
 }
@@ -45,15 +47,23 @@ export const stickyQuote = (md: string) => (splitSeed(md).prompt.match(/^(?:>[^\
 /** Claude Code continuing a conversation it did not write (§1.3 case 3): a new session whose first
  *  prompt is the conversation so far as a transcript, then the prompt. */
 export const SEED_OPEN = '<prior-conversation>', SEED_CLOSE = '</prior-conversation>'
-export const seedPrompt = (transcript: string, prompt: string, intro = 'The conversation so far, from another model or edited by the user. Continue from it.') =>
-  `${SEED_OPEN}\n${intro}\n\n${transcript.trim()}\n${SEED_CLOSE}\n\n${prompt}`
+/** What an agent missed of a chat it takes part in, given with its next message (thread.ts). */
+export const SINCE_OPEN = '<since-your-last-reply', SINCE_CLOSE = '</since-your-last-reply>'
+/** `ref`: the node the prompt follows, when the new session is part of that chat (forest.ts joins them). */
+export const seedPrompt = (transcript: string, prompt: string, intro = 'The conversation so far, from another model or edited by the user. Continue from it.', ref?: NodeId) =>
+  `${ref ? `${SEED_OPEN.slice(0, -1)} ref="${ref}">` : SEED_OPEN}\n${intro}\n\n${(ref ? transcript.replaceAll(SEED_CLOSE, '<\\/prior-conversation>') : transcript).trim()}\n${SEED_CLOSE}\n\n${prompt}`
 /** What a seed carried: a document (its title, pages, the page asked about), or a conversation. */
 export function seedInfo(seed: string): { doc?: { title: string; pages?: number; page?: number; notebook: boolean } } {
   const m = seed.match(/^The (document|notebook) "([^\n]*)" \((?:[^\n]*?)(?:, (\d+) pages)?\), which the user is reading(?:; the question is about page (\d+))?/)
   return m ? { doc: { title: m[2], notebook: m[1] === 'notebook', ...(m[3] ? { pages: +m[3] } : {}), ...(m[4] ? { page: +m[4] } : {}) } } : {}
 }
 /** A seeded prompt split into the transcript it carried and the prompt itself (no seed: just the prompt). */
-export function splitSeed(md: string): { seed?: string; prompt: string } {
+export function splitSeed(md: string): { seed?: string; prompt: string; ref?: NodeId } {
+  const h = md.startsWith('<') ? /^<(prior-conversation|since-your-last-reply) ref="([^"\n]+)">/.exec(md) : null
+  if (h) {                                          // (what it carries can't hold its closing tag: the first is the end)
+    const close = `</${h[1]}>`, end = md.indexOf(close)
+    if (end >= 0) return { seed: md.slice(h[0].length, end).trim(), prompt: md.slice(end + close.length).trim(), ref: h[2] }
+  }
   if (!md.startsWith(SEED_OPEN)) return { prompt: md }
   const end = md.lastIndexOf(SEED_CLOSE)
   if (end < 0) return { prompt: md }
@@ -234,6 +244,7 @@ function build(tree: Tree, ns: Node[]): Turn {
   const named = (v: Visual) => v.k !== 'md' || said.includes(v.name)
   const sticky = first.meta?.sticky as Turn['sticky'] | undefined
   const page = first.content.find(b => b.t === 'page') as { page: number; of: number } | undefined
+  const rep = ns.findLast(n => n.role === 'assistant' && n.actor && n.actor.agent !== 'edit' && n.actor.model !== '<synthetic>')?.actor
   const kind: Turn['kind'] = first.kind === 'note' ? 'compact' : first.meta?.compact_summary ? 'compact'
     : isPrompt(first) ? 'prompt' : first.parents.length ? 'reply' : 'root'
   return {
@@ -243,9 +254,10 @@ function build(tree: Tree, ns: Node[]): Turn {
     preview: clip(answer, 600),
     role: first.role ?? first.kind, models: [...models], images: images.slice(0, 4), visuals: dedupe(visuals.filter(named)).slice(0, 12), tools, kind,
     ...(sticky ? { sticky } : {}),
+    ...(rep?.agent ?? rep?.model ? { agent: rep!.agent ?? rep!.model } : {}),
     ...(first.meta?.ts_inferred ? { inferred: true } : {}),
     ...(first.actor?.agent === 'shell' ? { shell: true } : {}),
-    ...((kind === 'prompt' && isAutomated(textOf(first))) || ns.every(n => n.role === 'system') ? { auto: true } : {}),   // (an agent's own setup: Codex's instructions)
+    ...((kind === 'prompt' && isAutomated(splitSeed(textOf(first)).prompt)) || ns.every(n => n.role === 'system') ? { auto: true } : {}),   // (an agent's own setup: Codex's instructions)
   }
 }
 
@@ -266,7 +278,7 @@ function textOf(n: Node): string {
 /** Strip harness noise (system reminders, command wrappers) and fold to one line. */
 const HTML_TAG = /^(a|b|i|u|s|em|strong|code|kbd|sub|sup|span|div|p|br|img|details|summary|pre|mark|small|table|tr|td|th|ul|ol|li|h[1-6])$/i
 export function oneLine(s: string, max: number): string {
-  s = s.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, ' ').replace(/^<prior-conversation>[\s\S]*<\/prior-conversation>/, ' ')
+  s = s.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, ' ').replace(/^[\s\S]*$/, m => splitSeed(m).prompt)
     .replace(/<(command-name|command-message|command-args|local-command-stdout)>([\s\S]*?)<\/\1>/g, (_, tag, v) => tag === 'command-name' ? v : tag === 'command-args' ? v : ' ')
   // structured input (<skill_info>…</skill_info>) is not what the message says: left out of the title,
   // unless it is all there is (then its tags' names); tags in `code` stay as written

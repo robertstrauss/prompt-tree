@@ -16,6 +16,7 @@ export const isMode = (model: string) => model === EDITOR || model === EDITOR_PL
 export interface ModeReq {
   store: Store
   tree: string                 // the store tree to write into
+  shell?: string               // the chat whose shell runs it (its group; none: `tree`)
   anchor?: string              // the node to write under (none: a new tree's root)
   text: string
   content?: Node['content']    // a note: its blocks as they are (a copy of another node), instead of `text`
@@ -47,9 +48,9 @@ export function startShell(r: ModeReq): Run {
   const run = newRun('')
   run.emit(JSON.stringify({ type: 'pt_start', model: SHELL, cwd }))
   const t0 = new Date().toISOString()
-  run.stop = () => interrupt(r.tree)                  // (the page's Stop: Ctrl-C)
+  run.stop = () => interrupt(r.shell ?? r.tree)                  // (the page's Stop: Ctrl-C)
   // the conversation's own shell: `cd` and `export` carry over to its next command
-  runIn(r.tree, cmd, cwd, out => run.emit(JSON.stringify({ type: 'pt_text', text: out.slice(-200_000) }))).then(res => {
+  runIn(r.shell ?? r.tree, cmd, cwd, out => run.emit(JSON.stringify({ type: 'pt_text', text: out.slice(-200_000) }))).then(res => {
     const out = res.out.slice(-200_000)
     run.emit(JSON.stringify({ type: 'pt_text', text: out }))
     const node: Node = {

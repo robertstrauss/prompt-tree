@@ -11,7 +11,7 @@
 import type { Node, NodeId } from './types.ts'
 import type { Tree } from './store.ts'
 import type { SessionFacts } from './adapters/claudeCode.ts'
-import { turnIndex, type Turn } from './turns.ts'
+import { splitSeed, turnIndex, type Turn } from './turns.ts'
 import { sourceOf } from './sources.ts'
 
 export interface GraphTurn extends Turn {
@@ -114,6 +114,32 @@ export function graph(trees: Tree[]): Graph {
     if (o === undefined) firstTree.set(id, t.info.id)
     else if (find(o) !== find(t.info.id)) parent.set(find(t.info.id), find(o))
   }
+  // ---- 1b. sessions that take part in one chat (thread.ts): a prompt that says which node it follows
+  // hangs from that node, whichever agent's session that is in; the trees are one conversation
+  const over = new Map<NodeId, NodeId>(), drop = new Set<NodeId>(), guests = new Set<string>()
+  const gone = new Map<NodeId, NodeId[]>()
+  for (const t of trees) if (t.gone) for (const [k, v] of t.gone) gone.set(k, v)
+  const here = (id: NodeId | undefined) => { for (let k = 0; id && !firstTree.has(id) && k < 1000; k++) id = gone.get(id)?.[0]; return id && firstTree.has(id) ? id : undefined }
+  const byId = new Map(trees.map(t => [t.info.id, t]))
+  const joins = trees.flatMap(t => joinsOf(t).map(j => ({ t, ...j }))).sort((a, b) => +!!a.moved - +!!b.moved)
+  for (const { t, ...j } of joins) {
+    const ref = here(j.ref)
+    if (!ref || ref === j.node) continue
+    const x = t.nodes.get(j.node)!, host = byId.get(firstTree.get(ref)!)!, at = host.nodes.get(ref)!
+    if (at.ts > x.ts && !j.moved) continue                     // (it can't follow what came after it, unless that was put in before it)
+    // what its agent put in before the prompt (its own setup: not shown) goes; a compaction made
+    // since on the way to the prompt stays, above it
+    let top = x
+    for (let p = t.nodes.get(x.parents[0] ?? ''); p; p = t.nodes.get(p.parents[0] ?? '')) {
+      if (p.kind === 'note' || p.meta?.compact_summary) { if (p.ts <= at.ts) break; over.set(top.id, p.id); top = p }
+      else if (p.role === 'system' || p.meta?.is_meta) drop.add(p.id)
+      else break
+    }
+    over.set(top.id, ref)
+    const above = (n: Node): Node | undefined => { let p = t.nodes.get(n.parents[0] ?? ''); while (p && drop.has(p.id)) p = t.nodes.get(p.parents[0] ?? ''); return p }
+    if (!above(top)) guests.add(t.info.id)
+    if (find(t.info.id) !== find(host.info.id)) parent.set(find(t.info.id), find(host.info.id))
+  }
   const comps = new Map<string, Tree[]>()
   for (const t of trees) {
     const r = find(t.info.id)
@@ -133,14 +159,16 @@ export function graph(trees: Tree[]): Graph {
   const mergedOf = new Map<string, Tree>()                        // group → merged tree
 
   for (const members of comps.values()) {
-    members.sort((a, b) => +original(b) - +original(a) || b.nodes.size - a.nodes.size || (a.info.id < b.info.id ? -1 : 1))
+    const guest = (t: Tree) => guests.has(t.info.id)          // (joined the chat later: it is not the chat's own)
+    members.sort((a, b) => +guest(a) - +guest(b) || +original(b) - +original(a) || b.nodes.size - a.nodes.size || (a.info.id < b.info.id ? -1 : 1))
     const primary = members[0]
-    const merged = members.length === 1 ? primary : mergeTrees(members)
+    const joined = members.some(m => joinsOf(m).length > 0)
+    const merged = members.length === 1 && !joined ? primary : mergeTrees(members, over, drop)
     mergedOf.set(primary.info.id, merged)
     const { turns: every, turnOf } = turnIndex(merged)
-    const gone = goneTurns(every, members)
-    const turns = gone.size ? every.filter(t => !gone.has(t.id)) : every
-    if (gone.size) for (const [n, t] of turnOf) if (gone.has(t)) turnOf.delete(n)
+    const off = goneTurns(every, members)
+    const turns = off.size ? every.filter(t => !off.has(t.id)) : every
+    if (off.size) for (const [n, t] of turnOf) if (off.has(t)) turnOf.delete(n)
     const src = new Map<NodeId, string>()
     for (const m of [...members].reverse()) for (const id of m.nodes.keys()) src.set(id, m.info.id)   // primary wins
     // a fork's name (renamed in the side lists): kept on the chat as `title:<its first node>`
@@ -153,8 +181,10 @@ export function graph(trees: Tree[]): Graph {
     for (const m of members) groupOf.set(m.info.id, primary.info.id)
     // its own name; else one a fork was given automatically (a name the user gave a fork is the fork's)
     const own = (m: Tree) => (m.meta.title as string | undefined) ?? m.info.title
-    const title = own(primary) ?? members.slice(1).filter(m => m.meta.title_by !== 'user').map(own).find(Boolean) ?? null
+    const title = own(primary) ?? members.slice(1).filter(m => m.meta.title_by !== 'user' && !guest(m)).map(own).find(Boolean) ?? null
     const pf = facts(primary)
+    // commands or notes an agent answered later: a chat with that agent
+    const self = modeOf(primary) && !modeOf(merged) ? merged : primary
     gtrees.push({ id: primary.info.id, title, adapter: primary.info.adapter, merged: members.slice(1).map(m => m.info.id),
                   ...(members.length > 1 ? { forks: members.slice(1).map(m => ({ id: m.info.id, title: m.meta.title_by === 'user' ? (m.meta.title as string) : null })) } : {}),
                   ...(pf?.cwd ?? primary.meta.cwd ? { cwd: (pf?.cwd ?? primary.meta.cwd) as string } : {}),
@@ -162,9 +192,9 @@ export function graph(trees: Tree[]): Graph {
                   // (a headless session this app started is the user's own chat, not another agent's)
                   ...(pf && (pf.subagent || (pf.entrypoint?.startsWith('sdk') && !primary.meta.started_here)) || codexOf(primary)?.parent ? { agent: true } : {}),
                   ...(isCheck(primary) ? { check: true } : {}),
-                  ...(modeOf(primary) ? { mode: modeOf(primary) } : {}),
-                  ...(byOf(primary) ? { by: byOf(primary) } : {}),
-                  ...(familyOfTree(primary) ? { family: familyOfTree(primary) } : {}),
+                  ...(modeOf(self) ? { mode: modeOf(self) } : {}),
+                  ...(byOf(self) ? { by: byOf(self) } : {}),
+                  ...(familyOfTree(self) ? { family: familyOfTree(self) } : {}),
                   ...((n => (n ? { pages: n } : {}))(turns.reduce((k, t) => k + t.visuals.filter(v => v.k === 'widget').length, 0))),
                   ...(members.some(m => m.meta.archived) ? { archived: true } : {}) })
   }
@@ -282,10 +312,35 @@ function goneTurns(turns: Turn[], members: Tree[]): Set<string> {
   return out
 }
 
-/** One tree from several sharing nodes: union of nodes, children rebuilt, the first tree's info. */
-export function mergeTrees(members: Tree[]): Tree {
-  const nodes = new Map<NodeId, Node>()
-  for (const m of members) for (const [id, n] of m.nodes) if (!nodes.has(id)) nodes.set(id, n)
+interface Join { node: NodeId; ref: NodeId; moved?: boolean }
+const joinCache = new WeakMap<Tree, Join[]>()
+/** A tree's prompts that say which node of the chat they follow (thread.ts); `moved`: a note was put in
+ *  before one since (its meta `follows`, which then says). */
+function joinsOf(t: Tree): Join[] {
+  let js = joinCache.get(t)
+  if (!js) {
+    js = []
+    for (const n of t.nodes.values()) {
+      if (n.role !== 'user') continue
+      const b = n.content.find(x => x.t === 'text') as { md: string } | undefined
+      const ref = b && b.md.startsWith('<') ? splitSeed(b.md).ref : undefined
+      const moved = typeof n.meta?.follows === 'string' ? n.meta.follows : undefined
+      if (moved ?? ref) js.push({ node: n.id, ref: (moved ?? ref)!, ...(moved ? { moved: true } : {}) })
+    }
+    joinCache.set(t, js)
+  }
+  return js
+}
+
+/** One tree from several sharing nodes: union of nodes, children rebuilt, the first tree's info. `over`:
+ *  nodes that follow another than their own session says (thread.ts); `drop`: ones left out. */
+export function mergeTrees(members: Tree[], over?: Map<NodeId, NodeId>, drop?: Set<NodeId>): Tree {
+  const nodes = new Map<NodeId, Node>(), home = new Map<NodeId, string>()
+  for (const m of members) for (const [id, n] of m.nodes) {
+    if (nodes.has(id) || drop?.has(id)) continue
+    const p = over?.get(id)
+    nodes.set(id, p ? { ...n, parents: [p] } : n); home.set(id, m.info.id)
+  }
   const children = new Map<NodeId, NodeId[]>()
   const roots: NodeId[] = []
   for (const n of nodes.values()) {
@@ -299,7 +354,7 @@ export function mergeTrees(members: Tree[]): Tree {
   }
   for (const c of children.values()) c.sort(cmp)
   roots.sort(cmp)
-  return { info: members[0].info, nodes, children, roots, chunks: [], meta: members[0].meta }
+  return { info: members[0].info, nodes, children, roots, chunks: [], meta: members[0].meta, home }
 }
 
 const textOf = (n: Node) => n.content.filter(b => b.t === 'text').map(b => (b as { md: string }).md).join('\n')

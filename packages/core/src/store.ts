@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync, renameSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { splitSeed } from './turns.ts'
 import type { BlobRef, Event, Node, NodeId, TreeId, TreeInfo } from './types.ts'
 
 export const defaultHome = () => process.env.PT_HOME ?? join(homedir(), '.prompt-tree')
@@ -15,6 +16,8 @@ export interface Tree {
   roots: NodeId[]
   chunks: Extract<Event, { e: 'chunk' }>[]
   meta: Record<string, unknown>     // tree-level meta (title overrides, pins)
+  gone?: Map<NodeId, NodeId[]>      // deleted nodes: their parents (what follows one, in another tree, hangs from those)
+  home?: Map<NodeId, TreeId>        // several trees merged into one: the tree each node is kept in
 }
 
 export class Store {
@@ -102,7 +105,7 @@ export function buildTree(events: Event[], id: TreeId): Tree {
   // deleted nodes (a meta `deleted: true`) go; their children hang from their parents instead
   for (const n of [...t.nodes.values()]) {
     if (!n.meta?.deleted) continue
-    t.nodes.delete(n.id)
+    t.nodes.delete(n.id); (t.gone ??= new Map()).set(n.id, n.parents)
     for (const c of t.nodes.values()) if (c.parents.includes(n.id)) c.parents = [...new Set(c.parents.flatMap(p => (p === n.id ? n.parents : [p])))]
   }
   for (const n of t.nodes.values()) {
@@ -125,7 +128,7 @@ export function nodeText(n: Node): string {
   const out: string[] = []
   const walk = (bs: import('./types.ts').Block[]) => {
     for (const b of bs) {
-      if (b.t === 'text') out.push(b.md)
+      if (b.t === 'text') { const s = splitSeed(b.md); out.push(s.ref ? s.prompt : b.md) }   // (not the chat it was handed: that is there already)
       else if (b.t === 'code') { out.push(b.src); if (b.outputs) walk(b.outputs) }
       else if (b.t === 'thinking' && b.text) out.push(b.text)
       else if (b.t === 'tool_use') out.push(`${b.name} ${typeof b.input === 'string' ? b.input : JSON.stringify(b.input)}`)

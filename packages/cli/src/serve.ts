@@ -30,7 +30,7 @@ import * as detach from './detach.ts'
 import * as perms from './perms.ts'
 import { onPath } from './connections.ts'
 import { Embeddings, embedModel } from './embed.ts'
-import { Index, Store, ancestry, ulid, pageOf, claudeCode, codex, gemini, markdown, filePart, sourceForFile, sourceOf, branchOf, graph, path, seedPrompt, splitSeed, stickyPrompt, transcript, type Event, type Graph, type Node, type Tree } from '../../core/src/mod.ts'
+import { Index, Store, ancestry, ulid, pageOf, claudeCode, codex, gemini, markdown, filePart, sourceForFile, sourceOf, branchOf, graph, path, seedPrompt, splitSeed, stickyPrompt, transcript, catchUp, pickUp, type Event, type Graph, type Node, type Tree } from '../../core/src/mod.ts'
 
 const WEB = fileURLToPath(new URL('../../web/dist/', import.meta.url))
 const MIME: Record<string, string> = {
@@ -84,6 +84,9 @@ export function serve(store: Store, port = 4777) {
   }
   // a conversation spread over several files (resumes, forks, a moved project) reads as one tree
   const conv = (id: string) => currentGraph().conversation(id) ?? get(id).tree
+  /** The chat a tree is part of; the tree one of its nodes is kept in (what is written about it goes there). */
+  const groupOf = (id: string) => currentGraph().trees.find(t => t.id === id || t.merged.includes(id))?.id ?? id
+  const homeOf = (id: string, node: string) => (store.hasTree(id) && get(id).tree.nodes.has(node) ? id : conv(id).home?.get(node) ?? id)
   const json = (res: ServerResponse, body: unknown, status = 200, headers: Record<string, string> = {}) => {
     const s = JSON.stringify(body)
     // big answers (the graph, a long path) compressed: about 8× smaller
@@ -190,7 +193,7 @@ export function serve(store: Store, port = 4777) {
     const ns = [...t.nodes.values()].filter(n => !n.meta?.sidechain).sort((a, b) => (a.ts < b.ts ? -1 : 1))
     const text = (n?: Node) => (n?.content ?? []).map(c => (c.t === 'text' ? c.md : '')).join('\n').trim()
     const sp = splitSeed(text(ns.find(n => n.role === 'user' && text(n)))), q = sp.seed ? `${sp.prompt}\n\n(asked about this, given above it:)\n${sp.seed.slice(0, 800)}` : sp.prompt, a = text(ns.find(n => n.role === 'assistant' && text(n)))
-    if (!q || !a) return
+    if (!q || !a || sp.ref) return                       // (a session that takes part in another chat has that chat's title)
     titling.add(id)
     agent.aiTitle(q, a).then(title => {
       if (title && store.hasTree(id)) { store.append(id, [{ e: 'meta', id, ts: new Date().toISOString(), set: { title, title_by: 'ai' } }]); get(id) }
@@ -314,11 +317,25 @@ export function serve(store: Store, port = 4777) {
   }
   /** The permission mode chosen in the prompt bar (perms.ts MODES), if any. */
   const permMode = (b: any): string | undefined => (typeof b.perm === 'string' && /^[a-zA-Z_-]{2,24}$/.test(b.perm) ? b.perm : undefined)
+  /** Characters of the chat a model is handed at most: about 60% of its context window. */
+  const budget = (model: string) => {
+    const cli = clis.cliOf(model), w = cli ? clis.cliModels(cli).find(m => m.id === model)?.context : undefined
+    return Math.round((w ?? agent.CLAUDE_CONTEXT) * 4 * 0.6)
+  }
+  /** The first prompt of a new session that goes on from `n`: a document's text, or the chat so far (from
+   *  its latest compaction). `joined`: the session is part of that chat (its prompt says which node it
+   *  follows); a question about a document is a chat of its own. */
+  const seedFor = (tree: Tree, n: Node, text: string, model: string): { text: string; joined: boolean } => {
+    const d = docSeed(tree, n, text)
+    if (d) return { text: d, joined: false }
+    const joined = sourceOf(tree.info.adapter)?.kind !== 'doc' && !tree.meta.doc
+    return { text: seedPrompt(transcript(path(tree, n.id), budget(model)), text, undefined, joined ? n.id : undefined), joined }
+  }
   /** Starts the turn a send asks for (an agent's, a model's, a note, a command): its run's id. */
   const startSend = (b: any): string => {
     const eff = typeof b.effort === 'string' && /^[a-z]{2,12}$/.test(b.effort) ? b.effort : undefined
             const tree = conv(String(b.tree))
-            const n = tree.nodes.get(String(b.node))
+            const n = tree.nodes.get(String(b.node)), home = homeOf(String(b.tree), String(b.node))
             // a bare model name from another agent's turn ("gpt-6-astra" on a Codex reply) is that agent's
             const ag = n?.actor?.agent, bare = String(b.model ?? '')
             if ((ag === 'codex' || ag === 'gemini') && bare && !clis.cliOf(bare) && !agent.CLAUDE_MODELS.some(m => m.id === bare) && !modes.isMode(bare)
@@ -331,30 +348,35 @@ export function serve(store: Store, port = 4777) {
               if ((b.model === modes.EDITOR || b.model === modes.EDITOR_PLAIN) && fp?.src.insert) {
                 const text = String(b.text ?? '')
                 if (!text.trim()) throw new Error('empty note')
-                const added = files.insert(String(b.tree), n, text, fp.src, fp.file)
-                get(String(b.tree))
+                const added = files.insert(home, n, text, fp.src, fp.file)
+                get(home)
                 const run = agent.newRun('')
                 run.finish({ code: 0, turn: added ? currentGraph().turnAt(String(b.tree), added.id) : undefined })
                 return run.id
               }
-              const r = { store, tree: String(b.tree), anchor: n.id, text: String(b.text ?? ''), plain: b.model === modes.EDITOR_PLAIN, cwd: cwdAt(String(b.tree), tree, n.id),
+              const r = { store, tree: home, shell: groupOf(String(b.tree)), anchor: n.id, text: String(b.text ?? ''), plain: b.model === modes.EDITOR_PLAIN, cwd: cwdAt(String(b.tree), tree, n.id),
                 turnOf: (t: string, id: string) => { get(t); return currentGraph().turnAt(t, id) } }
               return (b.model === modes.SHELL ? modes.startShell(r) : modes.startNote(r)).id
             }
             if (api || local.isLocal(String(b.model))) {      // a local model or an API: replay the path, write the reply here
               if (!n) throw new Error('that turn is not in the store')
-              const run = (api ? anthropic.startAnthropicRun : local.startLocalRun)({ effort: eff, store, tree: String(b.tree), conv: tree, anchor: n.id, text: String(b.text ?? ''), model: String(b.model),
+              const run = (api ? anthropic.startAnthropicRun : local.startLocalRun)({ effort: eff, store, tree: home, conv: tree, anchor: n.id, text: String(b.text ?? ''), model: String(b.model),
                 turnOf: (t, id) => { get(t); return currentGraph().turnAt(t, id) } })
               return run.id
             }
             const cli = clis.cliOf(String(b.model))
             if (cli) {                                         // Codex or Gemini: their chat continued at its end, else a session of their own
               if (!n) throw new Error('that turn is not in the store')
-              const tid = String(b.tree), t = get(tid).tree, cwd = cwdAt(tid, tree, n.id), text = String(b.text ?? '')
+              const tid = String(b.tree), cwd = cwdAt(tid, tree, n.id), text = String(b.text ?? '')
               if (!text.trim()) throw new Error('empty prompt')
-              const atEnd = !(t.children.get(n.id)?.length)
+              // its session in this chat, where it has one that ends on the way here: it goes on, told what it missed
+              const at = pickUp(ancestry(tree, n.id), x => x.source?.adapter === cli)
+              const t = get(homeOf(tid, at?.at.id ?? n.id)).tree
+              const below = (id: string): boolean => (t.children.get(id) ?? []).some(k => { const x = t.nodes.get(k)!; return x.source?.adapter === cli && (x.role !== 'system' || below(k)) })
+              const atEnd = !!at && !at.stale && !below(at.at.id) && (cli === 'codex' || !b.branch)
               const own = cli === 'codex' ? (t.meta.codex as { session?: string } | undefined)?.session : (t.meta.gemini as { session?: string } | undefined)?.session
               const cont = !!own && atEnd && t.info.adapter === cli && (cli === 'codex' || clis.geminiCan().resume)
+              const seed = cont ? undefined : seedFor(tree, n, text, String(b.model)), alone = !!seed && !seed.joined
               // a Codex process left on this session (from before a restart, or the machine slept): one gone
               // quiet for minutes is stopped; one still working is waited for
               if (cont && cli === 'codex' && own && !clis.active.has(own)) {
@@ -364,25 +386,28 @@ export function serve(store: Store, port = 4777) {
                 if (pids.length && quiet < 120_000) throw new Error('Codex is still working on this chat in another run: its turn shows here as it is written. Send again when it ends.')
                 for (const pid of pids) try { process.kill(Number(pid)) } catch { /* gone */ }
               }
-              const run = clis.startCliRun({ cli, model: String(b.model), effort: eff, perm: permMode(b), cwd, text: cont ? text : docSeed(tree, n, text) ?? seedPrompt(transcript(path(tree, n.id)), text),
-                ...(cont ? { session: own, fork: !!b.branch } : {}), rec: cont ? {} : { seeded: { tree: tid, node: n.id }, title: true } }, { sync: syncCli(cont ? undefined : { tree: tid, node: n.id }, cwd) })
-              if (!cont) titleWhenDone(run, turn => turn?.split('/')[0])
+              const run = clis.startCliRun({ cli, model: String(b.model), effort: eff, perm: permMode(b), cwd, text: cont ? catchUp(n.id, at!.since, at!.updates, text, budget(String(b.model))) : seed!.text,
+                ...(cont ? { session: own, fork: !!b.branch } : {}), rec: alone ? { seeded: { tree: tid, node: n.id }, title: true } : {} }, { sync: syncCli(alone ? { tree: tid, node: n.id } : undefined, cwd) })
+              if (alone) titleWhenDone(run, turn => turn?.split('/')[0])
               return run.id
             }
-            if (n && n.source?.adapter !== 'claude-code') {    // not Claude Code's: a new session, seeded with the conversation
-              const tid = String(b.tree), cwd = cwdAt(tid, tree, n.id)
-              const prompt = docSeed(tree, n, String(b.text ?? '')) ?? seedPrompt(transcript(path(tree, n.id)), String(b.text ?? ''))
-              if (!String(b.text ?? '').trim()) throw new Error('empty prompt')
-              const run = agent.startSeededRun({ prompt, cwd, model: String(b.model ?? ''), render: !!b.render, effort: eff, perm: permMode(b), rec: { seeded: { tree: tid, node: n.id } } }, sync, file => {
+            if (!n) throw new Error('that turn is not in the store')
+            if (!String(b.text ?? '').trim()) throw new Error('empty prompt')
+            // Claude Code's session in this chat goes on, told what it missed; else a new one, given the chat so far
+            const was = pickUp(ancestry(tree, n.id), x => x.source?.adapter === 'claude-code' && !!x.source.uri && !!x.source.anchor && !x.meta?.sidechain)
+            const at = was && !was.stale && existsSync(was.at.source!.uri!) ? was : null
+            if (!at) {
+              if (n.source?.adapter === 'claude-code' && !was?.stale) throw new Error('that turn has no Claude Code session file to resume')
+              const tid = String(b.tree), cwd = cwdAt(tid, tree, n.id), seed = seedFor(tree, n, String(b.text ?? ''), String(b.model ?? ''))
+              const run = agent.startSeededRun({ prompt: seed.text, cwd, model: String(b.model ?? ''), render: !!b.render, effort: eff, perm: permMode(b), rec: seed.joined ? {} : { seeded: { tree: tid, node: n.id } } }, sync, file => {
                 claudeCode.importClaudeCode(store, file); ownSession(file)
                 const id = claudeCode.treeIdFor(file)
-                if (!get(id).tree.meta.seeded_from) { store.append(id, [{ e: 'meta', id, ts: new Date().toISOString(), set: { seeded_from: { tree: tid, node: n.id } } }]); get(id) }
+                if (!seed.joined && !get(id).tree.meta.seeded_from) { store.append(id, [{ e: 'meta', id, ts: new Date().toISOString(), set: { seeded_from: { tree: tid, node: n.id } } }]); get(id) }
               })
               return run.id
             }
-            if (!n?.source?.uri || !n.source.anchor || !existsSync(n.source.uri)) throw new Error('that turn has no Claude Code session file to resume')
-            const run = agent.startRun({ effort: eff, perm: permMode(b), file: n.source.uri, anchor: n.source.anchor, cwd: n.meta?.cwd as string | undefined,
-              text: String(b.text ?? ''), model: String(b.model ?? ''), branch: !!b.branch, render: !!b.render }, sync)
+            const run = agent.startRun({ effort: eff, perm: permMode(b), file: at.at.source!.uri!, anchor: at.at.source!.anchor!, cwd: at.at.meta?.cwd as string | undefined,
+              text: catchUp(n.id, at.since, at.updates, String(b.text ?? ''), budget(String(b.model ?? ''))), model: String(b.model ?? ''), branch: !!b.branch, render: !!b.render }, sync)
             return run.id
             }
 
@@ -649,7 +674,7 @@ export function serve(store: Store, port = 4777) {
             return json(res, { ok: true })
           }
           if (p === '/api/edit' && req.method === 'POST') {    // an element's source edited: a sibling node (§2.4)
-            const tid = String(b.tree), n = get(tid).tree.nodes.get(String(b.node))
+            const tid = homeOf(String(b.tree), String(b.node)), n = get(tid).tree.nodes.get(String(b.node))
             if (!n) throw new Error('that message is not in the store')
             const e = edit.editedNode(n, { block: Number(b.block), from: String(b.from ?? ''), to: String(b.to ?? ''), run: b.run })
             store.append(tid, [{ e: 'node', node: e }])
@@ -669,7 +694,7 @@ export function serve(store: Store, port = 4777) {
             return json(res, { imported: n })
           }
           if (p === '/api/rewrite' && req.method === 'POST') {   // a note or a command rewritten (a command runs again)
-            const tid = String(b.tree), n = get(tid).tree.nodes.get(String(b.node))
+            const tid = homeOf(String(b.tree), String(b.node)), n = get(tid).tree.nodes.get(String(b.node))
             if (!n) throw new Error('that node is not in the store')
             if (!mine(n)) throw new Error('only notes and commands are rewritten in place')
             const fp = filePart(n)
@@ -685,7 +710,7 @@ export function serve(store: Store, port = 4777) {
             const code = n.content.findIndex(x => x.t === 'code')
             if (n.actor?.agent === 'shell' && code >= 0) {
               const cwd = cwdAt(tid, get(tid).tree, n.id, true)
-              const r = await runIn(tid, to, cwd)
+              const r = await runIn(groupOf(tid), to, cwd)
               content = n.content.map((x, i) => (i === code && x.t === 'code' ? { ...x, src: to, outputs: [{ t: 'text', md: r.out.slice(-200_000) }] } : x))
               set = { exit: r.code, cwd_after: r.pwd !== cwd ? r.pwd : null }
             } else {
@@ -702,7 +727,9 @@ export function serve(store: Store, port = 4777) {
             return json(res, { ok: true })
           }
           if (p === '/api/delete' && req.method === 'POST') {    // deleted (or, `undo`, restored): its children move up to its parent
-            const tid = String(b.tree), n = get(tid).tree.nodes.get(String(b.node))
+            const inIt = (id: string) => store.hasTree(id) && store.readEvents(id).events.some(e => e.e === 'node' && e.node.id === String(b.node))
+            const gt = b.undo ? currentGraph().trees.find(t => t.id === String(b.tree) || t.merged.includes(String(b.tree))) : undefined
+            const tid = (gt && [String(b.tree), gt.id, ...gt.merged].find(inIt)) ?? homeOf(String(b.tree), String(b.node)), n = get(tid).tree.nodes.get(String(b.node))
             if (!b.undo && !n) throw new Error('that node is not in the store')
             if (n && !mine(n)) throw new Error('only notes, commands and pasted nodes are deleted')
             const sec = n ?? (b.undo ? store.readEvents(tid).events.find(e => e.e === 'node' && e.node.id === String(b.node)) as { node: Node } | undefined : undefined)?.node
@@ -721,7 +748,7 @@ export function serve(store: Store, port = 4777) {
             return json(res, { ok: true })
           }
           if (p === '/api/insert' && req.method === 'POST') {    // a note (typed, or pasted: a copy of a node, linked to it) after a node,
-            const tid = String(b.tree), t = get(tid).tree             // before `before` (its child, which moves under the new node), or a branch
+            const tid = homeOf(String(b.tree), String(b.after)), t = get(tid).tree             // before `before` (its child, which moves under the new node), or a branch
             const after = t.nodes.get(String(b.after))
             if (!after) throw new Error('that node is not in the store')
             const content = Array.isArray(b.content) ? b.content as Node['content'] : [{ t: 'text' as const, md: String(b.text ?? '') }]
@@ -740,6 +767,11 @@ export function serve(store: Store, port = 4777) {
             const before = b.before ? t.nodes.get(String(b.before)) : undefined
             if (before && before.parents.includes(after.id)) events.push({ e: 'meta', id: before.id, ts, set: { parents: before.parents.map(x => (x === after.id ? node.id : x)) } })
             store.append(tid, events)
+            // before a prompt handed to an agent with what came before it (thread.ts): it follows the new node now (forest.ts)
+            if (b.before && !events[1]) {
+              const full = conv(tid), x = full.nodes.get(String(b.before)), h = homeOf(tid, String(b.before))
+              if (x?.parents.includes(after.id)) { store.append(h, [{ e: 'meta', id: x.id, ts, set: { follows: node.id } }]); get(h) }
+            }
             get(tid)
             return json(res, { node: node.id, turn: currentGraph().turnAt(tid, node.id) })
           }
@@ -778,8 +810,11 @@ export function serve(store: Store, port = 4777) {
         return json(res, { docs: docs.listDocs(store, resolve(q)), changed })
       }
       if (p === '/api/usage') {                      // a chat's context and tokens, and its agent's plan limits (where reported)
-        const id = String(url.searchParams.get('tree') ?? '')
+        let id = String(url.searchParams.get('tree') ?? '')
         if (!store.hasTree(id)) return json(res, {})
+        // a chat several agents take part in: the session at (or last before) the end shown
+        const nid = url.searchParams.get('node')
+        if (nid) id = homeOf(id, nid)
         return json(res, usageOf(get(id).tree, { codex: codex.defaultDir() }))
       }
       if (p === '/api/live') {                       // runs going now, and what each answers: a page (re)opened follows them
@@ -789,26 +824,27 @@ export function serve(store: Store, port = 4777) {
         const running = new Set<string>()
         for (const r of agent.runs.values()) {
           if (r.done) continue
-          if (r.info?.tree) running.add(r.info.tree)
+          if (r.info?.tree) { running.add(r.info.tree); running.add(groupOf(r.info.tree)) }
           if (r.file) running.add(claudeCode.treeIdFor(r.file))
         }
         // an agent working in a terminal (or a turn from before a restart), by what its session says
         // (only the chats asked about: those a page shows)
         const now = Date.now(), ask = String(url.searchParams.get('trees') ?? '').split(',').filter(Boolean).slice(0, 400)
-        for (const id of ask) {
-          if (running.has(id) || !/^(cc|cx|gm)_/.test(id) || !store.hasTree(id)) continue
+        const gts = new Map(currentGraph().trees.map(t => [t.id, t]))
+        for (const gid of ask) for (const id of [gid, ...(gts.get(gid)?.merged ?? [])]) {
+          if (running.has(gid) || !/^(cc|cx|gm)_/.test(id) || !store.hasTree(id)) continue
           const t = get(id).tree, f = t.info.uri
           let m = 0
           try { if (f) m = statSync(f).mtimeMs } catch { continue }
           if (now - m > 600_000) continue
           // Codex marks a turn begun and not ended; the others: the newest entry isn't a finished reply
           // (a prompt, a tool call or its result: the agent is still on it), written in the last 2 minutes
-          if (id.startsWith('cx_')) { if ((t.meta.codex as { open?: string } | undefined)?.open) running.add(id); continue }
+          if (id.startsWith('cx_')) { if ((t.meta.codex as { open?: string } | undefined)?.open) running.add(gid); continue }
           if (now - m > 120_000) continue
           let last: Node | undefined
           for (const n of t.nodes.values()) if (!n.meta?.sidechain && (!last || n.ts >= last.ts)) last = n
           const done = last?.role === 'assistant' && !last.content.some(b => b.t === 'tool_use' || b.t === 'tool_result')
-          if (last && !done) running.add(id)
+          if (last && !done) running.add(gid)
         }
         return json(res, { running: [...running] }, 200, { 'cache-control': 'no-store' })
       }
@@ -1041,7 +1077,7 @@ export function serve(store: Store, port = 4777) {
         const tree = conv(decodeURIComponent(w[1]))
         const nodes = ancestry(tree, w[3])
         const i = nodes.findIndex(n => n.id === w![2])
-        return json(res, nodes.slice(Math.max(0, i)).map(n => ({ ...n, raw: undefined, tree: tree.info.id, children: tree.children.get(n.id) ?? [] })))
+        return json(res, nodes.slice(Math.max(0, i)).map(n => ({ ...n, raw: undefined, tree: tree.info.id, ...(tree.home?.get(n.id) && tree.home.get(n.id) !== tree.info.id ? { home: tree.home.get(n.id) } : {}), children: tree.children.get(n.id) ?? [] })))
       }
       w = p.match(/^\/api\/widget\/([^/]+)\/([^/]+)\/(\d+)$/)         // a widget's or an artifact's page, for a sandboxed frame
       if (w) {
@@ -1117,7 +1153,7 @@ addEventListener('load', tell); new ResizeObserver(tell).observe(document.docume
             kids = tree.children.get(k) ?? []
           }
         }
-        return json(res, nodes.map(n => ({ ...n, raw: undefined, tree: tree.info.id, children: tree.children.get(n.id) ?? [] })))
+        return json(res, nodes.map(n => ({ ...n, raw: undefined, tree: tree.info.id, ...(tree.home?.get(n.id) && tree.home.get(n.id) !== tree.info.id ? { home: tree.home.get(n.id) } : {}), children: tree.children.get(n.id) ?? [] })))
       }
       m = p.match(/^\/api\/blob\/([0-9a-f]{64})$/)
       if (m) {
