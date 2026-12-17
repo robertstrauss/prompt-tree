@@ -30,7 +30,7 @@ import * as detach from './detach.ts'
 import * as perms from './perms.ts'
 import { onPath } from './connections.ts'
 import { Embeddings, embedModel } from './embed.ts'
-import { Index, Store, ancestry, ulid, pageOf, claudeCode, codex, gemini, markdown, filePart, sourceForFile, sourceOf, graph, path, seedPrompt, splitSeed, stickyPrompt, transcript, type Event, type Graph, type Node, type Tree } from '../../core/src/mod.ts'
+import { Index, Store, ancestry, ulid, pageOf, claudeCode, codex, gemini, markdown, filePart, sourceForFile, sourceOf, branchOf, graph, path, seedPrompt, splitSeed, stickyPrompt, transcript, type Event, type Graph, type Node, type Tree } from '../../core/src/mod.ts'
 
 const WEB = fileURLToPath(new URL('../../web/dist/', import.meta.url))
 const MIME: Record<string, string> = {
@@ -530,6 +530,19 @@ export function serve(store: Store, port = 4777) {
             const file = b.path ? resolve(String(b.path)) : docPath
             const forget = (ids: string[]) => { for (const id of ids) store.append(id, [{ e: 'meta', id, ts: now, set: { removed: true } }]) }
             const treesAt = (f: string) => store.treeIds().filter(id => { const m = get(id).tree.meta.doc as { path?: string } | undefined; return m?.path === f })
+            if (op === 'trash' && b.fork) {               // a fork (a branch of the chat, from this turn): only it
+              const g = currentGraph(), t = g.turns.find(x => x.id === String(b.fork)), all = g.conversation(gt?.id ?? '')
+              if (!gt || !all || t?.group !== gt.id || !g.turns.some(x => x.id === t.parent && x.group === gt.id)) throw new Error('no such fork')
+              const ids = branchOf(g.turns.filter(x => x.group === gt.id), t.id)
+              const inFork = (n: string) => ids.has(g.turnAt(gt.id, n) ?? '')
+              // a session with nothing of its own outside the fork goes to the Trash; one that also holds
+              // another line (or is the chat's original) stays as it is, the fork only marked deleted
+              const files = items.forkSessions(members, inFork), fs = items.chatFiles(files)
+              store.append(gt.id, [{ e: 'meta', id: gt.id, ts: now, set: { [`gone:${t.first}`]: now } }]); get(gt.id)
+              for (const f of fs) items.trash(f)
+              forget(files.map(x => x.info.id))
+              return json(res, { ok: true, trashed: fs })
+            }
             if (op === 'trash') {
               if (file) { items.trash(file); forget(treesAt(file)); return json(res, { ok: true, trashed: [file] }) }
               const fs = items.chatFiles(members)

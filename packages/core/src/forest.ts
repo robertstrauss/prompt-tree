@@ -137,7 +137,10 @@ export function graph(trees: Tree[]): Graph {
     const primary = members[0]
     const merged = members.length === 1 ? primary : mergeTrees(members)
     mergedOf.set(primary.info.id, merged)
-    const { turns, turnOf } = turnIndex(merged)
+    const { turns: every, turnOf } = turnIndex(merged)
+    const gone = goneTurns(every, members)
+    const turns = gone.size ? every.filter(t => !gone.has(t.id)) : every
+    if (gone.size) for (const [n, t] of turnOf) if (gone.has(t)) turnOf.delete(n)
     const src = new Map<NodeId, string>()
     for (const m of [...members].reverse()) for (const id of m.nodes.keys()) src.set(id, m.info.id)   // primary wins
     // a fork's name (renamed in the side lists): kept on the chat as `title:<its first node>`
@@ -254,6 +257,29 @@ export function graph(trees: Tree[]): Graph {
   for (const gt of gtrees) { const r = gt.check && rootTurn.get(gt.id); if (r) r.check = true }
   const conversation = (tree: string) => { const g = groupOf.get(tree); return g ? mergedOf.get(g) : undefined }
   return { trees: gtrees, turns: out, turnAt, conversation }
+}
+
+/** The turns from `first` down: a fork (a branch of a chat), as its ids. */
+export function branchOf<T extends { id: string; parent: string | null }>(turns: T[], id: string): Set<string> {
+  const kids = new Map<string, string[]>()
+  for (const t of turns) if (t.parent) (kids.get(t.parent) ?? kids.set(t.parent, []).get(t.parent)!).push(t.id)
+  const out = new Set([id]), stack = [id]
+  while (stack.length) for (const k of kids.get(stack.pop()!) ?? []) if (!out.has(k)) { out.add(k); stack.push(k) }
+  return out
+}
+
+/** Turns of the forks deleted from the list: `gone:<a fork's first node>` is when, kept on the chat. A
+ *  fork written in since (its session went on elsewhere) is shown again: nothing new is ever hidden. */
+function goneTurns(turns: Turn[], members: Tree[]): Set<string> {
+  const out = new Set<string>()
+  for (const m of members) for (const [k, at] of Object.entries(m.meta)) {
+    if (!k.startsWith('gone:') || typeof at !== 'string') continue
+    const first = turns.find(t => t.first === k.slice(5))
+    if (!first) continue
+    const ids = branchOf(turns, first.id)
+    if (turns.every(t => !ids.has(t.id) || t.last_ts <= at)) for (const id of ids) out.add(id)
+  }
+  return out
 }
 
 /** One tree from several sharing nodes: union of nodes, children rebuilt, the first tree's info. */

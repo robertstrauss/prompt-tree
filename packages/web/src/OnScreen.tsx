@@ -15,8 +15,8 @@ export type ColState = 'idle' | 'running' | 'new'
 const SEEN = 'pt.seen'
 const readSeen = (): Record<string, string> => { try { return JSON.parse(localStorage.getItem(SEEN) ?? '{}') } catch { return {} } }
 
-export function OnScreen({ groups, trees, turns, openGroup, onOpen, forest, openNode, on }: {
-  groups: string[]; trees: GraphTree[]; turns: GraphTurn[]; openGroup?: string; onOpen: (group: string) => void
+export function OnScreen({ groups, items, trees, turns, openGroup, onOpen, forest, openNode, on }: {
+  groups: string[]; items: { group: string; title: string }[]; trees: GraphTree[]; turns: GraphTurn[]; openGroup?: string; onOpen: (group: string) => void
   /** a chat's forks, unfolded under its row (as in the list below) */
   forest?: ReturnType<typeof forkForest>; openNode?: (n: ForkNode) => void; on?: (n: ForkNode) => boolean
 }) {
@@ -78,7 +78,7 @@ export function OnScreen({ groups, trees, turns, openGroup, onOpen, forest, open
         {sections.length > 1 && <div className="ossub">{k}</div>}
         {gs.map(gr => {
           const t = byId.get(gr), st = state(gr)
-          const title = t?.title ?? first.get(gr)?.title ?? 'untitled'
+          const title = t?.title ?? first.get(gr)?.title ?? items.find(x => x.group === gr)?.title ?? 'untitled'   // (a new chat not sent yet: its draft's text)
           const fn = forest?.of.get(gr)
           // a chat with forks: its row with the fold arrow, its forks under it (the row itself focuses the column)
           if (fn && fn.kids.length && openNode && on) return (

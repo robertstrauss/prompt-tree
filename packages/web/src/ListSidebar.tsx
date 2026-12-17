@@ -43,10 +43,10 @@ export function ListSidebar({ docs, work, root, home, items, trees, turns, colum
   const forest = useMemo(() => {
     const first = new Map<string, Item>()
     for (const i of itemsRef.current) { const f = first.get(i.group); if ((i.kind as string) !== 'draft' && (!f || i.ts < f.ts)) first.set(i.group, i) }
-    return forkForest(trees, turns ?? [], g => first.get(g)?.title)
+    return forkForest(trees, turns ?? [], g => first.get(g)?.began ?? first.get(g)?.title)
   }, [trees, turns])
   // a chat's own row: the end of its main line (not its newest fork); a fork: its own newest turn
-  const openNode = (n: ForkNode) => (!n.latest ? onOpen(n.group) : n.root ? onOpen(n.group, n.kids.length ? n.latest.id : undefined) : onOpenTurn(n.latest))
+  const openNode = (n: ForkNode) => (!n.latest ? onOpen(n.group) : n.root ? onOpen(n.group, n.latest.id) : onOpenTurn(n.latest))
   // the open turn's fork is marked (the chat itself, when it is on its main line)
   const on = (n: ForkNode) => (openTurn ? forest.at.get(openTurn) === n : n.root && n.group === openGroup)
   // Work: what is unfolded and the file list's folder are the workspace's (kept with it)
@@ -72,7 +72,7 @@ export function ListSidebar({ docs, work, root, home, items, trees, turns, colum
         <button onClick={onClose} title="Hide the list">×</button>
       </div>
       <ItemActions onChanged={() => { setTick(t => t + 1); onChanged() }} onFork={onFork}>
-      {work && columns && turns && <OnScreen groups={columns} trees={trees} turns={turns} openGroup={openGroup} onOpen={onFocus ?? onOpen} forest={forest} openNode={openNode} on={on} />}
+      {work && columns && turns && <OnScreen groups={columns} items={items} trees={trees} turns={turns} openGroup={openGroup} onOpen={onFocus ?? onOpen} forest={forest} openNode={openNode} on={on} />}
       {docs ? <Files tick={tick} root={root} home={home} filter={filter} onOpen={onOpen} openGroup={openGroup}
         saved={savedDir} onDir={listState && onListState ? p => onListState({ ...stateRef.current, files: rel(p) }) : undefined}
         forest={work ? forest : undefined} openNode={openNode} on={on} onCanvas={onCanvas} onOpenPdf={work ? onOpenPdf : undefined} onOpenFile={onOpenFile} />
@@ -82,6 +82,8 @@ export function ListSidebar({ docs, work, root, home, items, trees, turns, colum
     </Unfold.Provider>
   )
 }
+/** The forks inside a chat's own tree, at any depth (not chats seeded from it: those are chats of their own). */
+const branches = (n: ForkNode): number => n.kids.reduce((s, k) => s + (k.root ? 0 : 1 + branches(k)), 0)
 /** Which rows are unfolded, when something keeps it (the workspace); else each row keeps its own. */
 const Unfold = createContext<{ has: (id: string) => boolean; toggle: (id: string) => void } | null>(null)
 
@@ -125,7 +127,7 @@ export function ForkRows({ n, depth, open: openAll, openNode, on, row, keep, onl
   const pages = n.root && !!n.t.pages
   const unfolded = open || (!!openAll && kids.length > 0)
   return (<>
-    <ItemRow it={{ key: `c:${n.id}`, label: n.title, target: { tree: n.group }, chat: { adapter: n.t.adapter, archived: n.t.archived }, ...(n.turn ? { fork: n.turn } : {}) }}>
+    <ItemRow it={{ key: `c:${n.id}`, label: n.title, target: { tree: n.group }, chat: { adapter: n.t.adapter, archived: n.t.archived }, ...(n.turn ? { fork: n.turn } : { forks: branches(n) }) }}>
       <div className="lchat" style={depth ? { paddingLeft: depth * 14 } : undefined}>
         {kids.length || pages ? <button className={`lexp${unfolded ? ' open' : ''}`} onClick={setOpen}
           title={[kids.length && `${kids.length} ${kids.length === 1 ? 'fork' : 'forks'}`, pages && `${n.t.pages} ${n.t.pages === 1 ? 'widget or artifact' : 'widgets and artifacts'}`].filter(Boolean).join(', ')}>▸</button>

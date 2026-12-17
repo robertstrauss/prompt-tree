@@ -1,8 +1,8 @@
 // Chats and their forks as a tree, for the side lists. A fork is a branch of a chat: at a turn with
-// more than one continuation, every one but the main line (the one with the most turns below it, as
-// the chat view picks) starts a fork; a chat seeded from a turn of another is a fork of that one.
+// more than one continuation, every one but the main line (core/mainline.ts, as on the canvas) starts a fork; a chat seeded from a turn of another is a fork of that one.
 // Forks of forks nest under them. Each can be opened (at its newest turn) and renamed on its own.
 import type { GraphTree, GraphTurn } from '../../core/src/forest.ts'
+import { mainLine } from '../../core/src/mainline.ts'
 
 export interface ForkNode {
   id: string                 // a chat's group, or a fork's first turn
@@ -21,6 +21,7 @@ export interface ForkNode {
 export function forkForest(trees: GraphTree[], turns: GraphTurn[], titleOf?: (group: string) => string | undefined) {
   const byGroup = new Map<string, GraphTurn[]>(), byId = new Map(turns.map(t => [t.id, t]))
   for (const t of turns) (byGroup.get(t.group) ?? byGroup.set(t.group, []).get(t.group)!).push(t)
+  const line = mainLine(turns)
   const of = new Map<string, ForkNode>(), at = new Map<string, ForkNode>()
   const firstOf = (ts: GraphTurn[]) => ts.reduce<GraphTurn | null>((a, b) => (!a || b.ts < a.ts ? b : a), null)
   for (const t of trees) {
@@ -29,33 +30,13 @@ export function forkForest(trees: GraphTree[], turns: GraphTurn[], titleOf?: (gr
     const memberName = new Map((t.forks ?? []).filter(f => f.title).map(f => [f.id, f.title!]))
     const root: ForkNode = { id: t.id, group: t.id, title: t.title || titleOf?.(t.id) || firstOf(ts)?.title || '(untitled)', latest: null, ts: '', t, root: true, kids: [] }
     of.set(t.id, root)
-    // the chat's own turns as a tree (side notes and other agents' sessions are not forks)
-    const inChat = new Set(ts.map(x => x.id)), kids = new Map<string, GraphTurn[]>(), starts: GraphTurn[] = []
-    for (const x of ts) {
-      if (x.sticky || (x.spawn && x.spawn !== 'seed')) continue
-      if (x.parent && inChat.has(x.parent)) (kids.get(x.parent) ?? kids.set(x.parent, []).get(x.parent)!).push(x)
-      else starts.push(x)
-    }
-    // how many turns are below each (one pass, children before parents; a repeated id counts once)
-    const size = new Map<string, number>()
-    const stack: [GraphTurn, boolean][] = starts.map(s => [s, false])
-    while (stack.length) {
-      const [x, done] = stack.pop()!
-      if (done) { size.set(x.id, 1 + (kids.get(x.id) ?? []).reduce((n, k) => n + (size.get(k.id) ?? 0), 0)); continue }
-      if (size.has(x.id)) continue
-      size.set(x.id, 0)
-      stack.push([x, true])
-      for (const k of kids.get(x.id) ?? []) if (!size.has(k.id)) stack.push([k, false])
-    }
-    // each turn's continuations, the main line first (most below it, then the earliest)
-    const sorted = (id: string) => (kids.get(id) ?? []).sort((a, b) => (size.get(b.id) ?? 0) - (size.get(a.id) ?? 0) || (a.ts < b.ts ? -1 : 1))
     const walk = (start: GraphTurn, node: ForkNode) => {
       const seen = new Set<string>()
       for (let x: GraphTurn | undefined = start; x && !seen.has(x.id); ) {
         seen.add(x.id); at.set(x.id, node)
-        if (!node.latest || x.last_ts > node.latest.last_ts) node.latest = x
+        if (!node.latest || !node.root || start === line.starts.get(t.id)?.[0]) node.latest = x
         if (x.last_ts > node.ts) node.ts = x.last_ts
-        const ks = sorted(x.id)
+        const ks: GraphTurn[] = line.kids.get(x.id) ?? []
         for (const k of ks.slice(1)) {
           const f: ForkNode = { id: k.id, group: t.id, title: k.name || memberName.get(k.tree) || k.title || '(fork)', latest: null, ts: '', t, root: false, turn: k.id, kids: [] }
           of.set(k.id, f); node.kids.push(f); walk(k, f)
@@ -63,7 +44,7 @@ export function forkForest(trees: GraphTree[], turns: GraphTurn[], titleOf?: (gr
         x = ks[0]
       }
     }
-    for (const s of starts.sort((a, b) => (a.ts < b.ts ? -1 : 1))) walk(s, root)
+    for (const s of line.starts.get(t.id) ?? []) walk(s, root)
     if (!root.latest) root.latest = ts.reduce<GraphTurn | null>((a, b) => (!a || b.last_ts > a.last_ts ? b : a), null)
     root.ts ||= root.latest?.last_ts ?? ''
   }

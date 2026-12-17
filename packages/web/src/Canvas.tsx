@@ -795,7 +795,7 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
             onPointerDown={graph && onPlace ? e => dragNode(e, c.root) : e => dragHead(e, root.group)}>{GRIP}</div>}
           <div className="coltop"><span className={`coltitle${onOpenGroup ? ' opens' : ''}`}
             onClick={onOpenGroup ? e => { e.stopPropagation(); onOpenGroup(root.group) } : undefined}
-            title={onOpenGroup ? 'Open at the newest turn, ready to write' : undefined}>{treeTitle.get(root.group) ?? root.title}</span>
+            title={onOpenGroup ? 'Open at its end (the last card below), ready to write' : undefined}>{treeTitle.get(root.group) ?? root.began ?? root.title}</span>
             {onCloseGroup && <button className="colx" title="Close: take it off the canvas (it stays in its folder; the file list opens it again)"
               onClick={e => { e.stopPropagation(); onCloseGroup(root.group) }} onPointerDown={e => e.stopPropagation()}>×</button>}
             <button className="reveal" title="Show its file in the file manager" onPointerDown={e => e.stopPropagation()}

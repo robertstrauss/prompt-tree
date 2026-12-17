@@ -59,6 +59,19 @@ export function chatFiles(trees: Tree[]): string[] {
   return out
 }
 
+/** The sessions of a chat that hold nothing besides a fork and what other sessions also hold (never the
+ *  chat's original, the first): deleting the fork deletes them. */
+export function forkSessions(members: Tree[], inFork: (node: string) => boolean): Tree[] {
+  let keep = [...members]
+  const out: Tree[] = []
+  for (const m of members.slice(1)) {
+    const rest = keep.filter(x => x !== m), ids = [...m.nodes.keys()]
+    const held = (n: string) => rest.some(x => x.nodes.has(n))
+    if (ids.some(n => inFork(n) && !held(n)) && ids.every(n => inFork(n) || held(n))) { out.push(m); keep = rest }
+  }
+  return out
+}
+
 const osa = (s: string) => s.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
 const sh = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`
 

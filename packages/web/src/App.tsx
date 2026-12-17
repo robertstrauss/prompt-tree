@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { Canvas, LANE_W, type CanvasApi, type GraphLink, type OpenOpts } from './Canvas.tsx'
 import { ChatView } from './ChatView.tsx'
 import { DiffView, GitSidebar } from './GitSidebar.tsx'
+import { mainLine } from '../../core/src/mainline.ts'
 import { onStoreChange, getDirs, getGraph, getLog, getRepos, getShow, search as searchApi, getAgents, type Agent, type SearchHit, type Semantic, type Commit, type Graph, type Repo, type Turn, listDocs, importDoc, getWorkspace, saveWorkspace, syncNotes, getLinks, type ListState } from './api.ts'
 import { EmptyHint, KindFilter, ModeSwitch, type Kind, type Mode } from './Workspace.tsx'
 import { pageTexts } from './pdf.tsx'
@@ -309,6 +310,18 @@ export function App() {
 
   const allDrafts = useDrafts()
   const openSet = useMemo(() => new Set(openList), [openList])
+  // the list as it can be shown: a chat deleted since, or a new chat's draft thrown away, is left out
+  // (the kept list still has it, should it come back)
+  const columns = useMemo(() => {
+    const known = new Set(g?.trees.map(t => t.id))
+    return openList.filter(gr => known.has(gr) || (gr.startsWith('draft:') && gr.slice(6) in allDrafts))
+  }, [openList, g, allDrafts])
+  // a session that has since joined another chat as its fork: that chat
+  useEffect(() => {
+    if (!g) return
+    const into = new Map(g.trees.flatMap(t => t.merged.map(m => [m, t.id] as const)))
+    setOpenList(l => (l.some(x => into.has(x)) ? [...new Set(l.map(x => into.get(x) ?? x))] : l))
+  }, [g, openList])
   // (cards of documents' pages show the page itself. Cutting out its figures, tables and equations
   // instead — prepare(…, layoutOf) with Canvas onNear → pagework.want — is kept but off: it was slow on
   // screen and looked worse than the page.)
@@ -320,7 +333,7 @@ export function App() {
     const ghosts = Object.values(allDrafts).flatMap(d => {
       const p = byId.get(d.parent)
       if (!p || (p.state !== 'normal' && p.state !== 'hit')) return []
-      return [{ ...p, id: `draft:${d.key}`, parent: p.id, kind: 'draft' as Item['kind'], ts: d.updated, last_ts: d.updated, title: oneLine(d.text, 140) || '(draft)',
+      return [{ ...p, id: `draft:${d.key}`, parent: p.id, kind: 'draft' as Item['kind'], ts: d.updated, last_ts: d.updated, main: undefined, title: oneLine(d.text, 140) || '(draft)',
                 preview: '', models: [d.model], visuals: [], vis: [], images: [], tools: 0, spawn: undefined, fold: undefined, h: CARD.line, gap: undefined, state: 'normal' as const }]
     })
     // a new chat not sent yet: a card of its own, under its folder
@@ -406,6 +419,14 @@ export function App() {
   }, [g, settings.guessedLinks])
 
   const gRef = useRef(g); gRef.current = g
+  // each chat's main line (under its title on the canvas). A turn followed only by events not shown (a
+  // finished task, an agent's setup) is opened at the last of them: that is where the chat goes on
+  const line = useMemo(() => mainLine(g?.turns ?? []), [g])
+  const pastEvents = (t: Turn): Turn => {
+    for (let ks = line.kids.get(t.id); ks?.length && ks.every(k => k.auto && (!settings.automated || k.role === 'system')); ks = line.kids.get(t.id)) t = ks[0]
+    return t
+  }
+  const pastRef = useRef(pastEvents); pastRef.current = pastEvents
   // the list sidebar (left): the workspace's chats, or its files
   const [listOn, setListOn] = useState(() => localStorage.getItem('pt.list') === '1')
   const [listState, setListState] = useState<ListState>({})          // Work: the file list's folder and unfolded chats (kept in the workspace)
@@ -457,6 +478,8 @@ export function App() {
       turn = p
       o = { ...o, focus: p.last }
     }
+    const end = pastRef.current(turn)
+    if (end !== turn) { if (o.focus === turn.last) o = { ...o, focus: end.last }; turn = end }
     setOpen({ ...o, turn, key: ++openKey.current })
     setEntered(o.mode === 'full')
   }, [])
@@ -616,10 +639,11 @@ export function App() {
   }, [items])
   /** Opened from the list: a chat at its latest turn, a document at its first page. */
   const openGroupFull = (group: string, compose = false, at?: string) => {
+    if (group.startsWith('draft:') && parseNewKey(group.slice(6))) { openFreshRef.current(group.slice(6)); return }   // a new chat not sent yet
     const ts = (g?.turns ?? []).filter(t => t.group === group)
     if (!ts.length) return
-    // (to write in it: a chat's newest turn, its prompt field in view)
-    const t = (at && ts.find(x => x.id === at)) || ts.reduce((a, b) => (isDoc.has(group) && !compose ? (b.ts < a.ts ? b : a) : (b.last_ts > a.last_ts ? b : a)))
+    // a chat: the end of its main line, the last card under its title (its forks have their own ends)
+    const t = (at && ts.find(x => x.id === at)) || (!isDoc.has(group) && line.end(group)) || ts.reduce((a, b) => (isDoc.has(group) && !compose ? (b.ts < a.ts ? b : a) : (b.last_ts > a.last_ts ? b : a)))
     openFromOutside(t, { mode: 'full', from: canvas.current?.rectOf(shownFor(t.id) ?? t.id) ?? undefined, ...(compose ? { compose: true, focus: t.last } : at ? { focus: t.last } : {}) })
   }
   // a click in the list: in a chat (or a split), that chat or document opens in its place; on the
@@ -629,7 +653,7 @@ export function App() {
   const forkGroup = (group: string) => {
     const ts = (g?.turns ?? []).filter(t => t.group === group)
     if (!ts.length) return
-    const t = ts.reduce((a, b) => (b.last_ts > a.last_ts ? b : a))
+    const t = line.end(group) ?? ts.reduce((a, b) => (b.last_ts > a.last_ts ? b : a))
     onOpen(t, { mode: 'full', focus: t.last, compose: true, fork: true })
   }
   /** A fork in the list: at its newest turn. On the canvas a first click brings its card into view and a
@@ -711,7 +735,7 @@ export function App() {
   return (
     <div className={`app${started ? '' : ' starting'}${open?.mode === 'half' ? ' split' : ''}${split ? ' split2' : ''}${gitOn ? ' git' : ''}${zenOn ? ` zen${peek ? ' peek' : ''}` : ''}`}>
       {listOn && started && <ListSidebar docs={docs || work} work={work} root={root} home={home} items={items} trees={g.trees} openGroup={open?.turn.group} openTurn={open?.turn.id} onOpenTurn={openTurn} onCanvas={work ? openSet : undefined}
-        columns={work ? openList : undefined} turns={g.turns}
+        columns={work ? columns : undefined} turns={g.turns}
         onOpen={openGroup} onOpenFull={openGroupFull} onOpenFile={(p: string) => openFileRef.current(p, 'full')} onOpenPdf={openPdf} onClose={toggleList} onChanged={onRefresh} onFork={forkGroup} showArchived={settings.archived}
         listState={work && wsLoaded === root ? listState : undefined} onListState={setListState} />}
       <div className="panes" ref={panes} style={{ '--split': `${splitAt * 100}%` } as React.CSSProperties}>
@@ -817,7 +841,7 @@ export function App() {
           onOpen={openFromOutside} onFold={onFold} dirs={graphView ? undefined : dirs} onDir={pickRoot} cites={graphView ? undefined : cites}
           onCloseGroup={work ? closeGroup : undefined} onMoveGroup={work && !graphView ? moveGroup : undefined} onOpenGroup={g => openGroupFull(g, true)} onPlace={graphView ? onPlace : undefined} topPad={open?.mode === 'half' ? 6 : 58} />
         {sideChat}
-        {started && work && !openList.length && !open && wsLoaded === root && <EmptyHint />}
+        {started && work && !columns.length && !open && wsLoaded === root && <EmptyHint />}
         {!started && <div className="startup">
           <ModeSwitch mode={wmode} set={setWmode} big />
           <RootPicker root={root} home={home} docs={false} cwds={[...cwdOf.values()]} onPick={pickRoot} onNew={newIn_} onStart={() => setStarted(true)} />

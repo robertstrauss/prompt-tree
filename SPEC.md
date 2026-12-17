@@ -932,6 +932,20 @@ An agent never sits stuck or silently denied on a permission it would ask a term
   nothing found by meaning only; the search across chats is as before.
 - Canvas: off the timeline, each branch stacks its own cards (no rows shared across lanes).
 
+### 15.ad One main line; deleting a fork (built 2026-12-17)
+- **Main line** (`core/src/mainline.ts`, used by the canvas, the lists and the chat view): at a split the
+  child with the most turns below it carries on (ties: the earliest). It is the column right under the
+  title; forks stand beside it. A click on a chat's title or row opens the line's last turn. Decided
+  before anything is hidden or folded, so neither changes it.
+- A compaction folds only the turns of its own branch. One made in a fork stays beside the main line.
+- A compaction never continues from a turn written after it (Claude Code can name one as its last
+  preserved message); stored sessions with such a loop are repaired when the server starts.
+- **Delete fork** (a fork's menu): hides that branch only, with undo; a turn written in it later shows it
+  again. Its session file goes to the Trash only if it holds nothing but the fork and what other
+  sessions also hold, and is never the chat's original.
+- "Active" lists only what exists: deleted chats drop out, a session merged into a chat stands for that
+  chat, and a new chat not sent yet is named by its draft.
+
 ## 16. Graph mode
 
 A button left of the top-right ones (on the canvas only) switches between columns (each chat or document

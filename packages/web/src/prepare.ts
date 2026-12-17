@@ -1,6 +1,7 @@
 // What the canvas draws, from the graph and the view settings: agent sessions shown or not, turns
 // before a context compaction folded away, search states, and each card's height. Pure.
 import type { GraphTree, GraphTurn } from '../../core/src/forest.ts'
+import { mainLine } from '../../core/src/mainline.ts'
 import { visualKind, type Settings } from './settings.ts'
 import type { PageLayout, Region } from './layout.ts'
 
@@ -24,6 +25,10 @@ export interface Item extends GraphTurn {
   /** the visuals the card previews (kinds chosen in the settings; `visuals` keeps all, for the hover gallery) */
   vis: PVisual[]
   state: State
+  /** it carries on its parent's line (mainline.ts): drawn in its lane */
+  main?: boolean
+  /** a folded compaction: the title of the first turn folded into it (names a chat with no title) */
+  began?: string
   /** a compaction with folded turns above it (`+ expand`), or one expanded (`− collapse`) */
   fold?: 'folded' | 'expanded'
 }
@@ -138,6 +143,9 @@ export function prepare(turns: GraphTurn[], trees: GraphTree[], s: Settings, exp
     // a chat started from a note, a document or another chat carries on its lane (it read all above): not a side branch
     .map(t => (t.spawn === 'seed' ? { ...t, spawn: undefined } : t))
 
+  // the chat's main line, decided on all of it: what is hidden or folded below doesn't change it
+  const main = mainLine(turns).main
+
   // ---- automated events (task notifications, slash commands): hidden, their children moved up to
   // the nearest shown turn; or (setting on) kept as thin lines
   // (an agent's own setup turn, Codex's instructions, always: it is not an event, nobody wrote it)
@@ -145,26 +153,30 @@ export function prepare(turns: GraphTurn[], trees: GraphTree[], s: Settings, exp
   if (ts.some(t => hidden(t))) {
     const byId = new Map(ts.map(t => [t.id, t]))
     const up = (id: string | null): string | null => { let p = id; while (p && hidden(byId.get(p))) p = byId.get(p)!.parent; return p }
+    for (const t of ts) for (let p = t.parent ? byId.get(t.parent) : undefined; !hidden(t) && p && hidden(p); p = p.parent ? byId.get(p.parent) : undefined) if (!main.has(p.id)) main.delete(t.id)
     ts = ts.filter(t => !hidden(t)).map(t => (t.parent && hidden(byId.get(t.parent)) ? { ...t, parent: up(t.parent), spawn: t.spawn ?? (byId.get(t.parent)!.spawn === 'seed' ? undefined : byId.get(t.parent)!.spawn) } : t))
   }
 
-  // ---- compaction: a compaction's ancestors fold away and it becomes the root -------------------
-  const fold = new Map<string, Item['fold']>()
+  // ---- compaction: the turns above it on its own line fold away into it. On the main line it becomes
+  // the root; on a fork it stays beside the turn the fork left (or the compaction that one folded into)
+  const fold = new Map<string, Item['fold']>(), began = new Map<string, string>()
   if (!s.expandCompacted && !search) {
     const byId = new Map(ts.map(t => [t.id, t]))
     const anchor = new Map<string, string>()      // folded turn → the (shown) compaction it folds into
+    const left = new Map<string, GraphTurn>()     // compaction → the first turn folded into it (it hangs where that one did)
     const compactions = ts.filter(t => t.kind === 'compact').sort((a, b) => (a.ts < b.ts ? 1 : -1))   // latest first
     for (const c of compactions) {
       if (anchor.has(c.id)) continue              // folded into a later compaction itself
       if (expanded.has(c.id)) { if (c.parent) fold.set(c.id, 'expanded'); continue }
-      let folded = 0
-      for (let p = c.parent ? byId.get(c.parent) : undefined; p && !anchor.has(p.id); p = p.parent ? byId.get(p.parent) : undefined) {
-        anchor.set(p.id, c.id); folded++
-      }
-      if (folded || (c.parent && anchor.has(c.parent))) fold.set(c.id, 'folded')
+      let x: GraphTurn = c
+      for (let p; main.has(x.id) && (p = x.parent ? byId.get(x.parent) : undefined) && !anchor.has(p.id); x = p) anchor.set(p.id, c.id)
+      if (x !== c) { fold.set(c.id, 'folded'); left.set(c.id, x); began.set(c.id, x.title) }
     }
-    ts = ts.filter(t => !anchor.has(t.id))
-      .map(t => (t.parent && anchor.has(t.parent) ? { ...t, parent: fold.has(t.id) ? null : anchor.get(t.parent)! } : t))
+    ts = ts.filter(t => !anchor.has(t.id)).map(t => {
+      const top = left.get(t.id) ?? t, parent = top.parent && (anchor.get(top.parent) ?? top.parent)
+      if (top !== t) { if (main.has(top.id)) main.add(t.id); else main.delete(t.id) }
+      return parent === t.parent ? t : { ...t, parent, spawn: top.spawn }
+    })
   }
 
   // ---- search: matches, the paths to them, dead branches; columns without a match drop out ------
@@ -202,11 +214,12 @@ export function prepare(turns: GraphTurn[], trees: GraphTree[], s: Settings, exp
   // matches get the room; rich previews only of the kinds chosen in the settings
   return ts.map(t => {
     const st = state.get(t.id) ?? (t.auto ? 'auto' : 'normal')
+    const onMain = main.has(t.id) ? { main: true } : {}
     const pg = lay && pagePreview(t, s, lay)
     const vis: PVisual[] = pg ? pg.vis : s.previews ? t.visuals.filter(v => s[visualKind(v)]) : []
     const title = pg?.title ?? t.title
-    if (st !== 'normal' && st !== 'hit') return { ...t, title, vis: [], h: CARD.thin, gap: CARD.thinGap, state: st }
+    if (st !== 'normal' && st !== 'hit') return { ...t, ...onMain, title, vis: [], h: CARD.thin, gap: CARD.thinGap, state: st }
     const h = CARD.line + (s.cardMeta ? CARD.meta : 0) + previewOf(vis).h
-    return { ...t, title, vis, h, state: st, ...(fold.has(t.id) ? { fold: fold.get(t.id) } : {}) }
+    return { ...t, ...onMain, title, vis, h, state: st, ...(fold.has(t.id) ? { fold: fold.get(t.id), began: began.get(t.id) } : {}) }
   })
 }

@@ -1,12 +1,12 @@
 // Git-graph layout (SPEC §4.1). Pure and deterministic: no node can be dragged, a tree always looks
-// the same. Each root is a column; a turn sits one row below its parent; the child with the most
-// descendants carries on in the parent's lane, the others start lanes to the right; freed lanes are reused.
+// the same. Each root is a column; a turn sits one row below its parent; the main child (`main`, see
+// mainline.ts; else the one with the most descendants) carries on in the parent's lane, the others start lanes to the right; freed lanes are reused.
 //
 //   row(t)  = depth of t in its column
 //   lane(b) = lowest lane > lane(parent branch) that is free over the rows the branch (and the wire
 //             leaving its parent) occupies
 
-export interface LayoutItem { id: string; parent: string | null; ts: string; spawn?: unknown; h?: number; gap?: number }   // spawn: started by another agent; h: card height; gap: below it
+export interface LayoutItem { id: string; parent: string | null; ts: string; spawn?: unknown; main?: boolean; h?: number; gap?: number }   // spawn: started by another agent; h: card height; gap: below it
 
 export interface Placed { id: string; col: number; lane: number; row: number; x: number; y: number; h: number; twig: boolean }
 export interface Wire { from: string; to: string; branch: boolean; spawn: boolean; twig: boolean }   // branch: leaves to another lane; spawn: drawn dashed
@@ -68,7 +68,8 @@ export function layout(items: LayoutItem[], o: LayoutOptions = {}): Layout {
   }
   roots.forEach(sizeOf)
   // (a session another agent started never carries on its parent's lane: it is always a side branch)
-  const order = (a: LayoutItem, b: LayoutItem) => +!!a.spawn - +!!b.spawn
+  // (the chat's main line goes first whatever is folded or hidden, so it is always under the title)
+  const order = (a: LayoutItem, b: LayoutItem) => +!!a.spawn - +!!b.spawn || +!!b.main - +!!a.main
     || (size.get(b.id) ?? 0) - (size.get(a.id) ?? 0) || (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : a.id < b.id ? -1 : 1)
   for (const k of kids.values()) k.sort(order)
   const isTwig = (k: LayoutItem) => !!o.twigs && !(kids.get(k.id)?.length)

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { Store, claudeCode, graph, layout } from '../src/mod.ts'
+import { Store, claudeCode, graph, layout, mainLine } from '../src/mod.ts'
 
 const L = (sid: string, o: object) => JSON.stringify({ sessionId: sid, cwd: '/p', entrypoint: 'cli', ...o })
 const user = (sid: string, uuid: string, parent: string | null, ts: string, text: string, extra: object = {}) =>
@@ -66,4 +66,50 @@ test('a subagent and a headless run hang off the turns that started them', () =>
   assert.equal(L.columns.length, 1)
   assert.equal(L.wires.filter(w => w.spawn).length, 2)
   assert.ok(L.placed.get(sub.id)!.lane > 0)
+})
+
+test('a compaction whose kept segment ends in a line written after it is not its own ancestor', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pt-loop-')), f = join(dir, 'projects', '-p', 'L1.jsonl')
+  write(f, [
+    user('L1', 'a', null, '2026-12-01T10:00:00Z', 'before'),
+    asst('L1', 'b', 'a', '2026-12-01T10:00:05Z', [{ type: 'text', text: 'ok' }]),
+    // its logical parent was never written; the tail of what it kept is written after it, from it
+    L('L1', { type: 'system', subtype: 'compact_boundary', uuid: 'k', parentUuid: null, logicalParentUuid: 'never', timestamp: '2026-12-01T10:01:00Z', content: 'Conversation compacted',
+      compactMetadata: { preservedSegment: { tailUuid: 't' }, preservedMessages: { uuids: ['t'] } } }),
+    user('L1', 's', 'k', '2026-12-01T10:01:01Z', 'summary', { isCompactSummary: true }),
+    asst('L1', 't', 's', '2026-12-01T10:01:02Z', [{ type: 'text', text: 'kept' }]),
+    user('L1', 'u', 't', '2026-12-01T10:02:00Z', 'after'),
+  ])
+  const store = new Store(join(dir, 'store'))
+  const { tree } = claudeCode.importClaudeCode(store, f)
+  const at = () => { const t = store.load(tree); return (a: string) => [...t.nodes.values()].find(n => n.source?.anchor === a)! }
+  assert.deepEqual(at()('k').parents, [at()('b').id])
+  // one stored in a loop by an older import is linked again
+  store.append(tree, [{ e: 'meta', id: at()('k').id, ts: new Date().toISOString(), set: { parents: [at()('t').id] } }])
+  assert.equal(claudeCode.repairCompactions(store).length, 1)
+  assert.deepEqual(at()('k').parents, [at()('b').id])
+  assert.equal(claudeCode.repairCompactions(store).length, 0)
+  const g = graph([store.load(tree)])
+  assert.equal(mainLine(g.turns).end(g.trees[0].id)!.title, 'after')
+})
+
+test('a deleted fork is left out with all below it, until something is written in it again', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pt-gone-')), f = join(dir, 'projects', '-p', 'G1.jsonl')
+  const lines = [
+    user('G1', 'a', null, '2026-12-01T10:00:00Z', 'start'),
+    user('G1', 'b', 'a', '2026-12-01T10:01:00Z', 'main'),
+    user('G1', 'x', 'a', '2026-12-01T10:02:00Z', 'fork'),
+    user('G1', 'y', 'x', '2026-12-01T10:03:00Z', 'fork goes on'),
+  ]
+  write(f, lines)
+  const store = new Store(join(dir, 'store'))
+  const { tree } = claudeCode.importClaudeCode(store, f)
+  const titles = () => graph([store.load(tree)]).turns.map(t => t.title)
+  const x = graph([store.load(tree)]).turns.find(t => t.title === 'fork')!
+  store.append(tree, [{ e: 'meta', id: tree, ts: '2026-12-01T11:00:00Z', set: { [`gone:${x.first}`]: '2026-12-01T11:00:00Z' } }])
+  assert.deepEqual(titles(), ['start', 'main'])
+  assert.equal(graph([store.load(tree)]).turnAt(tree, x.first), undefined)
+  write(f, [...lines, user('G1', 'z', 'y', '2026-12-01T12:00:00Z', 'written since')])
+  claudeCode.importClaudeCode(store, f)
+  assert.deepEqual(titles(), ['start', 'main', 'fork', 'fork goes on', 'written since'])
 })

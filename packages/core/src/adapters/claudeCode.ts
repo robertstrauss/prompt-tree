@@ -101,16 +101,19 @@ export function importClaudeCode(store: Store, file: string): ImportResult {
   }
 
   const override = parallelToolFix(objs, nodeOf, passParent)
+  const lineAt = new Map<string, number>()
+  objs.forEach((o, i) => { if (o?.uuid) lineAt.set(o.uuid, i) })
   const parentOf = (o: any, i: number) => {
     const u = override.get(o.uuid)
     if (u) return nodeOf.get(u)
     const p = resolve(o.parentUuid ?? o.logicalParentUuid)
     if (p || o.parentUuid || !o.logicalParentUuid) return p
     // a compaction whose logical parent was never written (in flight when it compacted): the end of
-    // the segment it kept, else the last message line before it
+    // the segment it kept, else the last message line before it. (Only a line written before it: the
+    // kept segment can end in one written after the compaction, which descends from it: a loop)
     const m = o.compactMetadata
     for (const c of [m?.preservedSegment?.tailUuid, ...[...(m?.preservedMessages?.uuids ?? [])].reverse()]) {
-      const r = resolve(c)
+      const r = (lineAt.get(c) ?? Infinity) < i ? resolve(c) : undefined
       if (r) return r
     }
     for (let j = i - 1; j >= 0; j--) if (objs[j]?.uuid && nodeOf.has(objs[j].uuid) && !objs[j].isSidechain) return nodeOf.get(objs[j].uuid)
@@ -126,6 +129,8 @@ export function importClaudeCode(store: Store, file: string): ImportResult {
       // imported mid-batch on an earlier run: the fix-up arrives as a parents override
       const p = parentOf(o, i)
       if (p && old.parents[0] !== p) events.push({ e: 'meta', id, ts: now, set: { parents: [p], source_parent: o.parentUuid } })
+      // (a compaction a session starts with, as a fork's copy can: it has none; an older import gave it a later line)
+      else if (!p && old.parents.length && o.subtype === 'compact_boundary') events.push({ e: 'meta', id, ts: now, set: { parents: [] } })
       return
     }
     const node = toNode(store, o, id, parentOf(o, i), file, where(i))
@@ -149,20 +154,28 @@ export function importClaudeCode(store: Store, file: string): ImportResult {
   return { tree: treeId, added, lines: lines.length - have }
 }
 
-/** Compactions left without a parent (imported by an older importer, which could not find a logical
- *  parent that was never written): such a compaction starts a separate tree on the canvas, cut off
- *  from the conversation before it. Importing the session again re-links them (the importer's fix-up
+/** Compactions left without a parent, or in a loop (imported by an older importer, which could not find
+ *  a logical parent that was never written, or took one that descends from the compaction): such a
+ *  compaction is cut off from the conversation before it, or is in no tree at all. Importing the session again re-links them (the importer's fix-up
  *  path). Returns the files that were re-imported. */
 export function repairCompactions(store: Store): string[] {
   const out: string[] = []
   for (const id of store.treeIds()) {
     if (!id.startsWith('cc_')) continue
     const t = store.load(id)
-    const bad = [...t.nodes.values()].some(n => n.kind === 'note' && n.role === 'system' && !n.parents.length && n.source?.adapter === ADAPTER)
+    const first = t.nodes.keys().next().value
+    const bad = [...t.nodes.values()].some(n => n.id !== first && n.kind === 'note' && n.role === 'system' && !n.parents.length && n.source?.adapter === ADAPTER) || looped(t)
     const file = t.info.uri
     if (bad && file && existsSync(file)) { importClaudeCode(store, file); out.push(file) }
   }
   return out
+}
+
+/** Whether some nodes are reached from no root: their parents go round in a circle. */
+function looped(t: { nodes: Map<string, unknown>; children: Map<string, string[]>; roots: string[] }): boolean {
+  const seen = new Set<string>(t.roots), stack = [...t.roots]
+  while (stack.length) for (const k of t.children.get(stack.pop()!) ?? []) if (!seen.has(k)) { seen.add(k); stack.push(k) }
+  return seen.size < t.nodes.size
 }
 
 /**

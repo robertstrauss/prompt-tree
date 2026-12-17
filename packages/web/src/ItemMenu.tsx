@@ -8,9 +8,10 @@ export interface RowItem {
   label: string               // its name, as shown
   target: ItemTarget
   chat?: { adapter?: string; archived?: boolean }   // a chat (else a file)
-  /** a fork (a branch of the chat `target` names, from this turn): renamed on its own; the chat's
-   *  delete and archive are not offered on it */
+  /** a fork (a branch of the chat `target` names, from this turn): renamed and deleted on its own;
+   *  the chat's archive is not offered on it */
   fork?: string
+  forks?: number              // a chat: how many forks go with it when it is deleted
 }
 
 interface Ctx {
@@ -40,7 +41,7 @@ export function ItemActions({ children, onChanged, onFork }: { children: ReactNo
   const del = (it: RowItem) => {
     flush()                                              // an earlier one waiting: it goes now
     setPending({ key: it.key, label: it.label })
-    commit.current = () => { setPending(null); done(itemOp(it.target, 'trash')) }
+    commit.current = () => { setPending(null); done(itemOp(it.target, 'trash', it.fork ? { fork: it.fork } : {})) }
     timer.current = window.setTimeout(flush, 5000)
   }
   useEffect(() => {
@@ -100,9 +101,11 @@ export function ItemRow({ it, children }: { it: RowItem; children: ReactNode }) 
         <button onClick={pick(() => a.open(it, 'finder'))}>Finder</button>
         {agent && <button onClick={pick(() => a.open(it, 'agent'))}>{agent} (in Terminal)</button>}
         {!it.chat && <button onClick={pick(() => a.open(it, 'default'))}>Default app</button>}
-        {!it.fork && <><hr />
-          {it.chat && <button onClick={pick(() => a.archive(it))}>{it.chat.archived ? 'Unarchive' : 'Archive'}</button>}
-          <button className="danger" onClick={pick(() => a.del(it))}>Delete</button></>}
+        <hr />
+        {it.chat && !it.fork && <button onClick={pick(() => a.archive(it))}>{it.chat.archived ? 'Unarchive' : 'Archive'}</button>}
+        <button className="danger" onClick={pick(() => a.del(it))}
+          title={it.fork ? 'Only this fork (and forks of it): the chat and its other forks stay' : it.forks ? 'The chat with all its forks' : undefined}>
+          {it.fork ? 'Delete fork' : it.forks ? `Delete with its ${it.forks} ${it.forks === 1 ? 'fork' : 'forks'}` : 'Delete'}</button>
       </div>}
     </div>
   )
