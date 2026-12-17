@@ -1282,16 +1282,25 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
             })}
             {pending && <div className={`pending${pending.runs.length > 1 ? ' several' : ''}`}>
               {/* drawn as a finished turn is (the prompt's card, then the reply's), so nothing moves when it lands */}
-              <div className="bubble sent"><div className="bpart prompt">
-                <div className={`msg user${pending.runs[0]?.model === 'shell' ? ' shell' : ''}`}>{pending.runs[0]?.model === 'shell' ? <pre>$ {pending.prompt}</pre> : <Md text={pending.prompt} />}</div><CardCopy title="Copy the prompt" get={() => pending.prompt} /></div></div>
-              <div className="replies">{pending.runs.map(r => <div key={r.model} className="bubble reply"><div className={`bpart${r.model === 'shell' ? ' bare' : ''}`}>
-                {pending.runs.length > 1 && <div className="bubble-head"><span className={`badge ${modelBadge(r.model)?.hue ?? 'other'}`}>{modelBadge(r.model)?.label ?? r.model}</span></div>}
-                {r.model === 'shell' ? r.live.out.map((o, k) => <div key={k} className="msg shell"><pre>{o}</pre></div>) : !(r.error && r.done && !r.live.out.length && !r.live.partial && !r.live.steps.length) && <LiveView l={r.live} done={r.done || !!r.error}
-                  onStop={r.run && !r.done ? () => { stopRun(r.run!).catch(e => setError((e as Error).message)) } : undefined} />}
-                {r.model === 'shell' && r.run && !r.done && <button className="stop-run" title="Stop the command" onClick={() => { stopRun(r.run!).catch(e => setError((e as Error).message)) }}>■ Stop</button>}
+              {pending.runs[0]?.model === 'shell' ? pending.runs.slice(0, 1).map(r => <div key="sh" className="bubble"><div className="bpart bare">
+                {/* a command: its one black box from the start, the output coming into it */}
+                <div className="msg shell"><div className="shell-run">
+                  <div className="sh-line"><span className="sh-p">$ </span><pre className="sh-cmd">{pending.prompt}</pre></div>
+                  {r.live.out.length > 0 && <pre className="sh-out">{r.live.out.join('\n').replace(/\n$/, '')}</pre>}</div></div>
+                <CardCopy title="Copy the command and its output so far" get={() => [`$ ${pending.prompt}`, ...r.live.out].join('\n')} /></div>
+                {!r.done && !r.error && <div className="sh-wait"><span className="typing"><span /><span /><span /></span>running
+                  {r.run && <button className="stop-run" title="Stop the command" onClick={() => { stopRun(r.run!).catch(e => setError((e as Error).message)) }}>■ Stop</button>}</div>}
                 {r.error && <div className="err">{r.error}</div>}
-                <CardCopy title="Copy the reply so far" get={() => (r.model === 'shell' ? r.live.out.join('\n') : liveText(r.live))} />
-              </div></div>)}</div>
+              </div>) : <>
+              <div className="bubble sent"><div className="bpart prompt">
+                <div className="msg user"><Md text={pending.prompt} /></div><CardCopy title="Copy the prompt" get={() => pending.prompt} /></div></div>
+              <div className="replies">{pending.runs.map(r => <div key={r.model} className="bubble reply"><div className="bpart">
+                {pending.runs.length > 1 && <div className="bubble-head"><span className={`badge ${modelBadge(r.model)?.hue ?? 'other'}`}>{modelBadge(r.model)?.label ?? r.model}</span></div>}
+                {!(r.error && r.done && !r.live.out.length && !r.live.partial && !r.live.steps.length) && <LiveView l={r.live} done={r.done || !!r.error}
+                  onStop={r.run && !r.done ? () => { stopRun(r.run!).catch(e => setError((e as Error).message)) } : undefined} />}
+                {r.error && <div className="err">{r.error}</div>}
+                <CardCopy title="Copy the reply so far" get={() => liveText(r.live)} />
+              </div></div>)}</div></>}
             </div>}
             {working && !pending && bubbles.length > 0 && <div className="live-status working agent-working">
               <span className="typing"><span /><span /><span /></span>

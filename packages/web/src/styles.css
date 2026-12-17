@@ -113,7 +113,7 @@ body.resizing iframe, body.resizing canvas { pointer-events: none; }
 /* a taller invisible hover target than the 6px line, without taking room */
 .card.st-path::after, .card.st-deadhead::after, .card.st-dead::after, .card.st-auto::after { content: ''; position: absolute; inset: -2px 0; }
 .card.st-hit { border-color: #e0a800; box-shadow: 0 0 0 2px rgba(224,168,0,.35); }
-.canvas.far .card { border-width: 2px; }
+.canvas.far .card, .canvas.low .card { border-width: 2px; }
 
 /* visuals: on cards, in the hover gallery, in the chat */
 .vimg { display: block; width: 100%; height: 100%; object-fit: contain; background: #faf9f6; }
@@ -663,7 +663,7 @@ span.src-el > .src-bar { top: -24px; right: auto; left: 0; }
 .app.zen:not(.peek) .topbar { transform: translateY(-70px); opacity: 0; pointer-events: none; }
 .app.zen:not(.peek) .topbar > * { pointer-events: none; }
 .chatview { transition: background-color .4s; }
-.app.zen .chatview.full, .app.zen .chatview.half { background-color: #fff; }
+.app.zen .chatview.full, .app.zen .chatview.half { background: #fff; }   /* (no dot grid either) */
 /* zen: an agent's replies are the page itself (white on white; black on black in dark), no card edge;
    prompts keep their tint, and documents lose their frame */
 .app.zen .chatview .bpart:not(.prompt):not(.bare) { background: #fff; border-color: transparent; box-shadow: none; }
@@ -1055,6 +1055,8 @@ body.dragging-ui, body.dragging-ui * { user-select: none !important; -webkit-use
 .sh-cmd .cm-line { padding: 0; }
 .sh-cmd .cm-cursor { border-left: 7px solid rgba(230,230,230,.75); }
 .sh-line.running .sh-cmd { opacity: .6; }
+.sh-wait { display: flex; align-items: center; gap: 8px; margin: 6px 12px; color: var(--muted); font-size: 12px; }
+.sh-wait .typing { padding: 0; }
 .sh-running { flex: none; margin-left: 10px; color: #8b949e; font-size: 11.5px; }
 .sh-out { color: #c9c9c9; margin-top: 2px !important; }
 .sh-comps { display: flex; flex-wrap: wrap; gap: 2px 14px; padding: 4px 14px 6px 28px; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; color: #c9d1d9; max-height: 9em; overflow: auto; }
@@ -1228,3 +1230,5 @@ body.dragging-ui, body.dragging-ui * { user-select: none !important; -webkit-use
 .stop-run { margin-left: 6px; padding: 0 10px; height: 22px; line-height: 20px; border: 1px solid var(--line); border-radius: 7px; background: var(--card); color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
 .stop-run:hover { color: #c0392b; border-color: #e3b5ae; }
 .stop-run:disabled { opacity: .5; cursor: default; }
+.msg.shell .shell-run pre { margin: 0; padding: 0; border-radius: 0; max-height: none; overflow: visible; }   /* (the box is .shell-run; its lines add no padding of their own) */
+.msg.shell .shell-run pre.sh-exit { color: #ff7b72 !important; }

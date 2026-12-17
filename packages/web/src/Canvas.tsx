@@ -29,11 +29,12 @@ export const SPAWN_TITLE = {
   'cli?': 'a headless run, linked by time: started while a shell command in the turn above was running',
   seed: 'An agent started from the turn above: its session began with everything above as its context',
 } as const
-const FAR = 0.3                       // below this zoom, cards drop their text
+const FAR = 0.075                     // below this zoom, cards drop their text and previews
+const LOW = 0.3                       // below this one, small thumbnails, and no buttons too small to use
 
 interface View { x: number; y: number; z: number }     // screen = (world - (x, y)) * z
-type Band = 'far' | 'mid' | 'near'
-const bandOf = (z: number): Band => (z < FAR ? 'far' : z < 1.4 ? 'mid' : 'near')
+type Band = 'far' | 'low' | 'mid' | 'near'
+const bandOf = (z: number): Band => (z < FAR ? 'far' : z < LOW ? 'low' : z < 1.4 ? 'mid' : 'near')
 
 export interface OpenOpts { mode: 'full' | 'half'; focus?: string; from?: DOMRect; /** focus the prompt at the chat's end */ compose?: boolean; /** and send from it as a new branch (a fork) */ fork?: boolean }
 export interface CanvasApi {
@@ -312,6 +313,7 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
     }
   }
   useLayoutEffect(() => { stickTop(); placeDirs() })
+  useLayoutEffect(() => { apply() }, [!!graph])      // eslint-disable-line react-hooks/exhaustive-deps  (the new element's title size)
   const tlTimer = useRef(0)
   const cull = () => {
     const v = view.current, h = host.current, L = LR.current
@@ -976,7 +978,7 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
       <div ref={host} className={`canvas ${band}${settings.dotGrid ? ' grid' : ''}${entered ? ' entered' : ''}`}
         onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onMouseMove={onScrubMove}>
         <div ref={layer} className="layer">
-          {band !== 'far' && !graph && ghosts}
+          {band !== 'far' && band !== 'low' && !graph && ghosts}
           {/* zero-size with overflow: a world-sized SVG (tens of thousands of px) can exhaust GPU memory */}
           <svg className="wires" width={1} height={1} style={{ overflow: 'visible', position: 'absolute', left: 0, top: 0 }}>
             {timeLines?.lines}{wires}{dots}
@@ -988,9 +990,11 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
             {graphWires}</svg>}
           {citeWires.length > 0 && <svg className="wires cites" width={1} height={1} style={{ overflow: 'visible', position: 'absolute', left: 0, top: 0 }}>{citeWires}</svg>}
           {/* pages' thumbnails as wide as the zoom shows them: far out, small ones load fast */}
-          <ThumbW.Provider value={band === 'far' ? 200 : band === 'mid' ? 400 : 800}>{cards}</ThumbW.Provider>
-          {graph ? <div className="graphheads">{headers}<div ref={stick} /><div ref={fade} /></div>
-            : <div ref={stick} className="sticktop">
+          <ThumbW.Provider value={band === 'far' || band === 'low' ? 200 : band === 'mid' ? 400 : 800}>{cards}</ThumbW.Provider>
+          {/* (keys: one element reused for both kept the shift that sticks the columns' titles to the top,
+              which put the graph's titles that far below their cards) */}
+          {graph ? <div key="graph" className="graphheads">{headers}<div ref={stick} /><div ref={fade} /></div>
+            : <div key="cols" ref={stick} className="sticktop">
                 <div ref={fade} className="stickfade" />
                 {dirTree}
                 {headers}
@@ -1057,7 +1061,7 @@ function Card({ t, x, y, twig, band, settings, parent, sel, hovered, commits, on
           {t.tools > 0 && <span title="tool calls">⚒ {t.tools}</span>}
         </div>}
         {rich && <Preview vis={t.vis} tree={t.tree} onOpen={node => (e: React.MouseEvent) => open(e, node)} />}
-        <CardCopy title="Copy this turn (a page: its text with the equations as LaTeX)" get={() => turnText(t)} />
+        {band !== 'low' && <CardCopy title="Copy this turn (a page: its text with the equations as LaTeX)" get={() => turnText(t)} />}
       </>}
     </div>
   )
