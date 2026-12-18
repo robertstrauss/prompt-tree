@@ -68,6 +68,8 @@ export interface CanvasProps {
   trees: TreeMeta[]
   settings: Settings
   selected?: string | null
+  /** The card whose row is hovered in the list: drawn on a light patch */
+  lit?: string | null
   entered: boolean
   api: RefObject<CanvasApi | null>
   onOpen: (t: Turn, o: OpenOpts) => void
@@ -94,7 +96,10 @@ export interface CanvasProps {
   onNear?: (ids: string[]) => void
   /** Graph mode: each item (one card per chat or document) where it is, and the wires between them
    *  (a branch or subagent, a side question, a citation, a file a chat read or wrote) */
-  graph?: { pos: Map<string, { x: number; y: number }>; links: GraphLink[] }
+  graph?: { pos: Map<string, { x: number; y: number }>; links: GraphLink[]; /** the world's top left (else the cards' own) */ origin?: { x: number; y: number }; /** moving on its own (physics): no tweens */ live?: boolean }
+  /** Graph physics: a card held by its title (dx, dy: how far from where it was picked up), and let go of */
+  onDragNode?: (id: string, phase: 'start' | 'move' | 'end', dx: number, dy: number) => void
+  onUnpin?: (id: string) => void
 }
 export interface GraphLink { from: string; to: string; kind: 'branch' | 'spawn' | 'note' | 'cites' | 'read' | 'wrote' }
 
@@ -104,10 +109,11 @@ export const REVEAL = <svg viewBox="0 0 16 16" width="12" height="12" fill="none
 const GLABEL: Record<GraphLink['kind'], string> = { branch: 'a branch', spawn: 'started by the other (a subagent, a headless run)', note: 'a side question or note',
   cites: 'cites', read: 'the chat read this file', wrote: 'the chat wrote this file' }
 /** Graph mode: each item where it was placed, one card, no columns' rows. */
-function placedLayout(items: Item[], pos: Map<string, { x: number; y: number }>, moving?: { id: string; dx: number; dy: number } | null): Layout {
+function placedLayout(items: Item[], pos: Map<string, { x: number; y: number }>, moving?: { id: string; dx: number; dy: number } | null, origin?: { x: number; y: number }): Layout {
   const placed = new Map<string, Placed>(), columns: Layout['columns'] = []
   let minX = Infinity, minY = Infinity
   for (const t of items) { const p = pos.get(t.id); if (p) { minX = Math.min(minX, p.x); minY = Math.min(minY, p.y) } }
+  if (origin) { minX = origin.x; minY = origin.y }
   // (one being dragged moves alone: the others keep their places, the origin with them)
   if (moving) { const p = pos.get(moving.id); if (p) pos = new Map(pos).set(moving.id, { x: p.x + moving.dx, y: p.y + moving.dy }) }
   let width = 0, height = 0
@@ -133,7 +139,7 @@ const dirTop = (height: number) => HEAD_H + 22 + height * DIR_ROW + DIR_LABEL   
 const dirRows = (D: { tree: DirNode; height: number }) => D.height - 1
 const hsOf = (z: number) => Math.min(5, Math.max(1, 0.85 / z))
 
-export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, settings, selected, entered, api, onOpen, onFold, dirs, onDir, scope, cites, onNear, topPad = 58, onCloseGroup, onMoveGroup, onOpenGroup, forksOf, onPlace, graph }: CanvasProps) {
+export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, settings, selected, lit, entered, api, onOpen, onFold, dirs, onDir, scope, cites, onNear, topPad = 58, onCloseGroup, onMoveGroup, onOpenGroup, forksOf, onPlace, graph, onDragNode, onUnpin }: CanvasProps) {
   const nearCb = useRef(onNear)
   nearCb.current = onNear
   const nearT = useRef(0)
@@ -152,7 +158,7 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
   // and the places come back, it is where they say)
   const [moving, setMoving] = useState<{ id: string; dx: number; dy: number; base: unknown } | null>(null)
   const movingRef = useRef(false)          // while dragged and as it lands: no easing, no view-follow
-  const L0: Layout = useMemo(() => graph ? placedLayout(items, graph.pos, moving?.base === graph ? moving : null) : layout(items, opts), [items, dirs, pinned, graph, moving])
+  const L0: Layout = useMemo(() => graph ? placedLayout(items, graph.pos, moving?.base === graph ? moving : null, graph.origin) : layout(items, opts), [items, dirs, pinned, graph, moving])
   useEffect(() => { if (moving && moving.base !== graph) { setMoving(null); requestAnimationFrame(() => { movingRef.current = false }) } }, [graph, moving])   // eslint-disable-line react-hooks/exhaustive-deps
   const graphRef = useRef(graph); graphRef.current = graph
 
@@ -388,7 +394,7 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
       if (kept) view.current = kept
       else { view.current = { ...view.current, x: -40 }; view.current = { ...view.current, y: boundsOf(view.current).ylo + 40 / view.current.z } }
     }
-    if (!prev || prev === L || moved || movingRef.current) { tweenRef.current = null; setTween(null); apply(); return }
+    if (!prev || prev === L || moved || movingRef.current || graphRef.current?.live){ tweenRef.current = null; setTween(null); apply(); return }
     const cur = tweenRef.current
     const from: Frozen = cur ? freeze(cur.from, cur.to, cur.t) : freeze(prev, prev, 1)
     // keep the card at the middle still, or (if it went: a search, a setting) the nearest one that stayed
@@ -769,6 +775,7 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
     const w0 = world(e.clientX, e.clientY)
     let cx = e.clientX, cy = e.clientY, dx = 0, dy = 0, raf = 0, live = true
     movingRef.current = true
+    onDragNode?.(id, 'start', 0, 0)
     const step = () => {
       if (!live) return
       const r = h.getBoundingClientRect(), m = 60
@@ -776,7 +783,7 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
       const ey = cy < r.top + m ? -(r.top + m - cy) / m : cy > r.bottom - m ? (cy - (r.bottom - m)) / m : 0
       if (ex || ey) { view.current = { ...view.current, x: view.current.x + ex * 16 / view.current.z, y: view.current.y + ey * 16 / view.current.z }; apply() }
       const w = world(cx, cy), nx = w.x - w0.x, ny = w.y - w0.y
-      if (nx !== dx || ny !== dy) { dx = nx; dy = ny; setMoving({ id, dx, dy, base: graphRef.current }) }
+      if (nx !== dx || ny !== dy) { dx = nx; dy = ny; if (onDragNode) onDragNode(id, 'move', dx, dy); else setMoving({ id, dx, dy, base: graphRef.current }) }
       raf = requestAnimationFrame(step)
     }
     raf = requestAnimationFrame(step)
@@ -785,7 +792,8 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
       live = false; noSelect(false)
       removeEventListener('pointermove', move); removeEventListener('pointerup', up)
       cancelAnimationFrame(raf)
-      if (Math.abs(dx) + Math.abs(dy) > 2) onPlace?.(id, dx, dy)          // (its new place comes back as `graph`)
+      if (onDragNode) { onDragNode(id, 'end', dx, dy); movingRef.current = false }
+      else if (Math.abs(dx) + Math.abs(dy) > 2) onPlace?.(id, dx, dy)          // (its new place comes back as `graph`)
       else { movingRef.current = false; setMoving(null) }
     }
     addEventListener('pointermove', move); addEventListener('pointerup', up)
@@ -796,7 +804,8 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
       <div key={c.root} className={`colhead${(graph ? onPlace : onMoveGroup) ? ' movable' : ''}${moving?.id === c.root ? ' moving' : ''}`} data-group={root.group} style={{ left: graph ? (P(c.root)?.x ?? c.x) : colX(c), top: graph ? (P(c.root)?.y ?? 0) - 84 : -84, ['--cw' as string]: `${c.lanes * LANE_W - 20}px` }}>
         <div className="colhead-in">
           {/* the grip (six dots, over the whole width of the title): drag to move; the title: click to open */}
-          {(graph ? onPlace : onMoveGroup) && <div className="colgrip" title={graph ? 'Drag to move it' : 'Drag to move it left or right'}
+          {(graph ? onPlace : onMoveGroup) && <div className="colgrip" title={graph ? (onUnpin ? 'Drag to move it (it stays where it is dropped; double-click: let it go)' : 'Drag to move it') : 'Drag to move it left or right'}
+            onDoubleClick={graph && onUnpin ? () => onUnpin(c.root) : undefined}
             onPointerDown={graph && onPlace ? e => dragNode(e, c.root) : e => dragHead(e, root.group)}>{GRIP}</div>}
           <div className="coltop"><ItemTitle it={() => {
             const t = trees.find(x => x.id === root.group)
@@ -916,7 +925,7 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
     if (!p || !t) return null
     return <Card key={id} t={t} x={p.x + CARD_X} y={p.y} twig={p.twig} band={band} settings={settings} parent={t.parent ? byId.get(t.parent) : undefined}
       commits={commitsByTurn?.get(id)} onCommit={onCommit}
-      sel={selected === id} onHover={rect => hoverCard(id, rect)} hovered={hover?.id === id} onOpen={onOpen} onFold={onFold} />
+      sel={selected === id} lit={lit === id} onHover={rect => hoverCard(id, rect)} hovered={hover?.id === id} onOpen={onOpen} onFold={onFold} />
   })
 
   // under the last card of each tree's main line, a dashed ghost bubble: a click opens the chat with
@@ -1024,8 +1033,8 @@ async function turnText(t: Item): Promise<string> {
   return pg ? pageMarkdown(pg.path, pg.page, text) : text
 }
 
-function Card({ t, x, y, twig, band, settings, parent, sel, hovered, commits, onCommit, onHover, onOpen, onFold }: {
-  t: Item; x: number; y: number; twig: boolean; band: Band; settings: Settings; parent?: Item; sel: boolean; hovered: boolean
+function Card({ t, x, y, twig, band, settings, parent, sel, lit, hovered, commits, onCommit, onHover, onOpen, onFold }: {
+  t: Item; x: number; y: number; twig: boolean; band: Band; settings: Settings; parent?: Item; sel: boolean; lit?: boolean; hovered: boolean
   commits?: string[]; onCommit?: (sha: string) => void
   onHover: (r: DOMRect | null) => void; onOpen: CanvasProps['onOpen']; onFold: CanvasProps['onFold']
 }) {
@@ -1042,7 +1051,7 @@ function Card({ t, x, y, twig, band, settings, parent, sel, hovered, commits, on
     onOpen(t, { mode: 'full', focus, from: el.getBoundingClientRect() })
   }
   return (
-    <div className={`card ${t.kind} st-${t.state}${t.shell ? ' shell' : ''}${t.inferred ? ' inferred' : ''}${twig ? ' twig' : ''}${sel ? ' sel' : ''}`} data-id={t.id} data-group={t.group}
+    <div className={`card ${t.kind} st-${t.state}${t.shell ? ' shell' : ''}${t.inferred ? ' inferred' : ''}${twig ? ' twig' : ''}${sel ? ' sel' : ''}${lit ? ' lit' : ''}`} data-id={t.id} data-group={t.group}
       style={{ left: x, top: y, height: t.h, width: w }}
       onMouseEnter={e => onHover((e.currentTarget as HTMLElement).getBoundingClientRect())}
       onMouseMove={e => { if (!hovered && (e.movementX || e.movementY)) onHover((e.currentTarget as HTMLElement).getBoundingClientRect()) }}

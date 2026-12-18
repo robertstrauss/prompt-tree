@@ -14,7 +14,7 @@ import type { Item } from './prepare.ts'
 import { tilde } from './RootPicker.tsx'
 import { ItemRow, useItemTick } from './ItemMenu.tsx'
 
-export function ListSidebar({ docs, work, root, home, items, trees, turns, columns, onFocus, openGroup, openTurn, onCanvas, onOpen, onOpenTurn, onOpenPdf, onOpenFile, onClose, showArchived, listState, onListState }: {
+export function ListSidebar({ docs, work, root, home, items, trees, turns, columns, onFocus, openGroup, openTurn, onCanvas, onOpen, onOpenTurn, onOpenPdf, onOpenFile, onClose, showArchived, listState, onListState, onHover }: {
   docs: boolean; work?: boolean; root: string; home: string; items: Item[]; trees: GraphTree[]; openGroup?: string
   /** the turn open now: its fork is marked in the list */
   openTurn?: string
@@ -28,6 +28,8 @@ export function ListSidebar({ docs, work, root, home, items, trees, turns, colum
   showArchived?: boolean
   /** Work: the file list's folder and the unfolded chats, kept in the workspace (else not kept) */
   listState?: ListState; onListState?: (s: ListState) => void
+  /** the chat (group) whose row the pointer is on, or null */
+  onHover?: (group: string | null) => void
 }) {
   const [filter, setFilter] = useState('')
   const tick = useItemTick()                          // the folder read again after a ⋯ action
@@ -60,7 +62,7 @@ export function ListSidebar({ docs, work, root, home, items, trees, turns, colum
   const savedDir = listState?.files ? (listState.files.startsWith('/') ? listState.files : listState.files === '.' ? root : `${root}/${listState.files}`) : undefined
   return (
     <Unfold.Provider value={unfold}>
-    <div className="listbar">
+    <div className="listbar" onMouseOver={onHover && (e => onHover((e.target as HTMLElement).closest?.('[data-group]')?.getAttribute('data-group') ?? null))} onMouseLeave={onHover && (() => onHover(null))}>
       <div className="lhead">
         <b>{docs ? 'Files' : 'Chats'}</b>
         <input value={filter} placeholder="filter" spellCheck={false} onChange={e => setFilter(e.target.value)}
@@ -122,12 +124,12 @@ export function ForkRows({ n, depth, open: openAll, openNode, on, row, keep, onl
   const unfolded = open || (!!openAll && kids.length > 0)
   // another agent's turns within the chat: part of it, so no menu of their own
   if (n.section) return (
-    <div className="lrow-wrap"><div className="lchat" style={{ paddingLeft: depth * 14 }}><span className="lexp none" />
+    <div className="lrow-wrap"><div className="lchat" data-group={n.group} style={{ paddingLeft: depth * 14 }}><span className="lexp none" />
       <button className={`${className} fork`} onClick={() => openNode(n)} title={`${n.title}\nanswered within this chat · click: open its newest turn there`}>{row(n)}</button></div></div>)
   const nf = kids.filter(k => !k.section).length, ns = kids.length - nf
   return (<>
     <ItemRow it={{ key: `c:${n.id}`, label: n.title, target: { tree: n.group }, chat: { adapter: n.t.adapter, archived: n.t.archived }, ...(n.turn ? { fork: n.turn } : { forks: branches(n) }) }}>
-      <div className="lchat" style={depth ? { paddingLeft: depth * 14 } : undefined}>
+      <div className="lchat" data-group={n.group} style={depth ? { paddingLeft: depth * 14 } : undefined}>
         {kids.length || pages ? <button className={`lexp${unfolded ? ' open' : ''}`} onClick={setOpen}
           title={[nf && `${nf} ${nf === 1 ? 'fork' : 'forks'}`, ns && `${ns} other ${ns === 1 ? 'agent' : 'agents'} in it`, pages && `${n.t.pages} ${n.t.pages === 1 ? 'widget or artifact' : 'widgets and artifacts'}`].filter(Boolean).join(', ')}>▸</button>
           : <span className="lexp none" />}
@@ -199,7 +201,7 @@ function Files({ tick, root, home, filter, openGroup, onOpen, forest, openNode, 
           const can = !!x.tree || (pdf && !!onOpenPdf) || text
           return (
             <ItemRow key={x.name} it={{ key: `f:${path}`, label: x.name, target: { path } }}>
-            <button className={`lrow file${can ? '' : ' off'}${x.tree && onCanvas?.has(x.tree) ? ' oncanvas' : ''}${x.tree && x.tree === openGroup ? ' on' : ''}`} disabled={!can || busy === path}
+            <button data-group={x.tree || undefined} className={`lrow file${can ? '' : ' off'}${x.tree && onCanvas?.has(x.tree) ? ' oncanvas' : ''}${x.tree && x.tree === openGroup ? ' on' : ''}`} disabled={!can || busy === path}
               title={x.tree ? (onCanvas ? (onCanvas.has(x.tree) ? 'On the canvas: show it' : 'Put it on the canvas') : 'Open') : pdf ? (onOpenPdf ? 'Read it and put it on the canvas' : 'Not read yet: it is read when it is under the workspace') : text ? 'Read it and open it' : 'Not a document'}
               onClick={() => {
                 if (x.tree) return onOpen(x.tree)

@@ -20,6 +20,7 @@ export interface Settings {
   dark: boolean              // dark mode
   citations: boolean         // documents: wires from a reference list to the documents it cites
   renderTools: boolean       // offer Claude Code the pt-render tools (charts, diagrams, widgets) when sending
+  physics: boolean           // graph mode: cards move on springs (off: they stay where the layout put them)
   railVisuals: boolean       // minimap density: visuals at full width under each title (off: compact)
   /** What a new chat's prompt field sends to: 'editor', 'shell', or a model id. In a chat, its fields
    *  keep the chat's own (the model, the editor or the shell of the turn they follow). */
@@ -37,7 +38,7 @@ export interface Settings {
 
 export const DEFAULTS: Settings = {
   expandCompacted: false, foldWork: true, subagents: true, checks: false, archived: false, guessedLinks: true, previews: true, cardMeta: false,
-  hoverPreview: true, axisSnap: true, dotGrid: true, timeline: false, gitSidebar: false, automated: false, dark: false, renderTools: false, citations: true, railVisuals: false, defaultNew: 'claude-opus-5-5',
+  hoverPreview: true, axisSnap: true, dotGrid: true, timeline: false, gitSidebar: false, automated: false, dark: false, renderTools: false, citations: true, physics: true, railVisuals: false, defaultNew: 'claude-opus-5-5',
   showImages: true, showEquations: true, showWidgets: true, showPdfs: true, showMarkdown: true, showFiles: true, showTables: true, showCode: true,
 }
 
@@ -68,6 +69,7 @@ export const LABELS: { key: Flag; label: string; hint?: string; advanced?: boole
   { key: 'archived', label: 'Show archived chats' },
   { key: 'checks', label: 'Show automated checks', hint: 'Reviews an agent ran before acting (Codex approval reviews, safety monitors), as branches where they ran' },
   { key: 'citations', label: 'Citation wires', hint: 'Documents: a wire from a reference list to each document it cites (titles and DOIs, from Zotero when there is a library)' },
+  { key: 'physics', label: 'Graph physics', hint: 'Graph mode: linked cards pull together and settle; a dragged card pulls its links along and stays where it is dropped (double-click its grip to let go)' },
   { key: 'hoverPreview', label: 'Hover preview' },
   { key: 'dotGrid', label: 'Dot grid' },
   { key: 'previews', label: 'Card previews' },

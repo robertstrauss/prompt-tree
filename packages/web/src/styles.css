@@ -98,6 +98,8 @@ body.resizing iframe, body.resizing canvas { pointer-events: none; }
         cursor: pointer; transition: box-shadow .12s, border-color .12s; display: flex; flex-direction: column; }
 .card:hover { box-shadow: 0 4px 14px rgba(0,0,0,.10); z-index: 2; border-color: #c8c4ba; }
 .card.sel { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(47,111,222,.35); }
+/* its row hovered in the list: on a light patch */
+.card.lit { box-shadow: 0 0 0 18px rgba(47,111,222,.16), 0 0 0 2px rgba(47,111,222,.45); transition: box-shadow .12s; }
 .card.compact { background: #f1efea; border-style: dashed; }
 .card.twig { background: #fbfaf8; }
 .card .line { height: 32px; flex: none; display: flex; align-items: center; gap: 8px; min-width: 0; }

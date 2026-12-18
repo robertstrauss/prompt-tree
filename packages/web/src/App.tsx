@@ -23,6 +23,7 @@ import { PageViewer } from './PageFrame.tsx'
 import { KeysDialog } from './KeysDialog.tsx'
 import { Palette, type Command } from './Palette.tsx'
 import { graphLayout, type Pos } from './graphlayout.ts'
+import { GraphSim } from './physics.ts'
 import * as keys from './keys.ts'
 
 // the root folder ('' = every chat, coding or not); unset: the folder holding every session's
@@ -354,7 +355,7 @@ export function App() {
     return ghosts.length || fresh.length ? [...base, ...ghosts, ...fresh] : base
   }, [g, settings, expanded, search, allDrafts, root, inRoot, work, openSet, kinds, kindOf, started])
   const [gposTick, setGposTick] = useState(0)        // a card was moved in the graph
-  const graphView = useMemo(() => {
+  const graphBase = useMemo(() => {
     if (!gmode || !g) return null
     // one card each: a document's first page, a chat's latest turn
     const rep = new Map<string, Item>()
@@ -381,11 +382,72 @@ export function App() {
     try { known = new Map(Object.entries(JSON.parse(localStorage.getItem(KEY) ?? '{}'))) } catch { /* none */ }
     const gOf = new Map(nodes.map(n => [n.id, n.group]))
     const box = (t: Item) => ({ id: t.group, w: LANE_W, h: t.h + 84, cluster: cwdOf.get(t.group) ?? parseNewKey(t.group.slice(6))?.dir ?? '' })
-    const at = graphLayout(nodes.map(box), links.map(l => ({ from: gOf.get(l.from) ?? l.from, to: gOf.get(l.to) ?? l.to })), known)
+    const boxes = nodes.map(box), glinks = links.map(l => ({ from: gOf.get(l.from) ?? l.from, to: gOf.get(l.to) ?? l.to }))
+    const at = graphLayout(boxes, glinks, known)
     localStorage.setItem(KEY, JSON.stringify(Object.fromEntries(at)))
-    const pos = new Map(nodes.map(t => { const p = at.get(t.group)!; return [t.id, { x: p.x, y: p.y + 84 }] }))
-    return { items: nodes, graph: { pos, links } }
+    let ox = Infinity, oy = Infinity
+    for (const p of at.values()) { ox = Math.min(ox, p.x); oy = Math.min(oy, p.y + 84) }
+    return { items: nodes, links, boxes, glinks, at, origin: { x: ox, y: oy }, key: boxes.map(b => b.id).join() + '|' + glinks.map(l => l.from + '>' + l.to).join() }
   }, [gmode, g, items, isDoc, cites, fileLinks, root, cwdOf, gposTick])  // eslint-disable-line react-hooks/exhaustive-deps
+  // physics (settings): the cards move on their own until they settle; the places settled at are kept
+  const physics = !!graphBase && settings.physics
+  const sim = useRef<GraphSim | null>(null), simKey = useRef(''), simRaf = useRef(0)
+  const [simPos, setSimPos] = useState<{ pos: Pos; live: boolean } | null>(null)
+  const pinKey = `pt.gpin:${root}`
+  const simRun = () => {
+    if (simRaf.current) return
+    const loop = () => {
+      const s = sim.current
+      if (!s) { simRaf.current = 0; return }
+      const live = s.tick() && s.tick()
+      setSimPos({ pos: s.positions(), live })
+      if (live) { simRaf.current = requestAnimationFrame(loop); return }
+      simRaf.current = 0
+      try {                                      // settled: kept as the layout's places
+        const KEY = `pt.gpos:${root}`, all = JSON.parse(localStorage.getItem(KEY) ?? '{}')
+        for (const [id, p] of s.positions()) all[id] = p
+        localStorage.setItem(KEY, JSON.stringify(all))
+      } catch { /* not kept */ }
+    }
+    simRaf.current = requestAnimationFrame(loop)
+  }
+  useEffect(() => {
+    if (!physics || !graphBase) { sim.current = null; simKey.current = ''; setSimPos(null); return }
+    if (sim.current && simKey.current === graphBase.key) return          // the same cards and links: it goes on as it is
+    let pins = new Set<string>()
+    try { pins = new Set(JSON.parse(localStorage.getItem(pinKey) ?? '[]')) } catch { /* none */ }
+    const start = new Map(graphBase.at), old = sim.current
+    if (old) for (const [id, p] of old.positions()) if (start.has(id)) start.set(id, p)
+    const s = new GraphSim(graphBase.boxes, graphBase.glinks, start, pins)
+    s.reheat(old ? 0.15 : 0.3)
+    sim.current = s; simKey.current = graphBase.key
+    simRun()
+  }, [physics, graphBase, pinKey])  // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => { cancelAnimationFrame(simRaf.current); simRaf.current = 0 }, [])
+  const held = useRef<{ x: number; y: number } | null>(null)
+  const groupOfCard = (id: string) => graphBase?.items.find(t => t.id === id)?.group
+  const onDragNode = (id: string, phase: 'start' | 'move' | 'end', dx: number, dy: number) => {
+    const s = sim.current, group = groupOfCard(id)
+    if (!s || !group) return
+    if (phase === 'start') { s.hold(group); held.current = s.positions().get(group) ?? null; simRun(); return }
+    if (held.current) s.moveHeld(held.current.x + dx, held.current.y + dy)
+    if (phase === 'end') { s.drop(); held.current = null; localStorage.setItem(pinKey, JSON.stringify(s.pins())) }
+    simRun()
+  }
+  const onUnpin = (id: string) => {
+    const s = sim.current, group = groupOfCard(id)
+    if (!s || !group) return
+    s.unpin(group); localStorage.setItem(pinKey, JSON.stringify(s.pins())); simRun()
+  }
+  // (the world's top left stays put while the cards move, so the view doesn't jump when one goes past it)
+  const origin = useRef<{ root: string; at: { x: number; y: number } } | null>(null)
+  const graphView = useMemo(() => {
+    if (!graphBase) return null
+    if (origin.current?.root !== root) origin.current = { root, at: graphBase.origin }
+    const at = (group: string) => simPos?.pos.get(group) ?? graphBase.at.get(group)!
+    const pos = new Map(graphBase.items.map(t => { const p = at(t.group); return [t.id, { x: p.x, y: p.y + 84 }] }))
+    return { items: graphBase.items, graph: { pos, links: graphBase.links, origin: physics ? origin.current.at : undefined, live: !!simPos?.live } }
+  }, [graphBase, simPos, physics, root])
   const onPlace = (id: string, dx: number, dy: number) => {
     const group = graphView?.items.find(t => t.id === id)?.group, KEY = `pt.gpos:${root}`
     if (!group) return
@@ -672,11 +734,17 @@ export function App() {
     if (card) { canvas.current?.focus(card, 0.9); return }
     openFromOutside(t, { mode: 'full', focus: t.last })
   }
+  /** A chat's card on the canvas: its first (the graph: its only one) */
+  const cardOf = (group: string) => (graphView?.items ?? items).filter(t => t.group === group).reduce<Item | null>((a, b) => (!a || b.ts < a.ts ? b : a), null)
+  const [litGroup, setLitGroup] = useState<string | null>(null)
+  const lit = useMemo(() => (litGroup ? cardOf(litGroup)?.id ?? null : null), [litGroup, graphView, items])  // eslint-disable-line react-hooks/exhaustive-deps
   const openGroup = (group: string, at?: string) => {
     const again = lastPick.current?.group === group && Date.now() - lastPick.current.at < 8000
     lastPick.current = { group, at: Date.now() }
     if (open || again) { lastPick.current = null; openGroupFull(group, false, at); return }
-    const card = items.filter(t => t.group === group).reduce<Item | null>((a, b) => (!a || b.ts < a.ts ? b : a), null)
+    const card = cardOf(group)
+    // the graph: a smooth pan to it, at the zoom it is at (unless that is too far out to read it)
+    if (card && graphView) { const z = canvas.current?.view().z ?? 0.6; void canvas.current?.animate(card.id, Math.max(z, 0.35), 420); return }
     if (card) { canvas.current?.focus(card.id, 0.9); return }
     if (work) { addToCanvas(group); return }       // shown once it is laid out
     openGroupFull(group, false, at)
@@ -744,7 +812,7 @@ export function App() {
     <div className={`app${started ? '' : ' starting'}${open?.mode === 'half' ? ' split' : ''}${split ? ' split2' : ''}${gitOn ? ' git' : ''}${zenOn ? ` zen${peek ? ' peek' : ''}` : ''}`}>
       {listOn && started && <ListSidebar docs={docs || work} work={work} root={root} home={home} items={items} trees={g.trees} openGroup={open?.turn.group} openTurn={open?.turn.id} onOpenTurn={openTurn} onCanvas={work ? openSet : undefined}
         columns={work ? columns : undefined} turns={g.turns}
-        onOpen={openGroup} onOpenFull={openGroupFull} onOpenFile={(p: string) => openFileRef.current(p, 'full')} onOpenPdf={openPdf} onClose={toggleList} showArchived={settings.archived}
+        onOpen={openGroup} onOpenFull={openGroupFull} onOpenFile={(p: string) => openFileRef.current(p, 'full')} onOpenPdf={openPdf} onClose={toggleList} onHover={setLitGroup} showArchived={settings.archived}
         listState={work && wsLoaded === root ? listState : undefined} onListState={setListState} />}
       <div className="panes" ref={panes} style={{ '--split': `${splitAt * 100}%` } as React.CSSProperties}>
       <div className="topbar" ref={sideRoom}>
@@ -845,9 +913,9 @@ export function App() {
       {open?.mode === 'half' && chat}
       {open?.mode === 'half' && <div className="splitter" title="Drag to resize; double-click for half and half" onPointerDown={dragSplit} onDoubleClick={() => setSplitAt(0.5)} />}
       <div className="stage">
-        <Canvas scope={`${view}:${root}${gmode ? ':graph' : ''}`} items={graphView?.items ?? items} graph={graphView?.graph} extraStamps={gitStamps} commitsByTurn={commitsByTurn} onCommit={openDiff} trees={g.trees} settings={settings} selected={open?.turn.id} entered={entered} api={canvas} forksOf={forksOf}
+        <Canvas scope={`${view}:${root}${gmode ? ':graph' : ''}`} items={graphView?.items ?? items} graph={graphView?.graph} extraStamps={gitStamps} commitsByTurn={commitsByTurn} onCommit={openDiff} trees={g.trees} settings={settings} selected={open?.turn.id} lit={open ? null : lit} entered={entered} api={canvas} forksOf={forksOf}
           onOpen={openFromOutside} onFold={onFold} dirs={graphView ? undefined : dirs} onDir={pickRoot} cites={graphView ? undefined : cites}
-          onCloseGroup={work ? closeGroup : undefined} onMoveGroup={work && !graphView ? moveGroup : undefined} onOpenGroup={g => openGroupFull(g, true)} onPlace={graphView ? onPlace : undefined} topPad={open?.mode === 'half' ? 6 : 58} />
+          onCloseGroup={work ? closeGroup : undefined} onMoveGroup={work && !graphView ? moveGroup : undefined} onOpenGroup={g => openGroupFull(g, true)} onPlace={graphView ? onPlace : undefined} onDragNode={physics ? onDragNode : undefined} onUnpin={physics ? onUnpin : undefined} topPad={open?.mode === 'half' ? 6 : 58} />
         {sideChat}
         {started && work && !columns.length && !open && wsLoaded === root && <EmptyHint />}
         {!started && <div className="startup">

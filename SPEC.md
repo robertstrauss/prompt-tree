@@ -991,6 +991,17 @@ Places come from a force layout (graphlayout.ts): linked cards pull together, al
 cards gather; then no two overlap. It is deterministic, and kept per workspace by chat or document, so
 a card once placed stays where it was; only new ones are placed (around the others).
 
+**Physics** (setting "Graph physics", on by default; physics.ts): from those places the cards move on
+their own until they settle, and the settled places are kept. Linked cards pull together on springs,
+all push apart and never overlap; each group of linked cards (mostly a chat and its forks) is a
+cluster, and all chats with no links are one cluster; clusters push each other apart as wholes. A
+card dragged by its title is held under the pointer, pulls its links along, and stays where it is
+dropped (pinned, per workspace); a double click on its grip lets it go. Off: the layout above, and a
+dragged card moves alone.
+
+The list beside it: a click on a chat pans smoothly to its card (at the zoom the view is at, unless
+that is too far out to read it); hovering a row draws its card on a light patch. (In columns, too.)
+
 ## 17. Scripts and other text files (built 2026-12-09)
 
 Any text file a language is known for (`script.ts`: Python, C/C++, CUDA, JS/TS, Rust, Go, Java,
