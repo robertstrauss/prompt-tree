@@ -5,7 +5,7 @@
 import { closeSync, fstatSync, openSync, readSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Tree } from '../../core/src/mod.ts'
-import { CLAUDE_CONTEXT } from './agent.ts'
+import { CLAUDE_CONTEXT, OLD_CLAUDE_CONTEXT } from './agent.ts'
 
 export interface Usage {
   context?: { used: number; window?: number }            // tokens in its context now, of how many
@@ -26,7 +26,16 @@ function tailLines(file: string, n = 4 << 20): string[] {
 }
 const parse = (l: string) => { try { return JSON.parse(l) } catch { return null } }
 
-const windowFor = (model?: string) => (model && /\[1m\]|-1m\b/i.test(model) ? 1_000_000 : model && /gemini/i.test(model) ? 1_048_576 : CLAUDE_CONTEXT)
+/** A model's context window: 1M for current Claude models (and `[1m]` variants), 200k for older ones;
+ *  never less than what a reply already used (a session can run with a larger window than its id says). */
+export const windowFor = (model?: string, used = 0) => {
+  const w = !model ? CLAUDE_CONTEXT
+    : /\[1m\]|-1m\b/i.test(model) ? 1_000_000
+    : /gemini/i.test(model) ? 1_048_576
+    : /claude-(3|(opus|sonnet|haiku)-4-[0-5]\b|(opus|sonnet|haiku)-4-\d{8}|(opus|sonnet|haiku)-4$)/i.test(model) ? OLD_CLAUDE_CONTEXT
+    : CLAUDE_CONTEXT
+  return used > w ? Math.max(1_000_000, used) : w
+}
 
 function codexLimits(rl: any): Usage['limits'] {
   const out: NonNullable<Usage['limits']> = []
@@ -91,7 +100,7 @@ function claudeCode(file: string): Usage {
     tok.output += u.output_tokens ?? 0
   }
   const used = (last.input_tokens ?? 0) + (last.cache_creation_input_tokens ?? 0) + (last.cache_read_input_tokens ?? 0) + (last.output_tokens ?? 0)
-  return { context: { used, window: windowFor(model) }, tokens: tok, model,
+  return { context: { used, window: windowFor(model, used) }, tokens: tok, model,
            note: 'Claude Code does not tell other programs how much of its plan limit is used' }
 }
 

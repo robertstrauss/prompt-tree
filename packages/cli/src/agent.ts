@@ -14,7 +14,9 @@ import * as render from './render-mcp.ts'
 
 /** Claude Code's efforts (`--effort`); its context window (tokens). */
 export const CLAUDE_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']
-export const CLAUDE_CONTEXT = 200_000
+export const CLAUDE_CONTEXT = 1_000_000
+/** The window of older Claude models (before Opus/Sonnet 4.6). */
+export const OLD_CLAUDE_CONTEXT = 200_000
 export const CLAUDE_MODELS: ModelInfo[] = [
   { id: 'claude-fable-5-2', label: 'Fable 5.2', efforts: CLAUDE_EFFORTS, context: CLAUDE_CONTEXT },
   { id: 'claude-opus-5-5', label: 'Opus 5.5', efforts: CLAUDE_EFFORTS, context: CLAUDE_CONTEXT },

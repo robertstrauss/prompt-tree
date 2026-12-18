@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { usageOf } from '../src/usage.ts'
+import { usageOf, windowFor } from '../src/usage.ts'
 
 const tree = (adapter: string, uri: string) => ({ info: { id: 't', adapter, uri, created: '' }, nodes: new Map(), meta: {} }) as any
 
@@ -31,6 +31,15 @@ test('Claude Code usage: the newest reply is the context; a streamed reply count
     a('m1', { input_tokens: 10, cache_creation_input_tokens: 100, output_tokens: 7 }),
     a('m2', { input_tokens: 3, cache_read_input_tokens: 110, output_tokens: 9 })].join('\n') + '\n')
   const u = usageOf(tree('claude-code', f), { codex: dir })
-  assert.deepEqual(u.context, { used: 122, window: 200000 })
+  assert.deepEqual(u.context, { used: 122, window: 1_000_000 })
   assert.deepEqual(u.tokens, { input: 113, output: 16, cached: 110 })
+})
+
+test('context windows: current Claude models have 1M, older 200k, never below what was used', () => {
+  assert.equal(windowFor('claude-opus-5-5'), 1_000_000)
+  assert.equal(windowFor('claude-haiku-5-5'), 1_000_000)
+  assert.equal(windowFor('claude-3-5-sonnet-20241022'), 200_000)
+  assert.equal(windowFor('claude-sonnet-4-5'), 200_000)
+  assert.equal(windowFor('claude-sonnet-4-5', 366_000), 1_000_000)
+  assert.equal(windowFor('claude-sonnet-4-5[1m]'), 1_000_000)
 })
