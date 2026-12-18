@@ -57,3 +57,13 @@ test('side notes, other agents\' sessions and hidden events do not take the main
   assert.equal(byId.get('b')!.main, true)                    // carried over the hidden event
   assert.equal(last, 'c')
 })
+
+test("another agent in a chat is listed under it, without being a fork; the chat stays one line", () => {
+  const turns = [T("a", null, { agent: "claude-code" }), T("b", "a", { agent: "ollama/qwen3", title: "ask qwen" }), T("c", "b", { agent: "ollama/qwen3" }), T("d", "c", { agent: "claude-code" }), T("f", "a", { agent: "claude-code" })]
+  const { roots } = forkForest([tree], turns)
+  const kids = roots[0].kids
+  assert.deepEqual(kids.map(k => [!!k.section, k.title]).sort(), [[false, "f"], [true, "qwen3: ask qwen"]])
+  const s = kids.find(k => k.section)!
+  assert.equal(s.latest!.id, "c"); assert.equal(s.t.family, "qwen")
+  assert.equal(roots[0].latest!.id, "d")
+})

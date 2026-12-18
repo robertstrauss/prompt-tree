@@ -34,16 +34,16 @@ function Ring({ f, title, label }: { f?: number; title: string; label: string })
   )
 }
 
-export function UsageRings({ tree, contextWindow }: { tree?: string; contextWindow?: number }) {
+export function UsageRings({ tree, node, contextWindow }: { tree?: string; node?: string; contextWindow?: number }) {
   const [u, setU] = useState<Usage | null>(null)
   useEffect(() => {
     if (!tree) { setU(null); return }
     let live = true, t = 0
-    const load = () => fetch(`/api/usage?tree=${encodeURIComponent(tree)}`).then(r => r.json()).then(x => { if (live) setU(x) }).catch(() => {})
+    const load = () => fetch(`/api/usage?tree=${encodeURIComponent(tree)}${node ? `&node=${encodeURIComponent(node)}` : ''}`).then(r => r.json()).then(x => { if (live) setU(x) }).catch(() => {})
     load()
     const off = onStoreChange(ids => { if (ids.includes(tree) || ids.includes('*')) { clearTimeout(t); t = window.setTimeout(load, 300) } })
     return () => { live = false; off(); clearTimeout(t) }
-  }, [tree])
+  }, [tree, node])
   if (!u || (!u.context && !u.tokens && !u.limits)) return null
   const win = u.context?.window ?? contextWindow
   const cf = u.context && win ? u.context.used / win : undefined

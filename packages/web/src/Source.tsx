@@ -15,6 +15,15 @@ export interface EditTarget { tree: string; node: string; block: number }
 export interface EditOpen extends EditTarget { kind: Kind; lang?: string; source: string; rewrite?: boolean }
 export const EditCtx = createContext<{ at: EditTarget; open: (e: EditOpen) => void } | null>(null)
 
+/** Puts a command an agent wrote into this chat's prompt, as a shell command to check and run (↵). */
+export const RunCtx = createContext<((src: string) => void) | null>(null)
+const SHELLS = /^(sh|bash|zsh|shell|console|shell-?session|terminal)$/i
+/** The command of a shell block: without the prompts and output of a pasted session. */
+export const commandOf = (src: string) => {
+  const ls = src.split('\n'), typed = ls.filter(l => /^\s*[$%] /.test(l))
+  return (typed.length ? typed.map(l => l.replace(/^\s*[$%] /, '')) : ls).join('\n').trim()
+}
+
 /** The element the pointer is over (for the keyboard shortcuts). */
 let hovered: { toggle: () => void; copy: () => void } | null = null
 if (typeof window !== 'undefined') {
@@ -39,7 +48,7 @@ export function Src({ kind, source, lang, formats = [], children, inline }: {
   const [raw, setRaw] = useState(false)
   const [menu, setMenu] = useState(false)
   const [done, setDone] = useState<string | null>(null)
-  const edit = useContext(EditCtx)
+  const edit = useContext(EditCtx), run = useContext(RunCtx)
   const el = useRef<HTMLElement>(null)
   const all: Format[] = source ? [{ label: LABEL[kind], get: () => source }, ...formats] : formats
   const copy = (f: Format) => {
@@ -63,6 +72,7 @@ export function Src({ kind, source, lang, formats = [], children, inline }: {
         ? (inline ? <code className="src-inline">{source}</code> : <pre className="src-view" data-lang={lang ?? LABEL[kind]}><code>{source}</code></pre>)
         : children}
       <span className="src-bar" onClick={e => e.stopPropagation()}>
+        {run && kind === 'code' && SHELLS.test(lang ?? '') && source.trim() && <button className="run" title="Put it in the prompt as a shell command, to check and run (↵)" onClick={() => run(commandOf(source))}>▶ Run</button>}
         {kind !== 'image' && <button className={raw ? 'on' : ''} title={`${raw ? 'Show it rendered' : 'Show the source'} (⌘⌥U)`} onClick={() => setRaw(r => !r)}>{'</>'}</button>}
         <button title={`Copy ${all[0].label} (⌘⇧C)`} onClick={() => copy(all[0])}>{done ? '✓' : COPY}</button>
         {edit && kind !== 'image' && source && <button title="Edit in the editor: saving makes a new branch" onClick={() => edit.open({ ...edit.at, kind, lang, source })}>↗</button>}

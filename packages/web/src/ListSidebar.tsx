@@ -12,9 +12,9 @@ import { getDirs, when, type Dirs, type ListState } from './api.ts'
 import type { GraphTree, GraphTurn } from '../../core/src/forest.ts'
 import type { Item } from './prepare.ts'
 import { tilde } from './RootPicker.tsx'
-import { ItemActions, ItemRow } from './ItemMenu.tsx'
+import { ItemRow, useItemTick } from './ItemMenu.tsx'
 
-export function ListSidebar({ docs, work, root, home, items, trees, turns, columns, onFocus, openGroup, openTurn, onCanvas, onOpen, onOpenTurn, onOpenPdf, onOpenFile, onClose, onChanged, onFork, showArchived, listState, onListState }: {
+export function ListSidebar({ docs, work, root, home, items, trees, turns, columns, onFocus, openGroup, openTurn, onCanvas, onOpen, onOpenTurn, onOpenPdf, onOpenFile, onClose, showArchived, listState, onListState }: {
   docs: boolean; work?: boolean; root: string; home: string; items: Item[]; trees: GraphTree[]; openGroup?: string
   /** the turn open now: its fork is marked in the list */
   openTurn?: string
@@ -25,16 +25,12 @@ export function ListSidebar({ docs, work, root, home, items, trees, turns, colum
   /** Work: what is on the canvas */
   onCanvas?: Set<string>
   onOpen: (group: string, at?: string) => void; onOpenFull?: (group: string) => void; onOpenPdf?: (path: string) => Promise<void>; onOpenFile?: (path: string) => Promise<void>; onClose: () => void
-  /** after a ⋯ action: the graph read again */
-  onChanged: () => void
-  /** a chat forked: opened at its end, its prompt set to branch */
-  onFork: (group: string) => void
   showArchived?: boolean
   /** Work: the file list's folder and the unfolded chats, kept in the workspace (else not kept) */
   listState?: ListState; onListState?: (s: ListState) => void
 }) {
   const [filter, setFilter] = useState('')
-  const [tick, setTick] = useState(0)                 // the folder read again after a ⋯ action
+  const tick = useItemTick()                          // the folder read again after a ⋯ action
   // (kept from render to render: the fork tree is built again only when the chats or turns change, not
   // at every redraw of the app, which for thousands of turns made opening a chat slow)
   const all = trees
@@ -71,19 +67,17 @@ export function ListSidebar({ docs, work, root, home, items, trees, turns, colum
           onKeyDown={e => { if (e.key === 'Escape') setFilter('') }} />
         <button onClick={onClose} title="Hide the list">×</button>
       </div>
-      <ItemActions onChanged={() => { setTick(t => t + 1); onChanged() }} onFork={onFork}>
       {work && columns && turns && <OnScreen groups={columns} items={items} trees={trees} turns={turns} openGroup={openGroup} onOpen={onFocus ?? onOpen} forest={forest} openNode={openNode} on={on} />}
       {docs ? <Files tick={tick} root={root} home={home} filter={filter} onOpen={onOpen} openGroup={openGroup}
         saved={savedDir} onDir={listState && onListState ? p => onListState({ ...stateRef.current, files: rel(p) }) : undefined}
         forest={work ? forest : undefined} openNode={openNode} on={on} onCanvas={onCanvas} onOpenPdf={work ? onOpenPdf : undefined} onOpenFile={onOpenFile} />
         : <Chats items={items} forest={forest} root={root} home={home} filter={filter} openNode={openNode} on={on} />}
-      </ItemActions>
     </div>
     </Unfold.Provider>
   )
 }
 /** The forks inside a chat's own tree, at any depth (not chats seeded from it: those are chats of their own). */
-const branches = (n: ForkNode): number => n.kids.reduce((s, k) => s + (k.root ? 0 : 1 + branches(k)), 0)
+const branches = (n: ForkNode): number => n.kids.reduce((s, k) => s + (k.root || k.section ? 0 : 1 + branches(k)), 0)
 /** Which rows are unfolded, when something keeps it (the workspace); else each row keeps its own. */
 const Unfold = createContext<{ has: (id: string) => boolean; toggle: (id: string) => void } | null>(null)
 
@@ -106,7 +100,7 @@ function Chats({ items, forest, root, home, filter, openNode, on }: {
       {shown.map(n => <ForkRows key={n.id} n={n} depth={0} open={!!f} openNode={openNode} on={on} keep={f ? match : undefined}
         row={x => <>
           <span className="lt"><AgentIcon t={x.t} />{x.title}</span>
-          <span className="lm">{when(x.ts)}{x.root ? ` · ${counts.get(x.group) ?? 0} ${counts.get(x.group) === 1 ? 'turn' : 'turns'}` : ' · fork'}{x.root && rel(x.t.cwd) && rel(x.t.cwd) !== '.' ? ` · ${rel(x.t.cwd)}` : ''}{x.root && x.t.pages ? ` · ${x.t.pages} ${x.t.pages === 1 ? 'page' : 'pages'}` : ''}</span>
+          <span className="lm">{when(x.ts)}{x.root ? ` · ${counts.get(x.group) ?? 0} ${counts.get(x.group) === 1 ? 'turn' : 'turns'}` : x.section ? ' · in this chat' : ' · fork'}{x.root && rel(x.t.cwd) && rel(x.t.cwd) !== '.' ? ` · ${rel(x.t.cwd)}` : ''}{x.root && x.t.pages ? ` · ${x.t.pages} ${x.t.pages === 1 ? 'page' : 'pages'}` : ''}</span>
         </>} />)}
       {!shown.length && <div className="lnone">{f ? 'no chat matches' : 'no chats in this workspace'}</div>}
     </div>
@@ -126,11 +120,16 @@ export function ForkRows({ n, depth, open: openAll, openNode, on, row, keep, onl
   const kids = n.kids.filter(k => (!only || only(k)) && (!keep || keep(k)))
   const pages = n.root && !!n.t.pages
   const unfolded = open || (!!openAll && kids.length > 0)
+  // another agent's turns within the chat: part of it, so no menu of their own
+  if (n.section) return (
+    <div className="lrow-wrap"><div className="lchat" style={{ paddingLeft: depth * 14 }}><span className="lexp none" />
+      <button className={`${className} fork`} onClick={() => openNode(n)} title={`${n.title}\nanswered within this chat · click: open its newest turn there`}>{row(n)}</button></div></div>)
+  const nf = kids.filter(k => !k.section).length, ns = kids.length - nf
   return (<>
     <ItemRow it={{ key: `c:${n.id}`, label: n.title, target: { tree: n.group }, chat: { adapter: n.t.adapter, archived: n.t.archived }, ...(n.turn ? { fork: n.turn } : { forks: branches(n) }) }}>
       <div className="lchat" style={depth ? { paddingLeft: depth * 14 } : undefined}>
         {kids.length || pages ? <button className={`lexp${unfolded ? ' open' : ''}`} onClick={setOpen}
-          title={[kids.length && `${kids.length} ${kids.length === 1 ? 'fork' : 'forks'}`, pages && `${n.t.pages} ${n.t.pages === 1 ? 'widget or artifact' : 'widgets and artifacts'}`].filter(Boolean).join(', ')}>▸</button>
+          title={[nf && `${nf} ${nf === 1 ? 'fork' : 'forks'}`, ns && `${ns} other ${ns === 1 ? 'agent' : 'agents'} in it`, pages && `${n.t.pages} ${n.t.pages === 1 ? 'widget or artifact' : 'widgets and artifacts'}`].filter(Boolean).join(', ')}>▸</button>
           : <span className="lexp none" />}
         <button className={`${className}${on(n) ? ' on' : ''}${n.t.archived ? ' archived' : ''}${n.root ? '' : ' fork'}`} onClick={() => openNode(n)}
           title={`${n.root ? n.t.cwd ?? '' : 'a fork of this chat'} · click: open`}>{row(n)}</button>

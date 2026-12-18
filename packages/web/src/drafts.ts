@@ -45,6 +45,21 @@ export const drafts = {
     clearTimeout(timers.get(key))
     deleteDraft(key).catch(() => {})
   },
+  /** The prompts being written at a chat's end (`from`, and the commands put above it: `from#…`) follow it
+   *  to its new end. With none in the field itself, the first command takes its place. */
+  move(from: string, to: string) {
+    if (from === to) return
+    const mine = Object.keys(all).filter(k => k === from || k.startsWith(`${from}#`)).sort()
+    if (!mine.length) return
+    const lead = all[from] ? from : mine[0], next = { ...all }
+    for (const k of mine) {
+      const d = all[k], key = k === lead ? to : to + (k === from ? '' : k.slice(from.length))
+      delete next[k]; clearTimeout(timers.get(k)); deleteDraft(k).catch(() => {})
+      if (!next[key]?.text.trim()) { next[key] = { ...d, key, parent: to, updated: new Date().toISOString() }; putDraft(next[key]).catch(() => {}) }
+    }
+    all = next
+    changed()
+  },
   /** A field left: what was typed in it shows wherever drafts are (once, now). */
   settle() { if (stale) changed() },
 }

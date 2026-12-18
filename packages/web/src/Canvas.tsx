@@ -10,6 +10,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject }
 import { layout, type Layout, type Placed } from '../../core/src/layout.ts'
 import { blobUrl, getPath, getTurn, modelBadge, prefetchPath, when, type PathNode, type TreeMeta, type Turn, reveal } from './api.ts'
 import { Fence } from './Fence.tsx'
+import { ItemTitle } from './ItemMenu.tsx'
 import { CARD, eqCropW, isSmall, previewOf, slidesOf, type Crop, type Item, type PVisual } from './prepare.ts'
 import type { Settings } from './settings.ts'
 import { Md } from './md.tsx'
@@ -83,6 +84,8 @@ export interface CanvasProps {
   onMoveGroup?: (group: string, target: string, after: boolean) => void
   /** A click on a title that can't be dragged: open the chat at its newest turn (a document at its start). */
   onOpenGroup?: (group: string) => void
+  /** a chat's forks, counted (its title's menu deletes them with it) */
+  forksOf?: (group: string) => number
   /** Graph: a card was dragged by its title, by (dx, dy) in the world. */
   onPlace?: (id: string, dx: number, dy: number) => void
   /** how far below the screen's top the stuck folder tree and titles sit (under a floating top bar, or not) */
@@ -130,7 +133,7 @@ const dirTop = (height: number) => HEAD_H + 22 + height * DIR_ROW + DIR_LABEL   
 const dirRows = (D: { tree: DirNode; height: number }) => D.height - 1
 const hsOf = (z: number) => Math.min(5, Math.max(1, 0.85 / z))
 
-export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, settings, selected, entered, api, onOpen, onFold, dirs, onDir, scope, cites, onNear, topPad = 58, onCloseGroup, onMoveGroup, onOpenGroup, onPlace, graph }: CanvasProps) {
+export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, settings, selected, entered, api, onOpen, onFold, dirs, onDir, scope, cites, onNear, topPad = 58, onCloseGroup, onMoveGroup, onOpenGroup, forksOf, onPlace, graph }: CanvasProps) {
   const nearCb = useRef(onNear)
   nearCb.current = onNear
   const nearT = useRef(0)
@@ -570,7 +573,7 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
   // drag the background to pan
   const drag = useRef<{ x: number; y: number; vx: number; vy: number } | null>(null)
   const onPointerDown = (e: React.PointerEvent) => {
-    if (e.button !== 0 || (e.target as HTMLElement).closest('.card, .pop, button, .ghostcard, .coltitle.opens, .colgrip')) return
+    if (e.button !== 0 || (e.target as HTMLElement).closest('.card, .pop, button, .ghostcard, .coltitle.opens, .coltitle.renaming, .colgrip')) return
     drag.current = { x: e.clientX, y: e.clientY, vx: view.current.x, vy: view.current.y }
     ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
   }
@@ -795,9 +798,12 @@ export function Canvas({ items, extraStamps, commitsByTurn, onCommit, trees, set
           {/* the grip (six dots, over the whole width of the title): drag to move; the title: click to open */}
           {(graph ? onPlace : onMoveGroup) && <div className="colgrip" title={graph ? 'Drag to move it' : 'Drag to move it left or right'}
             onPointerDown={graph && onPlace ? e => dragNode(e, c.root) : e => dragHead(e, root.group)}>{GRIP}</div>}
-          <div className="coltop"><span className={`coltitle${onOpenGroup ? ' opens' : ''}`}
+          <div className="coltop"><ItemTitle it={() => {
+            const t = trees.find(x => x.id === root.group)
+            return { key: `t:${c.root}`, label: treeTitle.get(root.group) ?? root.began ?? root.title, target: { tree: root.group }, ...(t?.doc ? {} : { chat: { adapter: t?.adapter, archived: t?.archived }, forks: forksOf?.(root.group) }) }
+          }}>{menu => <span className={`coltitle${onOpenGroup ? ' opens' : ''}`} onContextMenu={menu}
             onClick={onOpenGroup ? e => { e.stopPropagation(); onOpenGroup(root.group) } : undefined}
-            title={onOpenGroup ? 'Open at its end (the last card below), ready to write' : undefined}>{treeTitle.get(root.group) ?? root.began ?? root.title}</span>
+            title={onOpenGroup ? 'Open at its end (the last card below), ready to write · right click: more' : undefined}>{treeTitle.get(root.group) ?? root.began ?? root.title}</span>}</ItemTitle>
             {onCloseGroup && <button className="colx" title="Close: take it off the canvas (it stays in its folder; the file list opens it again)"
               onClick={e => { e.stopPropagation(); onCloseGroup(root.group) }} onPointerDown={e => e.stopPropagation()}>×</button>}
             <button className="reveal" title="Show its file in the file manager" onPointerDown={e => e.stopPropagation()}

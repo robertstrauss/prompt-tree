@@ -8,13 +8,13 @@ import { createPortal } from 'react-dom'
 import { Fragment, createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { group, renderTool, runCalls, type Item } from './grouping.ts'
 import { blobUrl, deleteNode, stopRun, forgetPaths, getGraph, getPath, insertNode, modelBadge, newChat, makeDir, runEvents, sendPrompt, setSticky, when, type PathNode, type Turn, reveal as revealFile, setTitle, rewriteNode } from './api.ts'
-import { Composer, EDITOR } from './Composer.tsx'
+import { Composer, EDITOR, SHELL } from './Composer.tsx'
 import { drafts, useDrafts } from './drafts.ts'
 import type { Block } from '../../core/src/types.ts'
 import { oneLine, pageOf, seedInfo, splitSeed, stickyQuote } from '../../core/src/turns.ts'
 import { Md, Tagged } from './md.tsx'
 import { LiveView, liveInit, liveStep, liveText, type Live } from './live.tsx'
-import { EditCtx, Src, imageFormat, type EditOpen } from './Source.tsx'
+import { EditCtx, RunCtx, Src, imageFormat, type EditOpen } from './Source.tsx'
 import { InlineEdit } from './InlineEdit.tsx'
 import * as keys from './keys.ts'
 import { StickyNote, anchorY, highlight, stickyQuotes, type NoteKind } from './Sticky.tsx'
@@ -137,9 +137,22 @@ const modelOf = (b: { nodes: PathNode[] }) => {
   return cli && !n.actor.model.startsWith(`${cli}/`) ? `${cli}/${n.actor.model}` : n.actor.model
 }
 
+/** The model that answered a turn. */
+const replyModel = (b: { nodes: PathNode[] }) => b.nodes.findLast(n => n.role === 'assistant' && n.actor?.model && n.actor.model !== '<synthetic>')?.actor?.model
+
 /** What a side question (ask) goes to: the turn's model; on a page or a note (the editor's) or a command,
  *  an agent: the default for new prompts if that is one, else Claude Opus. */
 const askModel = (m: string | undefined, dflt: string) => (m && m !== EDITOR && m !== 'shell' ? m : dflt && dflt !== EDITOR && dflt !== 'shell' ? dflt : 'claude-opus-5-5')
+
+/** What was last picked to send to in each chat (an agent, the shell, the editor): its prompt keeps it
+ *  until another is picked. `agent`: the last agent, for going back from the shell or the editor. */
+const PICKS = 'pt.picks'
+interface Pick { model: string; agent?: string }
+const picks = (): Record<string, Pick> => { try { return JSON.parse(localStorage.getItem(PICKS) ?? '{}') } catch { return {} } }
+const setPick = (group: string, model: string) => {
+  const { [group]: was, ...rest } = picks(), agent = model === SHELL || model.startsWith(EDITOR) ? was?.agent : model
+  localStorage.setItem(PICKS, JSON.stringify(Object.fromEntries([...Object.entries(rest).slice(-400), [group, { model, ...(agent ? { agent } : {}) }]])))
+}
 
 interface Bubble { key: string; turn?: Turn; nodes: PathNode[] }
 const EditOpener = createContext<((e: EditOpen) => void) | null>(null)
@@ -322,7 +335,7 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
   }, [nodes, bubbles.length])   // eslint-disable-line react-hooks/exhaustive-deps
   // a Codex chat whose last turn never ended (its process was stopped: the laptop slept, the server
   // restarted): said so at the end, with a button to carry on
-  const lastTree = bubbles.at(-1)?.nodes.at(-1)?.tree
+  const lastNode = bubbles.at(-1)?.nodes.at(-1), lastTree = lastNode?.home ?? lastNode?.tree
   const [stopped, setStopped] = useState<{ at: string; stuck?: boolean } | null>(null)
   // working on a turn this page is not following (begun before a reload or a restart, or in a
   // terminal): said so, with what it is doing, as its session file is written
@@ -365,8 +378,9 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
     forgetPaths()
     try { await reload() } finally { setTimeout(() => setPending(p => (p?.settle ? null : p)), 4000) }   // (in case it never shows)
   }
-  const send = async (i: number, text: string, models: string[], branch: boolean) => {
-    const b = bubbles[i], node = b.nodes.at(-1)!, key = b.turn?.id ?? b.key
+  /** `dk`: the draft it was written in (the field's of turn `i`, unless it is a command put above the chat's prompt). */
+  const send = async (i: number, text: string, models: string[], branch: boolean, dk?: string) => {
+    const b = bubbles[i], node = b.nodes.at(-1)!, key = dk ?? b.turn?.id ?? b.key
     const atEnd = i === lastIdx && !branch && models.length === 1
     setPending({ after: i, upto: bubbles.length, prompt: text, runs: models.map(model => ({ model, live: liveInit() })) })
     let left = models.length
@@ -376,12 +390,12 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
       if (--left) return
       const t = turns.find(Boolean)
       const q = queuedRef.current
-      if ((t || lost) && atEnd) settle(t)                        // queued prompts follow from the chat's new end
+      if ((t || lost) && atEnd && (!t || t.startsWith(`${turn.group}/`))) settle(t)                        // queued prompts follow from the chat's new end
       else if (t) { if (q.length) { handoff.set(t, q); setQueued([]) } onSent(t) }   // a branch: shown from where it leaves
       else if (i < lastIdx) {                          // nothing came of a branch: its prompt goes back into its field
         drafts.save(key, key, [text, ...q.map(x => x.text)].join('\n\n'), models[0])
         setQueued([]); setCut(null); setOpened(o => new Set(o).add(key))
-      } else if (!q.length) { drafts.save(key, key, text, models[0]); setComposerGen(n => n + 1) }
+      } else if (!q.length) { drafts.save(key, b.turn?.id ?? b.key, text, models[0]); setComposerGen(n => n + 1) }
       // nothing came of it at all (no text, no turn): not shown as sent; the reason above the field
       if (!t && !lost) setPending(p => {
         if (!p || p.runs.some(r => r.turn || r.live.out.length || r.live.partial)) return p
@@ -976,7 +990,7 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
           // turn it started from; a tree of its own: back to the explorer
           if (n.id === nodesRef.current?.at(-1)?.id || n.id === turn.last) {
             const p = n.parents[0], g = p ? await getGraph() : null
-            const t = g?.turns.find(x => x.tree === n.tree && (x.last === p || x.first === p))
+            const t = g?.turns.find(x => (x.group === n.tree || x.tree === n.tree) && (x.last === p || x.first === p))
             if (t) onSent(t.id); else { await onRefresh(); exitRef.current() }
             return
           }
@@ -1133,6 +1147,60 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
     return () => { s.removeEventListener('scroll', on); onTimeApi(null) }
   }, [onTimeApi])
 
+  // ---- the chat's end: its prompt, and commands put above it by a Run button ---------------------
+  const endKey = bubbles.length ? bubbles[lastIdx].turn?.id ?? bubbles[lastIdx].key : ''
+  const lastEnd = useRef('')
+  // the chat went on: what is being written at its end goes along (it is not a branch from the turn it was begun under)
+  useLayoutEffect(() => {
+    const was = lastEnd.current
+    lastEnd.current = endKey
+    if (!was || !endKey || was === endKey || opened.has(was) || !bubbles.some(b => (b.turn?.id ?? b.key) === was)) return
+    const lead = !drafts.get(was)
+    drafts.move(was, endKey)
+    setRuns(rs => rs.slice(lead ? 1 : 0).map(k => k.replace(was, endKey)))
+    if (lead && drafts.get(endKey)) setComposerGen(n => n + 1)
+  }, [endKey])                                       // eslint-disable-line react-hooks/exhaustive-deps
+  const [runs, setRuns] = useState<string[]>([])     // the commands above the prompt, by their draft's key
+  const cmds = endKey ? [...new Set([...runs, ...Object.keys(allDrafts).filter(k => k.startsWith(`${endKey}#`))])].filter(k => k.startsWith(`${endKey}#`)).sort() : []
+  const picked = picks()[turn.group]
+  const lastAgent = bubbles.findLast(b => b.turn?.agent)
+  const endAgent = picked?.agent ?? (lastAgent && modelOf({ nodes: lastAgent.nodes.filter(n => n.role === 'assistant') }))
+  const endModel = doc ? EDITOR : picked?.model ?? (bubbles.length ? modelOf(bubbles[lastIdx]) : undefined)
+  const [focusGen, setFocusGen] = useState(-1)
+  const runRef = useRef<(src: string) => void>(() => {})
+  runRef.current = src => {
+    if (!endKey || !src) return
+    if (!picked && endModel) setPick(turn.group, endModel)   // (the shell is for this one command: the prompt goes back after it)
+    let key = endKey
+    if (drafts.get(endKey)?.text.trim()) { key = `${endKey}#${Date.now()}`; setRuns(r => [...r, key]) }
+    drafts.save(key, endKey, src, SHELL)
+    if (key === endKey) { setFocusGen(composerGen + 1); setComposerGen(composerGen + 1) }
+    setTimeout(() => {
+      const els = content.current?.querySelectorAll('.composer-slot.end .composer, .composer-slot.run .composer') ?? []
+      const el = (key === endKey ? els[els.length - 1] : els[els.length - 2]) as HTMLElement | undefined
+      el?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+      ;(el?.querySelector('.cm-content') as HTMLElement | null)?.focus({ preventScroll: true })
+    }, 60)
+  }
+  const runCmd = useMemo(() => (src: string) => runRef.current(src), [])
+  const endSend = (key: string, t: string, m: string[], br: boolean) => {
+    const gone = () => { drafts.remove(key); setRuns(r => r.filter(k => k !== key)); if (key === endKey) setComposerGen(n => n + 1) }
+    if ((pending && !failed && !pending.settle) || working) {   // a turn is running: this goes after it
+      setQueued(q => [...q, { text: t, models: m, branch: br || !!forking }])
+      return gone()
+    }
+    setPending(null)                                 // (a failed one's error gives way to the new prompt)
+    send(lastIdx, t, m, br || !!forking, key)
+    gone()                                           // the field stays, emptied (the prompt is shown above it; back in it if the send fails)
+  }
+  // whose chat it is: the model answering most of it, of the agent it began with; replies of any other say so
+  const mainLabel = useMemo(() => {
+    const ag = bubbles.find(b => b.turn?.agent)?.turn!.agent, n = new Map<string, number>()
+    for (const b of bubbles) if (b.turn?.agent && b.turn.agent === ag) { const l = modelBadge(replyModel(b))?.label; if (l) n.set(l, (n.get(l) ?? 0) + 1) }
+    return [...n].sort((a, b) => b[1] - a[1])[0]?.[0]
+  }, [bubbles])
+  const tagOf = (model?: string) => { const l = modelBadge(model)?.label; return l && mainLabel && l !== mainLabel ? model : undefined }
+
   const onPath = new Set(shown.map(b => b.turn?.id))
   // timeline: a rule behind each turn, level with its first line, with its time at the left edge
   const RULE_DY = 21
@@ -1246,7 +1314,7 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
         <div ref={content} className="chat-content" onMouseUp={onMouseUp}>
           {rules.map(r => <div key={r.key} className="trule" style={{ top: r.y }}><span>{when(r.ts)}</span></div>)}
           <svg className="chat-wires under" width={1} height={1}>{under}</svg>
-          <PdfNav.Provider value={pdfNav}><Ops.Provider value={stableOps}><EditOpener.Provider value={setEditing}><Editing.Provider value={editingCtx}><PromptEditor.Provider value={stableEditPrompt}>
+          <PdfNav.Provider value={pdfNav}><Ops.Provider value={stableOps}><EditOpener.Provider value={setEditing}><Editing.Provider value={editingCtx}><PromptEditor.Provider value={stableEditPrompt}><RunCtx.Provider value={doc ? null : runCmd}>
           <div ref={col} className="chat-col" style={colStyle}>
             {W || inBar ? <div className="chat-bar-space" style={{ height: 50 / Math.max(zMin, zoom.z) }} /> : bar}
             {error && <div className="err">{error} <button onClick={() => setAttempt(a => a + 1)}>Retry</button></div>}
@@ -1262,7 +1330,7 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
               const midDraft = i < lastIdx && !pending && (opened.has(key) || !!allDrafts[key])
               return (
                 <Fragment key={b.key}>
-                  <TurnBubble b={b} index={i} current={i === targetIdx} focus={target} live={live.has(b.key)} doc={doc} foldWork={settings.foldWork}
+                  <TurnBubble b={b} index={i} current={i === targetIdx} focus={target} live={live.has(b.key)} doc={doc} foldWork={settings.foldWork} tag={doc ? undefined : tagOf(replyModel(b))}
                     leaving={!!pending && i > pending.after && cut === null}
                     fold={fold} onFold={() => setStart(fold === 'folded' ? compactBefore(i - 1) : i)}
                     onBranch={i < lastIdx && !pending ? () => setOpened(o => new Set(o).add(key)) : undefined}
@@ -1295,7 +1363,7 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
               <div className="bubble sent"><div className="bpart prompt">
                 <div className="msg user"><Md text={pending.prompt} /></div><CardCopy title="Copy the prompt" get={() => pending.prompt} /></div></div>
               <div className="replies">{pending.runs.map(r => <div key={r.model} className="bubble reply"><div className="bpart">
-                {pending.runs.length > 1 && <div className="bubble-head"><span className={`badge ${modelBadge(r.model)?.hue ?? 'other'}`}>{modelBadge(r.model)?.label ?? r.model}</span></div>}
+                {(pending.runs.length > 1 || tagOf(r.model)) && <div className="bubble-head"><span className={`badge ${modelBadge(r.model)?.hue ?? 'other'}`}>{modelBadge(r.model)?.label ?? r.model}</span></div>}
                 {!(r.error && r.done && !r.live.out.length && !r.live.partial && !r.live.steps.length) && <LiveView l={r.live} done={r.done || !!r.error}
                   onStop={r.run && !r.done ? () => { stopRun(r.run!).catch(e => setError((e as Error).message)) } : undefined} />}
                 {r.error && <div className="err">{r.error}</div>}
@@ -1329,23 +1397,16 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
                 setPending(null); startNew(t, m)
               }} />
             </div>}
+            {nodes && cmds.map(k => <div key={k.slice(endKey.length)} className="composer-slot run">
+              <Composer draftKey={k} defaultModel={SHELL} agentModel={endAgent} atEnd autoFocus single dismissable lang={docLang} at={atOf(lastIdx)} history={shellHist}
+                onSend={(t, m, br) => endSend(k, t, m, br)} onDismiss={() => { drafts.remove(k); setRuns(r => r.filter(x => x !== k)) }} />
+            </div>)}
             {nodes && bubbles.length > 0 && <div className="composer-slot end" data-index={bubbles.length}>
-              <Composer key={composerGen} draftKey={bubbles[lastIdx].turn?.id ?? bubbles[lastIdx].key} defaultModel={doc ? EDITOR : modelOf(bubbles[lastIdx])} atEnd autoFocus={compose} forceBranch={forking}
-                lang={docLang} at={atOf(lastIdx)} history={shellHist}
-                onSend={(t, m, br) => {
-                  if ((pending && !failed && !pending.settle) || working) {   // a turn is running: this goes after it
-                    setQueued(q => [...q, { text: t, models: m, branch: br || !!forking }])
-                    drafts.remove(bubbles[lastIdx].turn?.id ?? bubbles[lastIdx].key); setComposerGen(n => n + 1)
-                    return
-                  }
-                  setPending(null)                           // (a failed one's error gives way to the new prompt)
-                  send(lastIdx, t, m, br || !!forking)
-                  // the field stays, emptied (the prompt is shown above it; back in it if the send fails)
-                  drafts.remove(bubbles[lastIdx].turn?.id ?? bubbles[lastIdx].key); setComposerGen(n => n + 1)
-                }} />
+              <Composer key={composerGen} draftKey={endKey} defaultModel={endModel} agentModel={endAgent} onPick={doc ? undefined : m => setPick(turn.group, m)} atEnd autoFocus={compose || focusGen === composerGen} forceBranch={forking}
+                lang={docLang} at={atOf(lastIdx)} history={shellHist} onSend={(t, m, br) => endSend(endKey, t, m, br)} />
             </div>}
           </div>
-          </PromptEditor.Provider></Editing.Provider></EditOpener.Provider></Ops.Provider></PdfNav.Provider>
+          </RunCtx.Provider></PromptEditor.Provider></Editing.Provider></EditOpener.Provider></Ops.Provider></PdfNav.Provider>
           <svg className="chat-wires" width={1} height={1}>{wires}</svg>
           {marks.length > 1 && <div ref={spineHit} className="spine-hit" title="Scroll here to step page by page (turn by turn)"
             style={{ left: spineX - 9, top: marks[0].cy - 12, height: marks.at(-1)!.cy - marks[0].cy + 24 }} />}
@@ -1502,9 +1563,11 @@ const PLUS = <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke=
 // chat around it many times a second, and a long chat's every bubble each time made both lag)
 const TurnBubble = memo(TurnBubbleOf, (a, b) => a.b === b.b && a.index === b.index && a.current === b.current && a.focus === b.focus
   && a.live === b.live && a.leaving === b.leaving && a.fold === b.fold && !a.onBranch === !b.onBranch && a.miss === b.miss
-  && a.doc === b.doc && a.foldWork === b.foldWork)
-function TurnBubbleOf({ b, index, current, focus, live, leaving, fold, onFold, onBranch, miss, onReveal, doc, foldWork }: {
+  && a.doc === b.doc && a.foldWork === b.foldWork && a.tag === b.tag)
+function TurnBubbleOf({ b, index, current, focus, live, leaving, fold, onFold, onBranch, miss, onReveal, doc, foldWork, tag }: {
   foldWork?: boolean
+  /** the model that answered, when it is not the chat's own */
+  tag?: string
   b: Bubble; index: number; current: boolean; focus: string; live: boolean; leaving: boolean; fold?: 'folded' | 'expanded'; onFold: () => void
   doc?: boolean
   onBranch?: () => void
@@ -1543,6 +1606,7 @@ function TurnBubbleOf({ b, index, current, focus, live, leaving, fold, onFold, o
       {ref && <RefLink r={ref} />}
       {split && <div className="bpart prompt">{head}{card([first], <CardCopy title="Copy the prompt" get={() => copyOf([first])} />)}</div>}
       <div className={`bpart${page ? ' page' : shellOnly ? ' bare' : lone ? ' prompt' : ''}`}>{!split && head}
+        {tag && !lone && !shellOnly && !page && <div className="bubble-head by"><span className={`badge ${modelBadge(tag)!.hue}`}>{modelBadge(tag)!.label}</span></div>}
         {card(rest, <CardCopy title={pdfPage ? 'Copy the page: its text with the equations as LaTeX (read by MinerU on this machine)' : page ? 'Copy it' : lone ? 'Copy the prompt' : 'Copy the reply'}
           get={() => (pdfPage ? pageMarkdown(pdfPage.path, pdfPage.page, copyOf(items)) : copyOf(rest))} />)}</div>
       {onBranch && <button className="branch-here" title={doc ? 'insert editor' : 'branch here'} onClick={e => { e.stopPropagation(); onBranch() }}>{doc ? PLUS : MSG}</button>}
@@ -1701,7 +1765,8 @@ function BlockView(p: { b: Block; i: number; node: PathNode; live: boolean }) {
   // in a note or a command, an element edited (an equation, a table) rewrites it in place
   const ctx = useMemo(() => (open && node.tree ? { at: { tree: node.tree, node: node.id, block: i }, open: mine(node) ? (e: EditOpen) => open({ ...e, rewrite: true }) : open } : null), [open, node.tree, node.id, i])  // eslint-disable-line react-hooks/exhaustive-deps
   if (ed && ed.e.tree === node.tree && ed.e.node === node.id && ed.e.block === i) return <InlineEdit e={ed.e} block={p.b} onDone={ed.done} />
-  return <EditCtx.Provider value={ctx}><BlockBody {...p} /></EditCtx.Provider>
+  const run = useContext(RunCtx)
+  return <EditCtx.Provider value={ctx}><RunCtx.Provider value={node.role === 'assistant' ? run : null}><BlockBody {...p} /></RunCtx.Provider></EditCtx.Provider>
 }
 
 function BlockBody({ b, i, node, live }: { b: Block; i: number; node: PathNode; live: boolean }) {

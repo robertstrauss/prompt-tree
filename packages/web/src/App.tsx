@@ -15,6 +15,8 @@ import { oneLine } from '../../core/src/turns.ts'
 import { commonDir, dirTree, within } from './dirtree.ts'
 import { RootPicker, tilde } from './RootPicker.tsx'
 import { ListSidebar } from './ListSidebar.tsx'
+import { ItemActions } from './ItemMenu.tsx'
+import { forksIn } from './forks.ts'
 import { Connections } from './Connections.tsx'
 import { newKey, parseNewKey } from './newkey.ts'
 import { PageViewer } from './PageFrame.tsx'
@@ -330,10 +332,14 @@ export function App() {
     const base = g && started ? prepare(g.turns.filter(t => shown(t.group)), g.trees, settings, expanded, search) : []
     // drafts: a ghost card under the turn each was begun after
     const byId = new Map(base.map(t => [t.id, t]))
-    const ghosts = Object.values(allDrafts).flatMap(d => {
+    // (commands put above a chat's prompt by a Run button come before its draft, in line: `<end>#…` keys)
+    const ds = Object.values(allDrafts).sort((x, y) => (x.key < y.key ? -1 : 1))
+    const before = (d: (typeof ds)[number]) => ds.filter(x => x.parent === d.parent && x.key.startsWith(`${d.parent}#`) && (d.key === d.parent || x.key < d.key)).at(-1)
+    const ghosts = ds.flatMap(d => {
       const p = byId.get(d.parent)
       if (!p || (p.state !== 'normal' && p.state !== 'hit')) return []
-      return [{ ...p, id: `draft:${d.key}`, parent: p.id, kind: 'draft' as Item['kind'], ts: d.updated, last_ts: d.updated, main: undefined, title: oneLine(d.text, 140) || '(draft)',
+      const up = before(d)
+      return [{ ...p, id: `draft:${d.key}`, parent: up ? `draft:${up.key}` : p.id, kind: 'draft' as Item['kind'], ts: d.updated, last_ts: d.updated, main: undefined, title: oneLine(d.text, 140) || '(draft)',
                 preview: '', models: [d.model], visuals: [], vis: [], images: [], tools: 0, spawn: undefined, fold: undefined, h: CARD.line, gap: undefined, state: 'normal' as const }]
     })
     // a new chat not sent yet: a card of its own, under its folder
@@ -687,6 +693,7 @@ export function App() {
     for (const t of g?.turns ?? []) { const f = first.get(t.group); if (!f || t.ts < f.ts) first.set(t.group, { ts: t.ts, title: t.title }) }
     return (g?.trees ?? []).filter(t => !t.agent || settings.subagents).map(t => (t.title ? t : { ...t, title: first.get(t.id)?.title ?? null }))
   }, [g, settings.subagents])
+  const forksOf = (group: string) => forksIn(g?.turns ?? [], group)
   const commands: Command[] = [
     { id: 'new', label: 'New chat', hint: keys.pretty(keys.keyOf('new')), run: () => newRef.current() },
     ...(open ? [{ id: 'close', label: 'Close the chat', hint: 'Esc', run: () => { setOpen(null); setSide(null) } }] : []),
@@ -733,10 +740,11 @@ export function App() {
     </div>
   )
   return (
+    <ItemActions onChanged={onRefresh} onFork={forkGroup}>
     <div className={`app${started ? '' : ' starting'}${open?.mode === 'half' ? ' split' : ''}${split ? ' split2' : ''}${gitOn ? ' git' : ''}${zenOn ? ` zen${peek ? ' peek' : ''}` : ''}`}>
       {listOn && started && <ListSidebar docs={docs || work} work={work} root={root} home={home} items={items} trees={g.trees} openGroup={open?.turn.group} openTurn={open?.turn.id} onOpenTurn={openTurn} onCanvas={work ? openSet : undefined}
         columns={work ? columns : undefined} turns={g.turns}
-        onOpen={openGroup} onOpenFull={openGroupFull} onOpenFile={(p: string) => openFileRef.current(p, 'full')} onOpenPdf={openPdf} onClose={toggleList} onChanged={onRefresh} onFork={forkGroup} showArchived={settings.archived}
+        onOpen={openGroup} onOpenFull={openGroupFull} onOpenFile={(p: string) => openFileRef.current(p, 'full')} onOpenPdf={openPdf} onClose={toggleList} showArchived={settings.archived}
         listState={work && wsLoaded === root ? listState : undefined} onListState={setListState} />}
       <div className="panes" ref={panes} style={{ '--split': `${splitAt * 100}%` } as React.CSSProperties}>
       <div className="topbar" ref={sideRoom}>
@@ -837,7 +845,7 @@ export function App() {
       {open?.mode === 'half' && chat}
       {open?.mode === 'half' && <div className="splitter" title="Drag to resize; double-click for half and half" onPointerDown={dragSplit} onDoubleClick={() => setSplitAt(0.5)} />}
       <div className="stage">
-        <Canvas scope={`${view}:${root}${gmode ? ':graph' : ''}`} items={graphView?.items ?? items} graph={graphView?.graph} extraStamps={gitStamps} commitsByTurn={commitsByTurn} onCommit={openDiff} trees={g.trees} settings={settings} selected={open?.turn.id} entered={entered} api={canvas}
+        <Canvas scope={`${view}:${root}${gmode ? ':graph' : ''}`} items={graphView?.items ?? items} graph={graphView?.graph} extraStamps={gitStamps} commitsByTurn={commitsByTurn} onCommit={openDiff} trees={g.trees} settings={settings} selected={open?.turn.id} entered={entered} api={canvas} forksOf={forksOf}
           onOpen={openFromOutside} onFold={onFold} dirs={graphView ? undefined : dirs} onDir={pickRoot} cites={graphView ? undefined : cites}
           onCloseGroup={work ? closeGroup : undefined} onMoveGroup={work && !graphView ? moveGroup : undefined} onOpenGroup={g => openGroupFull(g, true)} onPlace={graphView ? onPlace : undefined} topPad={open?.mode === 'half' ? 6 : 58} />
         {sideChat}
@@ -861,5 +869,6 @@ export function App() {
           onRepo={onRepo} focus={inChat ? { group: open!.turn.group, cwd: cwdOf.get(open!.turn.group) } : undefined} onCommit={openDiff} onTurn={id => focusShown(id)} onClose={() => set('gitSidebar', false)} />
       )}
     </div>
+    </ItemActions>
   )
 }

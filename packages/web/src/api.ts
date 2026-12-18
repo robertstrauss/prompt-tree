@@ -5,7 +5,8 @@ import type { Block, Node } from '../../core/src/types.ts'
 export type { Turn, Node }
 export type TreeMeta = GraphTree
 export interface Graph { trees: TreeMeta[]; turns: Turn[] }
-export type PathNode = Node & { children: string[]; tree: string }
+/** `tree`: the chat it is in; `home`: the session it is kept in, when another of the chat's (§15.ae). */
+export type PathNode = Node & { children: string[]; tree: string; home?: string }
 
 /** fetch, with a network failure (server stopped or restarting) turned into a message that says so. */
 async function get(url: string): Promise<Response> {

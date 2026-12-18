@@ -1,7 +1,9 @@
 // Chats and their forks as a tree, for the side lists. A fork is a branch of a chat: at a turn with
 // more than one continuation, every one but the main line (core/mainline.ts, as on the canvas) starts a fork; a chat seeded from a turn of another is a fork of that one.
 // Forks of forks nest under them. Each can be opened (at its newest turn) and renamed on its own.
-import type { GraphTree, GraphTurn } from '../../core/src/forest.ts'
+// Another agent's turns within a line (its model switched, §15.ae) are listed there too, though the chat
+// itself stays one line.
+import { familyOf, type GraphTree, type GraphTurn } from '../../core/src/forest.ts'
 import { mainLine } from '../../core/src/mainline.ts'
 
 export interface ForkNode {
@@ -13,8 +15,16 @@ export interface ForkNode {
   t: GraphTree               // its chat's entry (icon, folder, pages)
   root: boolean              // a chat of its own (not a branch of one)
   turn?: string              // a branch: its first turn (what renaming names)
+  section?: boolean          // not a branch: another agent's turns within the line above it
   kids: ForkNode[]
 }
+
+const AGENT: Record<string, [string, string, GraphTree['by']]> = { 'claude-code': ['Claude', 'anthropic', 'claude'], codex: ['Codex', 'openai', 'codex'], gemini: ['Gemini', 'google', 'gemini'] }
+/** An agent (a turn's `agent`: a program, or a model's id) by name. */
+export const agentName = (a: string) => AGENT[a]?.[0] ?? a.split('/').pop()!
+/** How many forks a chat has, at any depth (what goes with it when it is deleted). */
+export const forksIn = (turns: GraphTurn[], group: string) =>
+  [...mainLine(turns.filter(t => t.group === group)).kids.values()].reduce((s, ks) => s + Math.max(0, ks.length - 1), 0)
 
 /** The chats that are not forks of another, each with its forks under it; `of`: every node by id;
  *  `at`: the node each turn is shown under. */
@@ -31,11 +41,22 @@ export function forkForest(trees: GraphTree[], turns: GraphTurn[], titleOf?: (gr
     const root: ForkNode = { id: t.id, group: t.id, title: t.title || titleOf?.(t.id) || firstOf(ts)?.title || '(untitled)', latest: null, ts: '', t, root: true, kids: [] }
     of.set(t.id, root)
     const walk = (start: GraphTurn, node: ForkNode) => {
-      const seen = new Set<string>()
+      const seen = new Set<string>(), others = new Map<string, ForkNode>()
+      let own: string | undefined
       for (let x: GraphTurn | undefined = start; x && !seen.has(x.id); ) {
         seen.add(x.id); at.set(x.id, node)
         if (!node.latest || !node.root || start === line.starts.get(t.id)?.[0]) node.latest = x
         if (x.last_ts > node.ts) node.ts = x.last_ts
+        own ??= x.agent
+        if (x.agent && x.agent !== own) {
+          let s = others.get(x.agent)
+          if (!s) {
+            const [, family, by] = AGENT[x.agent] ?? [, familyOf(x.agent)]
+            s = { id: `${x.id}#${x.agent}`, group: t.id, title: `${agentName(x.agent)}: ${x.title}`, latest: null, ts: '', t: { ...t, adapter: undefined, mode: undefined, family, by } as GraphTree, root: false, section: true, kids: [] }
+            others.set(x.agent, s); node.kids.push(s); of.set(s.id, s)
+          }
+          s.latest = x; s.ts = x.last_ts
+        }
         const ks: GraphTurn[] = line.kids.get(x.id) ?? []
         for (const k of ks.slice(1)) {
           const f: ForkNode = { id: k.id, group: t.id, title: k.name || memberName.get(k.tree) || k.title || '(fork)', latest: null, ts: '', t, root: false, turn: k.id, kids: [] }
