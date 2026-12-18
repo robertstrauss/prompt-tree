@@ -100,7 +100,7 @@ export function importClaudeCode(store: Store, file: string): ImportResult {
     return undefined
   }
 
-  const override = parallelToolFix(objs, nodeOf, passParent)
+  const override = apiErrorFix(objs, nodeOf, passParent, parallelToolFix(objs, nodeOf, passParent))
   const lineAt = new Map<string, number>()
   objs.forEach((o, i) => { if (o?.uuid) lineAt.set(o.uuid, i) })
   const parentOf = (o: any, i: number) => {
@@ -164,11 +164,21 @@ export function repairCompactions(store: Store): string[] {
     if (!id.startsWith('cc_')) continue
     const t = store.load(id)
     const first = t.nodes.keys().next().value
-    const bad = [...t.nodes.values()].some(n => n.id !== first && n.kind === 'note' && n.role === 'system' && !n.parents.length && n.source?.adapter === ADAPTER) || looped(t)
+    const bad = [...t.nodes.values()].some(n => n.id !== first && n.kind === 'note' && n.role === 'system' && !n.parents.length && n.source?.adapter === ADAPTER) || looped(t) || errorFork(t)
     const file = t.info.uri
     if (bad && file && existsSync(file)) { importClaudeCode(store, file); out.push(file) }
   }
   return out
+}
+
+/** Whether a turn sits beside an API error (left at the end of its branch) instead of after it: an
+ *  older import's fork (apiErrorFix). */
+function errorFork(t: { nodes: Map<string, Node>; children: Map<string, string[]> }): boolean {
+  for (const n of t.nodes.values()) {
+    if (!n.meta?.synthetic || n.role !== 'assistant' || t.children.get(n.id)?.length) continue
+    if ((t.children.get(n.parents[0] ?? '')?.length ?? 0) > 1) return true
+  }
+  return false
 }
 
 /** Whether some nodes are reached from no root: their parents go round in a circle. */
@@ -233,6 +243,29 @@ export function parallelToolFix(objs: any[], nodeOf: Map<string, string>, passPa
     const p = resolveU(o.parentUuid ?? o.logicalParentUuid)
     const last = p ? lastOfBatch.get(p) : undefined
     if (last && last !== p) out.set(u, last)
+  }
+  return out
+}
+
+/**
+ * An API error ("API Error: … your computer went to sleep"): Claude Code writes it as a synthetic
+ * assistant line, but the next turn it sends leaves it out, so that turn hangs from the line before the
+ * error: a fork nobody made. Such a turn continues from the error instead (as do several errors in a
+ * row), so the chat stays one line; a turn from a line with something else after it stays a fork.
+ */
+export function apiErrorFix(objs: any[], nodeOf: Map<string, string>, passParent: Map<string, string | null>, out: Map<string, string>): Map<string, string> {
+  const resolveU = (u: string | null | undefined): string | undefined => {
+    for (let hops = 0; u && hops < 100000; hops++) { if (nodeOf.has(u)) return u; u = passParent.get(u) }
+    return undefined
+  }
+  const lastKid = new Map<string, any>()                // node uuid → its latest child so far
+  const hasKid = new Set<string>()
+  for (const o of objs) {
+    if (!o?.uuid || !nodeOf.has(o.uuid)) continue
+    let p = out.get(o.uuid) ?? resolveU(o.parentUuid ?? o.logicalParentUuid)
+    const k = p ? lastKid.get(p) : undefined
+    if (p && k?.isApiErrorMessage && !hasKid.has(k.uuid) && !o.isSidechain && o.type !== 'system') { p = k.uuid; out.set(o.uuid, k.uuid) }
+    if (p) { lastKid.set(p, o); hasKid.add(p) }
   }
   return out
 }

@@ -258,3 +258,25 @@ test('a note rewritten in place; a deleted node goes and its children move up to
   const back = buildTree([n('a', [], 'one'), n('bb', ['a'], 'two'), { e: 'meta', id: 'bb', ts, set: { deleted: true } }, { e: 'meta', id: 'bb', ts, set: { deleted: null } }], 't')
   assert.equal(back.nodes.has('bb'), true)
 })
+
+test('claude code: a turn after an API error continues from the error, not beside it', () => {
+  const S = { sessionId: 'e', timestamp: '2026-12-01T10:00:00Z' }
+  const L = (o: object) => JSON.stringify({ ...S, ...o })
+  const user = (uuid: string, parent: string | null, text: string) => L({ type: 'user', uuid, parentUuid: parent, message: { role: 'user', content: text } })
+  const asst = (uuid: string, parent: string, text: string) => L({ type: 'assistant', uuid, parentUuid: parent, message: { id: 'm' + uuid, role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'text', text }] } })
+  const err = (uuid: string, parent: string) => L({ type: 'assistant', uuid, parentUuid: parent, isApiErrorMessage: true, error: 'unknown', message: { id: 'x' + uuid, role: 'assistant', model: '<synthetic>', content: [{ type: 'text', text: 'API Error: Request timed out (your computer went to sleep?)' }] } })
+  const { file, store, r } = ccSetup([
+    user('q1', null, 'one'), asst('a1', 'q1', 'reply one'),
+    user('q2', 'a1', 'two'), err('e1', 'q2'),
+    user('q3', 'q2', 'two again'), err('e2', 'q3'),
+    user('q4', 'q3', 'two once more'), asst('a4', 'q4', 'reply two'),
+  ])
+  let t = store.load(r.tree)
+  assert.deepEqual(path(t, byAnchor(t, 'a4').id).map(n => n.source!.anchor), ['q1', 'a1', 'q2', 'e1', 'q3', 'e2', 'q4', 'a4'])
+  assert.ok([...t.children.values()].every(c => c.length === 1))
+  // a fork the user makes (from a1, which already has a reply) stays a fork
+  appendFileSync(file, user('q5', 'a1', 'other way') + '\n')
+  claudeCode.importClaudeCode(store, file)
+  t = store.load(r.tree)
+  assert.equal(t.children.get(byAnchor(t, 'a1').id)!.length, 2)
+})

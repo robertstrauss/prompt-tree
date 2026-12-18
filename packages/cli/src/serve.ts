@@ -1213,7 +1213,7 @@ addEventListener('load', tell); new ResizeObserver(tell).observe(document.docume
     console.log(`  (the token is needed once per browser; it is also in ${store.home}/auth/server.json)`)
     // compactions an older import left cut off from the conversation before them: re-link them
     setTimeout(() => {
-      try { const f = claudeCode.repairCompactions(store); if (f.length) console.log(`prompt-tree: re-linked compactions in ${f.length} sessions`) }
+      try { const f = claudeCode.repairCompactions(store); if (f.length) console.log(`prompt-tree: re-linked compactions and API errors in ${f.length} sessions`) }
       catch (e) { console.error('prompt-tree: compaction repair failed:', (e as Error).message) }
     }, 0)
   })
