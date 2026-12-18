@@ -630,7 +630,7 @@ span.src-el > .src-bar { top: -24px; right: auto; left: 0; }
 .nc-run { font: 12px/1.45 ui-monospace, Menlo, monospace; white-space: pre-wrap; color: var(--muted); padding: 8px 6px 2px; max-height: 180px; overflow: auto; }
 .nc-run.err { color: #b3261e; }
 .shell-run { background: #0b0b0b; color: #e6e6e6; font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; padding: 10px 12px; border-radius: 10px; white-space: pre-wrap; margin: 4px 0; max-height: 60vh; overflow: auto; }
-.shell-run .sh-p { color: #7ee787; }
+.shell-run .sh-p { color: #e6e6e6; }
 .shell-run .sh-exit { color: #ff7b72; }
 .code-out { font: 12px/1.45 ui-monospace, Menlo, monospace; background: #f6f6f4; border-left: 3px solid #d8d4ca; padding: 6px 10px; white-space: pre-wrap; margin: 2px 0 8px; max-height: 40vh; overflow: auto; }
 .ghostcard { position: absolute; width: 180px; height: 28px; border: 1.5px dashed #c9c5bb; border-radius: 10px; display: flex; align-items: center; padding: 0 12px;
@@ -1243,3 +1243,12 @@ body.dragging-ui, body.dragging-ui * { user-select: none !important; -webkit-use
 .coltitle.renaming input { width: 100%; font: inherit; padding: 1px 6px; border: 1px solid var(--accent); border-radius: 6px; outline: none; background: var(--card, #fff); color: inherit; }
 body > div > .lmenu { z-index: 200; }
 .item-err.over { position: fixed; left: 12px; bottom: 12px; z-index: 200; max-width: 420px; }
+
+/* the shell's own prompt (its rc files'): a prompt of two lines has its first on a line of its own */
+.composer.shell .sh-row { display: flex; flex-wrap: wrap; align-items: baseline; padding: 10px 14px 0; font: 13px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.composer.shell .sh-row .composer-field { flex: 1; min-width: 30%; }
+.composer.shell .sh-row .composer-field .cm-scroller { padding-left: 0; }
+.composer.shell .sh-row .cm-content, .composer.shell .sh-row .cm-line { padding-top: 0; padding-left: 0; }
+.sh-phead { flex-basis: 100%; white-space: pre-wrap; }
+.sh-row .sh-p, .sh-line .sh-p { white-space: pre; color: #e6e6e6; }
+.sh-line { flex-wrap: wrap; }

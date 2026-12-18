@@ -7,8 +7,9 @@
 import { createPortal } from 'react-dom'
 import { Fragment, createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { group, renderTool, runCalls, type Item } from './grouping.ts'
-import { blobUrl, deleteNode, stopRun, forgetPaths, getGraph, getPath, insertNode, modelBadge, newChat, makeDir, runEvents, sendPrompt, setSticky, when, type PathNode, type Turn, reveal as revealFile, setTitle, rewriteNode } from './api.ts'
+import { cachedPrompt, blobUrl, deleteNode, stopRun, forgetPaths, getGraph, getPath, insertNode, modelBadge, newChat, makeDir, runEvents, sendPrompt, setSticky, when, type PathNode, type Turn, reveal as revealFile, setTitle, rewriteNode } from './api.ts'
 import { Composer, EDITOR, SHELL } from './Composer.tsx'
+import { Ansi, ShellPrompt } from './ansi.tsx'
 import { drafts, useDrafts } from './drafts.ts'
 import type { Block } from '../../core/src/types.ts'
 import { oneLine, pageOf, seedInfo, splitSeed, stickyQuote } from '../../core/src/turns.ts'
@@ -1353,8 +1354,8 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
               {pending.runs[0]?.model === 'shell' ? pending.runs.slice(0, 1).map(r => <div key="sh" className="bubble"><div className="bpart bare">
                 {/* a command: its one black box from the start, the output coming into it */}
                 <div className="msg shell"><div className="shell-run">
-                  <div className="sh-line"><span className="sh-p">$ </span><pre className="sh-cmd">{pending.prompt}</pre></div>
-                  {r.live.out.length > 0 && <pre className="sh-out">{r.live.out.join('\n').replace(/\n$/, '')}</pre>}</div></div>
+                  <div className="sh-line"><ShellPrompt text={fresh ? cachedPrompt(undefined, fresh.dir) : cachedPrompt(atOf(pending.after))} /><pre className="sh-cmd">{pending.prompt}</pre></div>
+                  {r.live.out.length > 0 && <pre className="sh-out"><Ansi text={r.live.out.join('\n').replace(/\n$/, '')} /></pre>}</div></div>
                 <CardCopy title="Copy the command and its output so far" get={() => [`$ ${pending.prompt}`, ...r.live.out].join('\n')} /></div>
                 {!r.done && !r.error && <div className="sh-wait"><span className="typing"><span /><span /><span /></span>running
                   {r.run && <button className="stop-run" title="Stop the command" onClick={() => { stopRun(r.run!).catch(e => setError((e as Error).message)) }}>■ Stop</button>}</div>}
@@ -1392,7 +1393,7 @@ export function ChatView({ turn, focus, from, mode, compose, fork: forking, rev,
               <div className={`msg user${q.models[0] === 'shell' ? ' shell' : ''}`}>{q.models[0] === 'shell' ? <pre>$ {q.text}</pre> : <Md text={q.text} />}</div></div>)}
             {fresh && <div className="composer-slot end fresh">
               {/* always here: while the first turn runs, what is sent waits for it (then goes to the new chat) */}
-              <Composer key={composerGen} draftKey={fresh.key} defaultModel={fresh.doc ? EDITOR : undefined} atEnd fresh autoFocus onSend={(t, m) => {
+              <Composer key={composerGen} cwd={fresh.dir} draftKey={fresh.key} defaultModel={fresh.doc ? EDITOR : undefined} atEnd fresh autoFocus onSend={(t, m) => {
                 if (pending && !failed) { setQueued(q => [...q, { text: t, models: m.slice(0, 1), branch: false }]); drafts.remove(fresh.key); setComposerGen(n => n + 1); return }
                 setPending(null); startNew(t, m)
               }} />
@@ -1791,8 +1792,8 @@ function BlockBody({ b, i, node, live }: { b: Block; i: number; node: PathNode; 
         const exit = node.meta?.exit as number | null | undefined
         // the command is a field: edited and ↵, it runs again (in the folder it ran in) and is saved
         return <Src kind="code" lang="shell" source={b.src}><div className="shell-run">
-          <ShellLine src={b.src} onRun={to => rewriteNode({ tree: node.tree, node: node.id, to })} />
-          {out ? <pre className="sh-out">{out.replace(/\n$/, '')}</pre> : null}
+          <ShellLine src={b.src} prompt={node.meta?.prompt as string | undefined} onRun={to => rewriteNode({ tree: node.tree, node: node.id, to })} />
+          {out ? <pre className="sh-out"><Ansi text={out.replace(/\n$/, '')} /></pre> : null}
           {exit ? <pre className="sh-exit">{`[exit ${exit}]`}</pre> : null}</div></Src>
       }
       return <>
@@ -1837,7 +1838,7 @@ function BlockBody({ b, i, node, live }: { b: Block; i: number; node: PathNode; 
 const tildeOf = (p: string, home: string) => (home && (p === home || p.startsWith(home + '/')) ? '~' + p.slice(home.length) : p)
 
 /** A shell command, editable where it is: ↵ runs it again (and saves it); Esc puts it back. */
-function ShellLine({ src, onRun }: { src: string; onRun: (to: string) => Promise<unknown> }) {
+function ShellLine({ src, prompt, onRun }: { src: string; prompt?: string; onRun: (to: string) => Promise<unknown> }) {
   const host = useRef<HTMLDivElement>(null)
   const [state, setState] = useState<'idle' | 'running' | 'error'>('idle')
   const run = useRef(onRun); run.current = onRun
@@ -1856,6 +1857,6 @@ function ShellLine({ src, onRun }: { src: string; onRun: (to: string) => Promise
     return () => v.destroy()
   }, [src])
   return <div className={`sh-line ${state}`} onClick={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()}>
-    <span className="sh-p">$ </span><div ref={host} className="sh-cmd" />{state === 'running' && <span className="sh-running">running…</span>}{state === 'error' && <span className="sh-running">failed</span>}
+    <ShellPrompt text={prompt} /><div ref={host} className="sh-cmd" />{state === 'running' && <span className="sh-running">running…</span>}{state === 'error' && <span className="sh-running">failed</span>}
   </div>
 }

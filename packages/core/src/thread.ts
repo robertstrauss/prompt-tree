@@ -28,7 +28,7 @@ const attr = (k: string, v: unknown) => (v === undefined || v === null || v === 
 /** A command run in the chat's shell: what was typed and what came out. */
 export function shellText(n: Node, max = 20_000): string {
   const c = n.content.find(b => b.t === 'code') as Extract<Block, { t: 'code' }> | undefined
-  const out = (c?.outputs ?? []).map(o => (o.t === 'text' ? o.md : '')).join('\n').trimEnd()
+  const out = (c?.outputs ?? []).map(o => (o.t === 'text' ? o.md : '')).join('\n').replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').trimEnd()   // (its colours are for the screen)
   return `$ ${c?.src ?? ''}${out ? `\n${clipMiddle(out, max)}` : ''}${n.meta?.exit ? `\n[exit ${n.meta.exit}]` : ''}`
 }
 const isShell = (n: Node) => n.actor?.agent === 'shell'

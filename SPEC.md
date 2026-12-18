@@ -946,6 +946,38 @@ An agent never sits stuck or silently denied on a permission it would ask a term
 - "Active" lists only what exists: deleted chats drop out, a session merged into a chat stands for that
   chat, and a new chat not sent yet is named by its draft.
 
+### 15.ae Several agents in one chat; Run; the shell's own prompt; title menus (built 2026-12-18)
+- **One line.** Sending at a chat's end goes on in line whatever it goes to; only a fork (the list's Fork,
+  a send from an earlier turn, "+" for several models) branches. The prompt keeps the kind and model
+  last picked in each chat (`pt.picks`) until another is picked.
+- **Hand-overs** (`core/src/thread.ts`). An agent with sessions of its own (Claude Code, Codex, Gemini)
+  that already has one in the chat, ending on the way to the turn sent from, is resumed and given only
+  what it missed, in the message: `<since-your-last-reply ref="NODE">` with `<user_message>`,
+  `<qwen_response model="…">` (one tag per model), `<shell_command cwd exit>` (command and output),
+  `<note>`, and `<updated_shell_command>`/`<updated_note>` for what it saw that was rewritten or put
+  in before it since. Without such a session, or if the chat was compacted since, a new session is
+  given the chat from its latest compaction as `<prior-conversation ref="NODE">`. Local models and
+  the API replay the path, tags left out, command outputs in. A transcript is cut to about 60% of the
+  model's window: tool calls shortened, then the oldest turns left out, saying so.
+- **On disk.** `ref` is the node the prompt follows in the chat, so the agents' own session files hold
+  the chat's order. Read in, a session whose prompt has a `ref` joins that chat (`forest.ts`): its
+  prompt hangs from the node (through deleted notes to their parents), its agent's own setup before
+  it is dropped, a compaction it made since stays above it. The chat's own session stays primary.
+  The tags are never shown, searched or titled. A note put in between two agents' turns moves the
+  later prompt (meta `follows`).
+- **Shown.** Replies from a model that is not the chat's own carry its label; in the side list each
+  other agent of a line is a row under the chat ("qwen3: …", opens its newest turn), not a fork.
+- **Run** on shell code an agent wrote puts the command in the chat's prompt as a shell command, for
+  checking and ↵; it goes back to the chat's model after it runs. With text in the prompt it is a
+  field of its own just above it. Drafts at a chat's end follow it as the chat goes on.
+- **The shell** (`cli/src/shell.ts`): zsh and bash run as interactive login shells (the user's rc files,
+  aliases, functions) reading NUL-separated commands from a `-c` loop; their prompt (precmd hooks, then
+  `$PROMPT`; bash's PS1, expanded here before 4.4) is shown with its colours before each command and in
+  the field, following `cd`. A shell whose rc files take over 8 s, or another shell, runs plainly
+  with `$ `. Command output keeps its colours on screen; agents get it without them.
+- **Canvas titles**: a right click opens the list's ⋯ menu; Delete puts "Deleted X. Undo" in the
+  title's place (and the list's rows) for 5 s.
+
 ## 16. Graph mode
 
 A button left of the top-right ones (on the canvas only) switches between columns (each chat or document

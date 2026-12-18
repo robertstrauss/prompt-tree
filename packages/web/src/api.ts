@@ -300,6 +300,15 @@ export function onStoreChange(f: (trees: string[]) => void): () => void {
 }
 let stopLive = () => {}
 
+/** The shell field's prompt (the chat's shell's own, as its rc files set it), where a command after `at`
+ *  (or, in a new chat, in `cwd`) would run; kept, so it shows at once next time. null: a plain `$ `. */
+const prompts = new Map<string, string | null>()
+const promptKey = (at?: { tree: string; node: string }, cwd?: string) => (at ? `${at.tree}/${at.node}` : `cwd:${cwd ?? ''}`)
+export const cachedPrompt = (at?: { tree: string; node: string }, cwd?: string) => prompts.get(promptKey(at, cwd))
+export const shellPrompt = (at?: { tree: string; node: string }, cwd?: string) =>
+  get(`/api/shellprompt?${new URLSearchParams({ ...(at ?? {}), ...(cwd ? { cwd } : {}) })}`).then(r => r.json())
+    .then((j: { prompt?: string | null }) => { prompts.set(promptKey(at, cwd), j.prompt ?? null); return j.prompt ?? null })
+
 /** The shell field's Tab: completions for the line's last word, where a command after `node` would run. */
 export const shellComplete = (at: { tree: string; node: string } | undefined, line: string) =>
   get(`/api/complete?${new URLSearchParams({ line, ...(at ?? {}) })}`).then(r => r.json() as Promise<{ word: string; items: string[] }>)

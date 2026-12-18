@@ -42,7 +42,7 @@ test('switching agents keeps one line: sessions are reused, told only what they 
     })
   })
   await new Promise<void>(ok => llm.listen(0, '127.0.0.1', ok))
-  Object.assign(process.env, { PT_CLAUDE: bin, CLAUDE_CONFIG_DIR: join(dir, 'cfg'), PT_NO_IMPORT: '1', PT_TOKEN: 'a-token-for-this-test', SHELL: '/bin/bash',
+  Object.assign(process.env, { PT_CLAUDE: bin, CLAUDE_CONFIG_DIR: join(dir, 'cfg'), PT_NO_IMPORT: '1', PT_PLAIN_SHELL: '1', PT_TOKEN: 'a-token-for-this-test', SHELL: '/bin/bash',
     PT_OPENAI_BASE: `http://127.0.0.1:${(llm.address() as AddressInfo).port}/v1` })
   const { serve } = await import('../src/serve.ts')
   const { Store } = await import('../../core/src/mod.ts')

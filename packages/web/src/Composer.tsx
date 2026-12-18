@@ -12,7 +12,8 @@ import { createEditor } from './editor.ts'
 import { drafts } from './drafts.ts'
 import { UsageRings } from './UsageRings.tsx'
 import { PermButtons } from './Perms.tsx'
-import { effortFor, getAgents, setEffortFor, shellComplete, type Agent } from './api.ts'
+import { cachedPrompt, effortFor, getAgents, setEffortFor, shellComplete, shellPrompt, type Agent } from './api.ts'
+import { ShellPrompt } from './ansi.tsx'
 import * as keys from './keys.ts'
 import { readSettings } from './settings.ts'
 import { syntaxHighlighting } from '@codemirror/language'
@@ -60,11 +61,13 @@ export interface ComposerProps {
   /** The shell: where Tab completes (the turn it follows), and this chat's commands, oldest first. */
   at?: { tree: string; node: string }
   history?: string[]
+  /** a new chat: the folder its shell starts in (for the prompt) */
+  cwd?: string
   onSend: (text: string, models: string[], branch: boolean) => void
   onDismiss?: () => void
 }
 
-export function Composer({ draftKey, defaultModel, agentModel, onPick, atEnd, fresh, forceBranch, dismissable, autoFocus, single, busy, lang, at, history, onSend, onDismiss }: ComposerProps) {
+export function Composer({ cwd, draftKey, defaultModel, agentModel, onPick, atEnd, fresh, forceBranch, dismissable, autoFocus, single, busy, lang, at, history, onSend, onDismiss }: ComposerProps) {
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView | null>(null)
   const saved = drafts.get(draftKey)
@@ -74,6 +77,15 @@ export function Composer({ draftKey, defaultModel, agentModel, onPick, atEnd, fr
   const [model, setModelRaw] = useState(saved?.model || defaultModel || readSettings().defaultNew || 'claude-opus-5-5')
   const setModel = (m: string) => { if (!isMode(m)) lastAgent = m; setModelRaw(m) }
   const shell = model === SHELL
+  // the shell's own prompt (its folder, its colours), as a terminal shows it
+  const [prompt, setPrompt] = useState<string | null | undefined>(() => cachedPrompt(at, cwd))
+  useEffect(() => {
+    if (!shell) return
+    let live = true
+    setPrompt(cachedPrompt(at, cwd))
+    shellPrompt(at, cwd).then(p => { if (live) setPrompt(p) }, () => {})
+    return () => { live = false }
+  }, [shell, at?.tree, at?.node, cwd])        // eslint-disable-line react-hooks/exhaustive-deps
   const [focused, setFocused] = useState(false)
   const [also, setAlso] = useState<string[]>([])           // send to several: the other models
   const [picking, setPicking] = useState(false)
@@ -220,8 +232,7 @@ export function Composer({ draftKey, defaultModel, agentModel, onPick, atEnd, fr
   return (
     <div ref={box} className={`composer${shell ? ' shell' : isEditor(model) ? ' editor' : ''}${focused ? ' focused' : ''}${text.trim() ? ' has-text' : ''}${branch ? ' branching' : ''}`}
       onClick={e => { e.stopPropagation(); if (!(e.target as HTMLElement).closest('select, button')) view.current?.focus() }}>
-      {shell && <span className="sh-prompt" aria-hidden>$</span>}
-      <div ref={host} className="composer-field" />
+      {shell ? <div className="sh-row"><ShellPrompt text={prompt} /><div ref={host} className="composer-field" /></div> : <div ref={host} className="composer-field" />}
       {shell && comps && <div className="sh-comps">{comps.length ? comps.slice(0, 60).map(c => <span key={c}>{c.replace(/\/$/, '').split('/').pop()}{c.endsWith('/') ? '/' : ''}</span>) : <span className="none">no completions</span>}</div>}
       <div className="composer-bar">
         {/* what it is (a chat with a model, a note in the editor, a command), then which: the model, the

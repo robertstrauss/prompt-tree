@@ -22,7 +22,7 @@ import * as thumbs from './thumbs.ts'
 import { relocator } from './moved.ts'
 import * as items from './items.ts'
 import { syncer } from './sync.ts'
-import { runIn, complete } from './shell.ts'
+import { runIn, complete, promptAt } from './shell.ts'
 import * as clis from './clis.ts'
 import { auth } from './auth.ts'
 import { usageOf } from './usage.ts'
@@ -248,7 +248,7 @@ export function serve(store: Store, port = 4777) {
     let c = String(cwd ?? '')
     if (t && store.hasTree(t)) {
       // the node's folder, or (a node of a chat merged into this one, say) the chat's
-      try { c = (n ? cwdAt(t, get(t).tree, n) : undefined) ?? c } catch { /* not on this tree */ }
+      try { c = (n ? cwdAt(t, conv(t), n) : undefined) ?? c } catch { /* not on this tree */ }
       c ||= currentGraph().trees.find(x => x.id === t || x.merged.includes(t))?.cwd ?? ''
     }
     if (!c || !existsSync(c)) throw new Error('no folder for this chat')
@@ -960,8 +960,15 @@ export function serve(store: Store, port = 4777) {
       }
       if (p === '/api/complete') {                   // the shell field's Tab: completions where the command would run
         const tid = url.searchParams.get('tree') ?? '', nid = url.searchParams.get('node') ?? ''
-        const cwd = tid && store.hasTree(tid) && nid ? cwdAt(tid, get(tid).tree, nid) : url.searchParams.get('cwd') ?? undefined
+        const cwd = tid && store.hasTree(tid) && nid ? cwdAt(tid, conv(tid), nid) : url.searchParams.get('cwd') ?? undefined
         complete(url.searchParams.get('line') ?? '', cwd).then(r => json(res, r), e => json(res, { error: String(e) }, 500))
+        return
+      }
+      if (p === '/api/shellprompt') {                // the shell field's prompt: the chat's shell's, where a command would run
+        const tid = url.searchParams.get('tree') ?? '', nid = url.searchParams.get('node') ?? ''
+        const own = !!tid && store.hasTree(tid) && !!nid
+        const cwd = own ? cwdAt(tid, conv(tid), nid) : url.searchParams.get('cwd') || undefined
+        promptAt(own ? groupOf(tid) : '\0new chats', cwd).then(prompt => json(res, { prompt }), e => json(res, { error: String(e) }, 500))
         return
       }
       if (p === '/api/events') {                     // what changed (see above), as it changes

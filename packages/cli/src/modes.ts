@@ -56,7 +56,7 @@ export function startShell(r: ModeReq): Run {
     const node: Node = {
       id: ulid(t0), parents: r.anchor ? [r.anchor] : [], ts: t0, kind: 'message', role: 'user', actor: { provider: 'user', agent: SHELL },
       content: [{ t: 'code', lang: 'shell', src: cmd, run: { runtime: 'shell', cwd }, outputs: [{ t: 'text', md: out }] }],
-      source: { adapter: 'prompt-tree', uri: SHELL }, meta: { cwd, ...(res.pwd !== cwd ? { cwd_after: res.pwd } : {}), shell: sh, exit: res.code, ms: res.ms },
+      source: { adapter: 'prompt-tree', uri: SHELL }, meta: { cwd, ...(res.pwd !== cwd ? { cwd_after: res.pwd } : {}), shell: sh, exit: res.code, ms: res.ms, ...(res.before ? { prompt: res.before } : {}) },
     }
     r.store.append(r.tree, [{ e: 'node', node }])
     run.finish({ code: res.code, turn: r.turnOf(r.tree, node.id), ...(res.code ? { exit: res.code } : {}) })
